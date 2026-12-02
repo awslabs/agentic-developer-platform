@@ -12,6 +12,49 @@ import (
 
 func seedNativeScope(ctx context.Context, tx *sql.Tx, source collection.Source, connectionID uint64,
 	records []collection.NativeRecord, origins map[collection.NativeKey]common.RawDataOrigin) error {
+	if source.Tool == "github" {
+		if tx == nil || connectionID == 0 {
+			return collection.ErrIncomplete
+		}
+		var name, fullName, url string
+		var origin common.RawDataOrigin
+		for _, record := range records {
+			if record.Key.Kind != "workflow_run" {
+				continue
+			}
+			var detail struct {
+				Repository struct {
+					ID       int    `json:"id"`
+					Name     string `json:"name"`
+					FullName string `json:"full_name"`
+					HTMLURL  string `json:"html_url"`
+				} `json:"repository"`
+			}
+			if json.Unmarshal(record.Payload, &detail) != nil || strconv.Itoa(detail.Repository.ID) != source.Scope ||
+				detail.Repository.Name == "" || detail.Repository.FullName == "" {
+				return collection.ErrIncomplete
+			}
+			if fullName != "" && (fullName != detail.Repository.FullName || name != detail.Repository.Name) {
+				return collection.ErrIncomplete
+			}
+			name, fullName, url = detail.Repository.Name, detail.Repository.FullName, detail.Repository.HTMLURL
+			origin = origins[record.Key]
+		}
+		if fullName == "" || origin.RawDataId == 0 {
+			return collection.ErrIncomplete
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO public._tool_github_repos
+			(connection_id, github_id, name, full_name, html_url, _raw_data_table, _raw_data_params, _raw_data_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (connection_id, github_id) DO UPDATE SET name = EXCLUDED.name, full_name = EXCLUDED.full_name,
+			html_url = EXCLUDED.html_url, _raw_data_table = EXCLUDED._raw_data_table,
+			_raw_data_params = EXCLUDED._raw_data_params, _raw_data_id = EXCLUDED._raw_data_id`,
+			connectionID, source.Scope, name, fullName, url, origin.RawDataTable, origin.RawDataParams, origin.RawDataId)
+		if err != nil {
+			return collection.ErrIncomplete
+		}
+		return nil
+	}
 	var kind, table, field, nativeField string
 	var nativeFields [][2]string
 	switch source.Tool {

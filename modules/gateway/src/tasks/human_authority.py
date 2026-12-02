@@ -70,7 +70,9 @@ async def require_admission_headroom(context, max_usd, *, enforcement=None):
 
     from src.budget.enforcement_service import BudgetEnforcementService
 
-    context._budget_enforcement_enabled = True
-    verdict = await (enforcement or BudgetEnforcementService()).check_budget_hierarchy(context, Decimal(str(max_usd)), request_id=None)
+    enforcement = enforcement or BudgetEnforcementService()
+    verdict = await enforcement.prepare_enforcement_context(context, None)
+    if verdict is None:
+        verdict = await enforcement.check_budget_hierarchy(context, Decimal(str(max_usd)), request_id=None, reserve=False)
     if not verdict.allowed:
         raise errors.TaskApiError(402, "budget_exceeded", "Human Task budget headroom is unavailable; no task was dispatched.")

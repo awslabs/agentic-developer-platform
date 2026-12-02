@@ -11,6 +11,7 @@ import { readTaskBoardFile, writeTaskBoardFile, type Task } from "./task-board.j
 import { runStandaloneReview } from "./standalone-review.js";
 import { GitHubRequestError } from "./github.js";
 import { deliverEngineReview } from "./engine-delivery.js";
+import { GitlabReviewClient } from "./gitlab-review.js";
 
 const exec = promisify(execFile);
 const approved: EngineVerdict = { verdict: "approve", summary: "Story and tests verified", findings: [],
@@ -61,6 +62,82 @@ async function fixture(t: test.TestContext, trackedLearning = false) {
     getPullRequest: async () => ({ ...pr, head: { ...pr.head, sha: await git("--git-dir", remote, "rev-parse", "story") } }) };
   return { directory, workspace, remote, git, sha, pr, envelope, runtime, github };
 }
+
+test("GitLab MR review repairs, publishes, checks the new pipeline and merges without a GitHub token", async t => {
+  const state = await fixture(t);
+  const previousEnv = { ...process.env }, previousFetch = globalThis.fetch;
+  t.after(() => { process.env = previousEnv; globalThis.fetch = previousFetch; });
+  const tokenFile = join(state.directory, 'gitlab-token');
+  await writeFile(tokenFile, 'fixture-project-token');
+  Object.assign(process.env, { TARGET_REPO: 'org/repo', ADP_GITLAB_INSTANCE: 'https://gitlab.example',
+    ADP_GITLAB_PROJECT_ID: '5', ADP_GITLAB_TOKEN_FILE: tokenFile,
+    // Match the shared GitLab checkout: the empty first helper clears inherited
+    // credentials before adding the project-scoped helper. Git requires every
+    // configured value to remain present, including the deliberate empty one.
+    GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '',
+    GIT_CONFIG_KEY_1: 'credential.helper', GIT_CONFIG_VALUE_1: '!false',
+    GIT_CONFIG_KEY_2: 'credential.useHttpPath', GIT_CONFIG_VALUE_2: 'true' });
+  await state.git('config', `url.${state.remote}.insteadOf`, 'https://gitlab.example/org/repo.git');
+  let repairs = 0, inspections = 0, merges = 0, repairedPipelineReads = 0;
+  const pipelineHeads: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, 'https://gitlab.example');
+    assert.equal(init?.redirect, 'error');
+    const head = await state.git('--git-dir', state.remote, 'rev-parse', 'story');
+    const mr = { iid: 7, project_id: 5, source_project_id: 5, target_project_id: 5, state: 'opened',
+      source_branch: 'story', target_branch: 'main', sha: head, draft: false, detailed_merge_status: 'mergeable',
+      title: 'Repair valid input', description: 'Valid input must succeed', web_url: 'https://gitlab.example/org/repo/-/merge_requests/7' };
+    if (url.pathname.endsWith('/merge')) {
+      assert.equal(init?.method, 'PUT');
+      assert.deepEqual(JSON.parse(String(init.body)), { sha: head, auto_merge: false });
+      assert.notEqual(head, state.sha);
+      assert.ok(pipelineHeads.includes(head), 'the repaired head passed native pipeline observation');
+      assert.equal(await readFile(join(state.workspace, 'code.txt'), 'utf8'), 'story behavior fixed\n');
+      merges++;
+      return Response.json({ ...mr, state: 'merged', merge_commit_sha: 'b'.repeat(40) });
+    }
+    if (url.pathname.endsWith('/notes')) return Response.json(init?.method === 'POST' ? { id: 1 } : []);
+    if (url.pathname.includes('/repository/branches/')) return Response.json({ name: 'main', commit: { id: state.sha } });
+    if (url.pathname.endsWith('/issues/42')) return Response.json({ iid: 42, project_id: 5, title: 'Story', description: 'Valid input succeeds' });
+    if (url.pathname.endsWith('/pipelines')) {
+      if (head !== state.sha && ++repairedPipelineReads === 1) {
+        return Response.json([{ id: 1, sha: state.sha, status: 'failed' }]);
+      }
+      pipelineHeads.push(head);
+      return Response.json([{ id: head === state.sha ? 1 : 2, sha: head, status: head === state.sha ? 'failed' : 'success' }]);
+    }
+    if (url.pathname.endsWith('/jobs')) return Response.json([{ name: 'unit', status: head === state.sha ? 'failed' : 'success', allow_failure: false }]);
+    return Response.json(mr);
+  };
+  const client = new GitlabReviewClient('org/repo', 7);
+  assert.deepEqual((await client.checks(state.sha)).failing, ['unit', 'GitLab pipeline']);
+  const result = await runStandaloneReview({ ...state.envelope, kind: 'codex_pr_review',
+    pull_request: { number: 7, issue_number: 42, head_ref: 'story', base_ref: 'main', expected_head_sha: state.sha,
+      html_url: 'https://gitlab.example/org/repo/-/merge_requests/7', triggering_comment: 'Review, fix, test and merge.' } },
+  { ...state.runtime, provider: 'gitlab', mergeRequest: 7, githubToken: '' }, {
+    github: client,
+    wait: async () => {},
+    review: async () => {
+      inspections++;
+      return (await readFile(join(state.workspace, 'code.txt'), 'utf8')) === 'story behavior fixed\n' ? approved : blocked;
+    },
+    fix: async () => { repairs++; await writeFile(join(state.workspace, 'code.txt'), 'story behavior fixed\n'); },
+  });
+  assert.equal(result.status, 'merged');
+  assert.equal(repairs, 1);
+  assert.ok(inspections >= 2);
+  assert.equal(merges, 1);
+  assert.ok(repairedPipelineReads >= 2, 'publication waits for the repaired head pipeline to appear');
+  assert.notEqual(await state.git('--git-dir', state.remote, 'rev-parse', 'story'), state.sha);
+});
+
+test("GitHub engine review still requires its installation token", async t => {
+  const state = await fixture(t);
+  await assert.rejects(runEngineReview(state.envelope, { ...state.runtime, githubToken: '' }, {
+    github: state.github, review: async () => approved, fix: async () => assert.fail('No repair is authorized'),
+  }), /shared worker runtime/);
+});
 
 test("PR mention presents explicit deferred work to the engine without blocking a bounded approval", async t => {
   const state = await fixture(t);
@@ -847,6 +924,57 @@ test("temporary refusal remains bounded and retains only the safe reason", async
   assert.doesNotMatch(reason, /SECRET/);
 });
 
+for (const outcome of ["pending", "passed", "failed", "head_changed", "deadline", "refused", "retryable"] as const) {
+  test(`unchanged CI triage rechecks current status (${outcome})`, async t => {
+    const state = await fixture(t);
+    state.envelope.cycle.reviewer_owned_delivery = true;
+    let repairs = 0, reviews = 0, observations = 0, waits = 0, now = 0;
+    const result = await runEngineReview(state.envelope, state.runtime, {
+      github: state.github, now: () => now, deliveryTimeoutMs: 120000,
+      review: async () => { reviews++; return approved; },
+      fix: async () => {
+        assert.equal(++repairs, 1, "the same unchanged code must not enter another repair");
+        return { outcome: "awaiting_ci", summary: "Local reproduction passes; hosted retry is running", remainingWork: ["Required CI"] };
+      },
+      checks: async head => {
+        observations++;
+        if (observations === 1) return checkObservation(head, "failed", state.sha);
+        assert.equal(repairs, 1);
+        if (outcome === "refused") throw Object.assign(new Error("private upstream detail"), { code: "policy_expired", retryable: false });
+        if (outcome === "retryable" && observations === 2) throw new GitHubRequestError(503, "private upstream detail");
+        if (outcome === "head_changed") return checkObservation("f".repeat(40), "passed", state.sha);
+        if (outcome === "failed") return { ...checkObservation(head, "failed", state.sha), failures: [{ name: "unit", details: "Retry also failed" }] };
+        const pending = outcome === "deadline" || outcome === "pending" && observations < 3;
+        return checkObservation(head, pending ? "pending" : "passed", state.sha);
+      },
+      wait: async ms => { waits++; now += ms; assert.equal(reviews, 2, "waiting must not repeat inspection"); },
+      deliver: async result => {
+        assert.ok(outcome === "pending" || outcome === "passed" || outcome === "retryable", "only current passing CI may merge");
+        assert.equal(result.sha, state.sha);
+        assert.equal(result.report.verdict, "approve");
+        return { state: "merged" };
+      },
+    });
+    assert.equal(repairs, 1);
+    assert.equal(reviews, 2);
+    assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
+    if (outcome === "pending" || outcome === "passed" || outcome === "retryable") {
+      assert.equal(result.merged, true);
+      assert.equal(waits, outcome === "passed" ? 0 : 1);
+    } else {
+      assert.equal(result.merged, false);
+      const reason = "delivery_blocked" in result ? result.delivery_blocked : "";
+      if (outcome === "failed") {
+        assert.equal(result.report.verdict, "request-changes");
+        assert.match(result.body, /Retry also failed/, "the blocker must describe the refreshed failure");
+      } else if (outcome === "head_changed") assert.match(reason, /PR head changed/);
+      else if (outcome === "deadline") assert.match(reason, /deadline exceeded/);
+      else assert.equal(reason, "CI observation blocked: policy_expired");
+      assert.doesNotMatch(reason, /private upstream detail/);
+    }
+  });
+}
+
 test("no-progress repair never approves failed CI or loops model calls", async t => {
   const state = await fixture(t);
   state.envelope.cycle.reviewer_owned_delivery = true;
@@ -890,7 +1018,7 @@ test("one reviewer fixes story and CI, publishes its evidence, merges, and repor
   const checks = async (head: string, forMerge = false) => {
     if (!forMerge) observations++;
     return { ...checkObservation(head, forMerge || repairs === 2 ? "passed" : observations === 1 ? "pending" : "failed", state.sha),
-      merge_state: "eligible" as const, merge_method: "squash" as const, merge_reasons: [], pr_node_id: "PR_7" };
+      merge_state: "eligible" as const, merge_method: "squash" as const, merge_reasons: [], pr_node_id: "PR_7", ci_receipt: "d".repeat(64) };
   };
   const result = await runEngineReview(state.envelope, state.runtime, {
     github, checks, wait: async () => {}, review: async () => repairs ? approved : blocked,
@@ -1024,7 +1152,7 @@ for (const failure of ["semantic", "ci"] as const) {
         expected_head_sha: state.sha, html_url: state.pr.html_url,
         triggering_comment: "Defer broad policy work outside this PR; still repair real code and CI failures." } }, state.runtime, {
       github: { ...state.github,
-        checks: async () => ({ ready: repairs > 0, total: failure === "semantic" ? 0 : 1,
+        checks: async () => ({ ready: repairs > 0, total: 1,
           failing: failure === "ci" && repairs === 0 ? ["tests: valid input rejected"] : [], pending: [] }),
         commentOnce: async (_number, _marker, body) => { comments.push(body); return true; },
         merge: async (_number, head) => {
@@ -1055,6 +1183,68 @@ for (const failure of ["semantic", "ci"] as const) {
   });
 }
 
+for (const repaired of [false, true]) test(`PR mention waits for discovered final-head CI after ${repaired ? "repair" : "approval"}`, async t => {
+  const state = await fixture(t);
+  let repairs = 0, reviews = 0, observations = 0, waits = 0, merges = 0;
+  const result = await runStandaloneReview({ ...state.envelope, kind: "codex_pr_review",
+    pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
+      expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
+    github: { ...state.github,
+      checks: async head => {
+        assert.equal(head, await state.git("--git-dir", state.remote, "rev-parse", "story"));
+        if (repaired) assert.notEqual(head, state.sha);
+        observations++;
+        if (observations === 1 || observations === 3) {
+          return { ready: false, total: 0, failing: [], pending: [], observations: [] };
+        }
+        const complete = observations >= 4;
+        return { ready: complete, total: 1, failing: [], pending: complete ? [] : ["unit"],
+          observations: [{ name: "unit", status: complete ? "completed" : "queued",
+            conclusion: complete ? "success" : null }] };
+      },
+      commentOnce: async () => true,
+      merge: async () => {
+        assert.ok(observations >= 4, "undiscovered or pending CI must not permit merge");
+        assert.equal(waits, 3);
+        merges++;
+        return "b".repeat(40);
+      },
+    },
+    review: async () => { reviews++; return repaired && !repairs ? blocked : approved; },
+    fix: async () => { repairs++; await writeFile(join(state.workspace, "code.txt"), "fixed behavior\n"); },
+    wait: async () => { waits++; assert.equal(merges, 0); },
+  });
+  assert.equal(result.status, "merged");
+  assert.equal(merges, 1);
+  assert.equal(repairs, repaired ? 1 : 0);
+  assert.equal(reviews, repaired ? 2 : 1, "CI discovery waits retain the completed inspection");
+});
+
+test("PR mention retains its review without merging when CI never appears", async t => {
+  const state = await fixture(t);
+  let clock = 0, reviews = 0;
+  const comments: string[] = [];
+  const result = await runStandaloneReview({ ...state.envelope, kind: "codex_pr_review",
+    pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
+      expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
+    github: { ...state.github,
+      checks: async () => ({ ready: false, total: 0, failing: [], pending: [], observations: [] }),
+      commentOnce: async (_number, _marker, body) => { comments.push(body); return true; },
+      merge: async () => assert.fail("Missing CI is not passing evidence"),
+    },
+    review: async () => { reviews++; return approved; },
+    fix: async () => assert.fail("Missing CI alone requires no source repair"),
+    now: () => clock, deliveryTimeoutMs: 90_000,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(result.status, "changes_requested");
+  assert.equal(clock, 90_000);
+  assert.equal(reviews, 1);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0]!, /deadline exceeded.*inspected head retained/i);
+  assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
+});
+
 test("PR mention reports a genuine no-progress blocker without merging", async t => {
   const state = await fixture(t);
   let repairs = 0;
@@ -1063,7 +1253,7 @@ test("PR mention reports a genuine no-progress blocker without merging", async t
     pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
       expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
     github: { ...state.github,
-      checks: async () => ({ ready: true, total: 0, failing: [], pending: [] }),
+      checks: async () => ({ ready: true, total: 1, failing: [], pending: [] }),
       commentOnce: async (_number, _marker, body) => { comments.push(body); return true; },
       merge: async () => { assert.fail("Unresolved review must not merge"); },
     },
@@ -1106,7 +1296,7 @@ test("PR mention preserves an explicit review-only setting", async t => {
       pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
         expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
       github: { ...state.github,
-        checks: async () => ({ ready: false, total: 0, failing: [], pending: [] }),
+        checks: async () => ({ ready: true, total: 1, failing: [], pending: [] }),
         commentOnce: async () => true,
         merge: async () => { assert.fail("Merge was explicitly disabled"); },
       },
@@ -1461,7 +1651,7 @@ for (const race of ["merge observation", "last branch read"]) {
           return await deliverEngineReview(github, review, envelope, async () => {}, async head => {
             if (!moved && race === "merge observation") advance();
             return { ...checkObservation(head, "passed", state.pr.base.sha),
-              merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7" };
+              merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7", ci_receipt: "d".repeat(64) };
           });
         } finally { inDelivery = false; }
       },
@@ -1566,6 +1756,143 @@ test("canonical strict-base repair still integrates and validates the published 
   assert.equal(repairs, 1);
   assert.notEqual(result.sha, state.sha);
   assert.equal(result.merged, true);
+});
+
+test("a repair on a branch behind a clean base integrates the base before patching anything (#9702)", async t => {
+  const state = await fixture(t);
+  state.envelope.cycle.reviewer_owned_delivery = true;
+  // main gains a commit the story branch does not have; nothing conflicts and
+  // strict checks are off, so GitHub still reports the PR as mergeable/clean.
+  await state.git("checkout", "-b", "main");
+  await writeFile(join(state.workspace, "migration-184.txt"), "newer base migration\n");
+  await state.git("add", ".");
+  await state.git("commit", "-m", "base gains migration 184");
+  const base = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "main");
+  await state.git("checkout", "story");
+  state.pr.base.sha = base;
+  let repairs = 0, observations = 0;
+  const prompts: string[] = [];
+  const result = await runEngineReview(state.envelope, state.runtime, {
+    github: state.github,
+    review: async () => approved,
+    fix: async prompt => {
+      repairs++;
+      prompts.push(prompt);
+      // The base is already merged into the working tree when the model starts.
+      assert.equal(await state.git("rev-parse", "MERGE_HEAD"), base);
+      assert.match(await state.git("show", ":migration-184.txt"), /newer base migration/);
+      return { outcome: "complete", summary: "Re-ran the failing checks against the merged tree", remainingWork: [] };
+    },
+    checks: async head => {
+      observations++;
+      // Failed required checks on the stale head; the canonical flag stays false.
+      return { ...checkObservation(head, repairs === 0 ? "failed" : "passed", base), base_repair_required: false };
+    },
+    deliver: async result => {
+      assert.equal(await state.git("rev-parse", "HEAD^2"), base);
+      assert.equal(result.report.verdict, "approve");
+      return { state: "merged" };
+    },
+  });
+  assert.equal(repairs, 1);
+  assert.ok(observations >= 2);
+  assert.match(prompts[0] ?? "", /behind its base, so the controller prepared a merge of current base/);
+  assert.match(prompts[0] ?? "", /never patch tests, other modules or workflows to make a stale branch pass/);
+  assert.match(prompts[0] ?? "", /Change only files inside the story's accepted scope/);
+  assert.equal(await state.git("rev-parse", "HEAD^"), state.sha);
+  assert.equal(await state.git("rev-parse", "HEAD^2"), base);
+  assert.equal(result.merged, true);
+});
+
+test("a repair that edits pre-existing files outside the story and its findings is reported (#9702)", async t => {
+  const state = await fixture(t);
+  // A shared verification script exists on the base and is not part of the story.
+  await mkdir(join(state.workspace, "shared"));
+  await writeFile(join(state.workspace, "shared", "verify.py"), "check order A then B\n");
+  await state.git("add", "shared/verify.py");
+  await state.git("commit", "-m", "shared verification script");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await state.git("checkout", "-b", "main");
+  await state.git("checkout", "story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  let reviews = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, { github: state.github,
+    review: async () => (++reviews === 1 ? blocked : approved),
+    fix: async () => {
+      await writeFile(join(state.workspace, "code.txt"), "story behavior fixed\n");
+      await writeFile(join(state.workspace, "shared", "verify.py"), "check order B then A\n");
+      await writeFile(join(state.workspace, "new-test.txt"), "new coverage\n");
+    } });
+  assert.equal(result.report.verdict, "approve");
+  const note = result.body.split("\n").find(line => /outside the story's scope/.test(line));
+  assert.ok(note, `expected an out-of-scope note in ${JSON.stringify(result.body)}`);
+  assert.match(String(note), /shared\/verify\.py/);
+  assert.doesNotMatch(String(note), /code\.txt|new-test\.txt/);
+});
+
+test("an out-of-scope note from an earlier repair survives a later story-only repair (#9702 F1)", async t => {
+  const state = await fixture(t);
+  state.envelope.cycle.reviewer_owned_delivery = true;
+  await mkdir(join(state.workspace, "shared"));
+  await writeFile(join(state.workspace, "shared", "verify.py"), "check order A then B\n");
+  await state.git("add", "shared/verify.py");
+  await state.git("commit", "-m", "shared verification script");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  let repairs = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, {
+    github: state.github,
+    review: async () => approved,
+    fix: async () => {
+      repairs++;
+      if (repairs === 1) await writeFile(join(state.workspace, "shared", "verify.py"), "check order B then A\n");
+      else await writeFile(join(state.workspace, "code.txt"), `story behavior v${repairs}\n`);
+      return { outcome: "complete", summary: "Repaired", remainingWork: [] };
+    },
+    // Two CI failures in a row, then green: the first repair edits the shared script, the second only story code.
+    checks: async head => checkObservation(head, repairs < 2 ? "failed" : "passed", root),
+    deliver: async () => ({ state: "merged" }),
+  });
+  assert.equal(repairs, 2);
+  assert.equal(result.merged, true);
+  const notes = result.body.split("\n").filter(line => /outside the story's scope/.test(line));
+  assert.equal(notes.length, 1, result.body);
+  assert.match(notes[0] ?? "", /shared\/verify\.py/);
+});
+
+test("a finding that names an extensionless path keeps that file in scope (#9702 F2)", async t => {
+  const state = await fixture(t);
+  await writeFile(join(state.workspace, "Dockerfile"), "FROM scratch\n");
+  await state.git("add", "Dockerfile");
+  await state.git("commit", "-m", "container recipe");
+  const root = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  await writeFile(join(state.workspace, "code.txt"), "story behavior\n");
+  await state.git("commit", "-am", "story work");
+  const head = await state.git("rev-parse", "HEAD");
+  await state.git("push", state.remote, "HEAD:refs/heads/story");
+  state.pr.base.sha = root;
+  state.envelope.cycle.head_sha = head;
+  const dockerfileFinding: EngineVerdict = { ...blocked, findings: [{ ...blocked.findings[0]!, file: "Dockerfile", title: "Image lacks the story's entrypoint" }] };
+  let reviews = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, { github: state.github,
+    review: async () => (++reviews === 1 ? dockerfileFinding : approved),
+    fix: async () => { await writeFile(join(state.workspace, "Dockerfile"), "FROM scratch\nENTRYPOINT [\"story\"]\n"); } });
+  assert.equal(result.report.verdict, "approve");
+  assert.doesNotMatch(result.body, /outside the story's scope/);
 });
 
 test("review repairs retain omitted children and parent identity before evaluating completion", () => {

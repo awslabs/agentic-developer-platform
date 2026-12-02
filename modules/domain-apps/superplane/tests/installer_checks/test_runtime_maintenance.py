@@ -19,10 +19,65 @@ from installation.runtime_maintenance import (
     plan,
     reviewed,
 )
+from installation.runtime_maintenance import Installer as MaintenanceInstaller
 
 from .test_paid_worker import lifecycle_config, native
 
 __all__ = ["native"]
+
+
+def test_maintenance_source_scope_preserves_target_gates_and_rejects_selected_changes(
+    retained, monkeypatch
+):
+    installer, server, _ = retained
+    assert MaintenanceInstaller.target is Installer.target
+    source = installer.lock["source_revision"]
+    older = "1" * 40 if source != "1" * 40 else "2" * 40
+    for name in (
+        "superplane-api",
+        "superplane-controller",
+        "superplane-platform-monitor",
+    ):
+        installer.lock["image_sources"][name]["source_revision"] = older
+    changed = {"modules/domain-apps/superplane/src/superplane-controller"}
+    queries = []
+    original_call = installer.commands.call
+
+    def call(args, **kwargs):
+        if args[0] != "git":
+            return original_call(args, **kwargs)
+        revision, path = args[-1].split(":", 1)
+        queries.append(path)
+        return SimpleNamespace(
+            stdout=("d" if revision == source and path in changed else "c") * 40
+        )
+
+    monkeypatch.setattr(installer.commands, "call", call)
+    with pytest.raises(Refusal, match="superplane-controller"):
+        Installer.verify_image_sources(installer)
+    queries.clear()
+    MaintenanceInstaller.verify_image_sources(installer)
+    assert installer.receipt["runtime_maintenance_source_components"] == [
+        "superplane-api"
+    ]
+    assert not any(
+        "superplane-controller" in path and "deploy/crds" not in path
+        for path in queries
+    )
+    changed.add("modules/domain-apps/superplane/src/superplane-api")
+    with pytest.raises(Refusal, match="superplane-api"):
+        MaintenanceInstaller.verify_image_sources(installer)
+    assert not server.patches and not server.lock
+
+
+def test_maintenance_changed_worker_cannot_reuse_foreign_build_source(retained):
+    installer, server, _ = retained
+    server.values[TARGETS[1]]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][
+        0
+    ]["image"] = "example.test/previous@sha256:" + "9" * 64
+    with pytest.raises(Refusal, match="Changed paid worker"):
+        MaintenanceInstaller.verify_image_sources(installer)
+    assert not server.patches and not server.lock
 
 
 class Server:
@@ -345,6 +400,87 @@ def test_bounded_maintenance_preserves_tls_state_and_native_history(maintenance,
     assert value["after"][2]["data"]["unrelated"] == "preserve-exact-bytes"
     apply(installer, value, digest(value))
     assert len(server.patches) == 4  # Already-observed desired state is not replayed.
+
+
+def test_direct_api_projection_uses_existing_maintenance_and_keeps_worker_paused(
+    maintenance,
+):
+    installer, server, values = maintenance
+    installer.env["direct_execution"] = True
+    installer.receipt["management_api_server"] = "https://management.example.test"
+    value = plan(installer, values, direct_execution=True)
+    assert value["direct_execution"] is True
+    before = value["before"][0]["spec"]["template"]["spec"]
+    after = value["after"][0]["spec"]["template"]["spec"]
+    assert after["containers"][1] == before["containers"][1]
+    assert after["volumes"][:-1] == before["volumes"]
+    assert (
+        after["containers"][0]["volumeMounts"][:-1]
+        == before["containers"][0]["volumeMounts"]
+    )
+    settings = {v["name"]: v.get("value") for v in after["containers"][0]["env"]}
+    assert settings["SUPERPLANE_DIRECT_EXECUTION_ENABLED"] == "true"
+    assert settings["SUPERPLANE_OPERATION_DISPATCH_ENABLED"] == "false"
+    assert (
+        settings["SUPERPLANE_MANAGEMENT_API_SERVER"]
+        == "https://management.example.test"
+    )
+    assert (
+        value["after"][1]["metadata"]["annotations"]["autoscaling.keda.sh/paused"]
+        == "true"
+    )
+    receipt = apply(installer, value, digest(value))
+    assert receipt["status"] == "runtime-maintenance-complete"
+    assert len(server.patches) == 4
+    apply(installer, value, digest(value))
+    assert len(server.patches) == 4
+
+
+@pytest.mark.parametrize(
+    "fault", ["not-selected", "no-endpoint", "token-mount", "tampered-plan"]
+)
+def test_direct_projection_refuses_incomplete_or_changed_authority_before_writes(
+    maintenance, fault
+):
+    installer, server, values = maintenance
+    installer.env["direct_execution"] = fault != "not-selected"
+    if fault != "no-endpoint":
+        installer.receipt["management_api_server"] = "https://management.example.test"
+    if fault == "token-mount":
+        values[0]["spec"]["template"]["spec"]["volumes"].append(
+            {"name": "direct-skypilot", "secret": {"secretName": "foreign-secret"}}
+        )
+    with pytest.raises(Refusal):
+        value = plan(installer, values, direct_execution=True)
+        assert fault == "tampered-plan"
+        value["after"][0]["spec"]["template"]["spec"]["containers"][1][
+            "volumeMounts"
+        ].append({"name": "direct-skypilot", "mountPath": "/leak", "readOnly": True})
+        apply(installer, value, digest(value))
+    assert not server.patches
+    assert not server.lock
+
+
+def test_direct_projection_rollout_checks_actual_pod_configuration(
+    maintenance, monkeypatch
+):
+    installer, server, values = maintenance
+    installer.env["direct_execution"] = True
+    installer.receipt["management_api_server"] = "https://management.example.test"
+    value = plan(installer, values, direct_execution=True)
+    original = server.pods
+
+    def pods():
+        result = original()
+        for v in result[0]["spec"]["containers"][0]["env"]:
+            if v["name"] == "SUPERPLANE_DIRECT_EXECUTION_ENABLED":
+                v["value"] = "false"
+        return result
+
+    monkeypatch.setattr(server, "pods", pods)
+    with pytest.raises(Refusal, match="Actual API direct execution projection differs"):
+        apply(installer, value, digest(value))
+    assert server.lock
 
 
 @pytest.mark.parametrize(
@@ -781,11 +917,21 @@ def retained(maintenance, native):
 
 
 @pytest.mark.parametrize("deadline", [None, 10800])
-def test_retained_worker_maintenance_changes_only_explicit_deadline(retained, deadline):
+@pytest.mark.parametrize("direct", [False, True])
+def test_retained_worker_maintenance_changes_only_explicit_deadline(
+    retained, deadline, direct
+):
     installer, server, values = retained
+    if direct:
+        installer.env["direct_execution"] = True
+        installer.receipt["management_api_server"] = "https://management.example.test"
     original_lock = copy.deepcopy(installer.lock)
     value = plan(
-        installer, values, retain_worker=True, worker_active_deadline_seconds=deadline
+        installer,
+        values,
+        retain_worker=True,
+        worker_active_deadline_seconds=deadline,
+        direct_execution=direct,
     )
     assert value["retain_worker"] is True
     assert value.get("worker_active_deadline_seconds") == deadline
@@ -869,11 +1015,22 @@ def test_retained_plan_replay_refuses_changes_outside_its_saved_selection(
     assert not server.patches and not server.lock
 
 
+@pytest.mark.parametrize("direct", [False, True])
 def test_cli_retained_selection_is_saved_and_used_without_relaxing_default(
-    retained, maintenance_cli, tmp_path, monkeypatch
+    retained, maintenance_cli, tmp_path, monkeypatch, direct
 ):
     installer, _, _ = retained
     command, args, server, instances = maintenance_cli
+    if direct:
+        installer.env["direct_execution"] = True
+        factory = command.Installer
+
+        def fresh(*args, **kwargs):
+            current = factory(*args, **kwargs)
+            current.receipt["management_api_server"] = "https://management.example.test"
+            return current
+
+        monkeypatch.setattr(command, "Installer", fresh)
     (tmp_path / "environment.json").write_text(json.dumps(installer.env))
     (tmp_path / "release.json").write_text(json.dumps(installer.lock))
     monkeypatch.setattr(
@@ -893,6 +1050,7 @@ def test_cli_retained_selection_is_saved_and_used_without_relaxing_default(
                 "--retain-worker",
                 "--worker-active-deadline-seconds",
                 "10800",
+                *(["--direct-execution"] if direct else []),
             ]
         )
         == 0
@@ -900,6 +1058,7 @@ def test_cli_retained_selection_is_saved_and_used_without_relaxing_default(
     path = tmp_path / "maintenance-plan.json"
     original = path.read_bytes()
     approved = digest(json.loads(original))
+    assert json.loads(original).get("direct_execution", False) is direct
     assert (
         command.main(
             [*args, "--apply", "--approved-plan-sha256", approved, "--retain-worker"]

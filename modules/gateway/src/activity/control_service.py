@@ -202,6 +202,8 @@ class ControlTarget:
     token: str | None
     generation: int | None
     token_expires_at: str | None
+    channel: str | None = None
+    pending_cancellation: bool = False
 
     @property
     def is_terminal(self) -> bool:
@@ -498,6 +500,8 @@ class ControlService:
             token=_optional_str(row.get("control_token")),
             generation=_optional_int(row.get("control_generation")),
             token_expires_at=_optional_str(row.get("control_token_expires_at")),
+            channel=_optional_str(row.get("channel")),
+            pending_cancellation="gitlab_pending_cancellation" in row or "gitlab_exited_cancellation" in row,
         )
 
     def require_enabled(self) -> None:
@@ -704,23 +708,7 @@ class ControlService:
         tenant_id = prepared.authorized.credential.tenant_id
         if self._authority_store is None or prepared.envelope is None:
             raise ControlError(404, "run not found")
-        record = await run_in_threadpool(self._authority_store.authority.load_execution, invocation_id=facts.run_id, tenant_id=tenant_id)
-        if record is None or not record.arrived_at:
-            raise ControlError(404, "run not found")
-        response = await run_in_threadpool(self._table.get_item, Key={"event_id": facts.run_id, "arrived_at": record.arrived_at}, ConsistentRead=True)
-        row = response.get("Item") or {}
-        if row.get("tenant_id") != tenant_id or _optional_int(row.get("control_generation")) != facts.generation:
-            raise ControlError(404, "run not found")
-        target = ControlTarget(
-            run_id=facts.run_id,
-            arrived_at=record.arrived_at,
-            status=str(row.get("status", "")),
-            address=_optional_str(row.get("control_address")),
-            port=_optional_int(row.get("control_port")),
-            token=_optional_str(row.get("control_token")),
-            generation=facts.generation,
-            token_expires_at=_optional_str(row.get("control_token_expires_at")),
-        )
+        target = await self._resolve_agent_target(run_id=facts.run_id, tenant_id=tenant_id, generation=facts.generation)
         self.require_enabled()
         if target.is_terminal:
             raise ControlError(410, "run has already finished; the command was not applied")
@@ -730,6 +718,33 @@ class ControlService:
         if reason is not None:
             raise ControlError(409, reason)
         return await self.forward_command(target, prepared.authorized.action.value, request_body=request_body, envelope=prepared.envelope)
+
+    async def _resolve_agent_target(self, *, run_id: str, tenant_id: str, generation: int) -> ControlTarget:
+        """Resolve a previously authorized system target; never accept a pod address."""
+        if self._authority_store is None:
+            raise ControlError(404, "run not found")
+        record = await run_in_threadpool(self._authority_store.authority.load_execution, invocation_id=run_id, tenant_id=tenant_id)
+        if record is None or not record.arrived_at:
+            raise ControlError(404, "run not found")
+        response = await run_in_threadpool(self._table.get_item, Key={"event_id": run_id, "arrived_at": record.arrived_at}, ConsistentRead=True)
+        row = response.get("Item") or {}
+        if row.get("tenant_id") != tenant_id or _optional_int(row.get("control_generation")) != generation:
+            raise ControlError(404, "run not found")
+        return ControlTarget(
+            run_id=run_id,
+            arrived_at=record.arrived_at,
+            status=str(row.get("status", "")),
+            address=_optional_str(row.get("control_address")),
+            port=_optional_int(row.get("control_port")),
+            token=_optional_str(row.get("control_token")),
+            generation=generation,
+            token_expires_at=_optional_str(row.get("control_token_expires_at")),
+        )
+
+    async def state_for_agent(self, *, run_id: str, tenant_id: str, generation: int) -> ControlStateResponse:
+        """Internal read for the supervisor's persisted target, without human impersonation."""
+        target = await self._resolve_agent_target(run_id=run_id, tenant_id=tenant_id, generation=generation)
+        return await self._get_target_state(target)
 
     # -- operations -------------------------------------------------------
 
@@ -795,6 +810,10 @@ class ControlService:
         touch the SDK; it is asserted there rather than assumed here.
         """
         target = self.resolve_target(run_id, user_id=user_id, tenant_id=tenant_id)
+        return await self._get_target_state(target)
+
+    async def _get_target_state(self, target: ControlTarget) -> ControlStateResponse:
+        run_id = target.run_id
         self.require_enabled()
 
         if target.is_terminal:

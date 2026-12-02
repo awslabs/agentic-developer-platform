@@ -220,8 +220,17 @@ async def test_recovery_verification_requires_node_preserving_lineage(cycle, mon
     assert len(cycle.calls) == 1
 
 
-async def test_owner_recovery_restarts_review_without_accepting_code_or_resetting_attempts(cycle):
+@pytest.mark.parametrize("outcome", ["failed", "aborted"])
+async def test_owner_recovery_restarts_review_without_accepting_code_or_resetting_attempts(cycle, outcome):
+    from src.orchestration.review_cycle_dispatch import failed_review
+
     req, raw = await failed(cycle)
+    raw["terminal_outcome"] = {"S": outcome}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    if outcome == "aborted":
+        assert not failed_review(raw)
+        assert (await tick(cycle)).effects_attempted == 0
+        assert len(cycle.calls) == 1
     preview = await call(cycle, req)
     assert preview["next_action"] == "fresh_codex_review" and len(cycle.calls) == 1
     req.expected_snapshot = preview["snapshot"]
@@ -241,9 +250,12 @@ async def test_owner_recovery_restarts_review_without_accepting_code_or_resettin
     assert len(cycle.calls) == 2
 
 
+@pytest.mark.parametrize("outcome", ["failed", "aborted"])
 @pytest.mark.parametrize("change", ["head", "active", "revoked", "plan", "binding", "actor", "terminal"])
-async def test_recovery_refuses_changed_preview_or_missing_authority(cycle, change, monkeypatch):
+async def test_recovery_refuses_changed_preview_or_missing_authority(cycle, change, monkeypatch, outcome):
     req, raw = await failed(cycle)
+    raw["terminal_outcome"] = {"S": outcome}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
     req.expected_snapshot = (await call(cycle, req))["snapshot"]
     actor = "human"
     if change == "head":
@@ -321,11 +333,14 @@ async def test_existing_recovery_entrypoint_selects_protected_plan(cycle, monkey
     assert (await tick(cycle)).effects_succeeded == 1
 
 
+@pytest.mark.parametrize("outcome", ["failed", "aborted"])
 @pytest.mark.parametrize("change", ["revoked", "budget"])
-async def test_recovery_does_not_override_later_revocation_or_spend_limit(cycle, change):
+async def test_recovery_does_not_override_later_revocation_or_spend_limit(cycle, change, outcome):
     from decimal import Decimal
 
     req, raw = await failed(cycle)
+    raw["terminal_outcome"] = {"S": outcome}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
     req.expected_snapshot = (await call(cycle, req))["snapshot"]
     await call(cycle, req, accept=True)
     if change == "revoked":

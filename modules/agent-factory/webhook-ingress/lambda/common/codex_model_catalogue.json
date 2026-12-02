@@ -4,16 +4,22 @@
   "canonical_model_ids": [
     "openai.gpt-6-astra",
     "openai.gpt-6-sol",
-    "openai.gpt-6-luna"
+    "openai.gpt-6-luna",
+    "openai.gpt-6.1-sol",
+    "openai.gpt-6.1-terra"
   ],
   "aliases": {
     "gpt6-astra": "openai.gpt-6-astra",
     "gpt6-sol": "openai.gpt-6-sol",
-    "gpt6-luna": "openai.gpt-6-luna"
+    "gpt6-luna": "openai.gpt-6-luna",
+    "gpt61-sol": "openai.gpt-6.1-sol",
+    "gpt61-terra": "openai.gpt-6.1-terra"
   },
   "allowed_patterns": [
     "openai.gpt-6-astra",
     "openai.gpt-6-sol",
-    "openai.gpt-6-luna"
+    "openai.gpt-6-luna",
+    "openai.gpt-6.1-sol",
+    "openai.gpt-6.1-terra"
   ]
 }

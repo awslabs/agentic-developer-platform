@@ -61,9 +61,19 @@ variable "internal_alb_dns" {
 }
 
 variable "alb_security_group_ids" {
-  description = "Security group IDs of the internal ALB. The VPC Link v2 SG gets egress to these, and these get an ingress rule from the VPC Link SG. (Issue #42)"
+  description = "Attached internal ALB security groups. VPC Link egress targets all; Terraform manages ingress except a verified redundant Auto Mode frontend rule."
   type        = list(string)
   default     = []
+  validation {
+    condition     = length(var.alb_security_group_ids) <= 16 && length(distinct(var.alb_security_group_ids)) == length(var.alb_security_group_ids)
+    error_message = "ALB security groups must be distinct and within the EC2 network-interface maximum of 16 attachments."
+  }
+}
+
+variable "eks_cluster_name" {
+  description = "Original platform cluster name, required to verify Auto Mode frontend security-group ownership."
+  type        = string
+  default     = ""
 }
 
 # =============================================================================
@@ -105,9 +115,13 @@ variable "internal_plane_alb_dns" {
 # connection is dropped, surfacing as a ~10s timeout then 503. (The spike hit
 # exactly this failure when only one direction was opened.)
 variable "internal_plane_alb_security_group_ids" {
-  description = "Security group IDs of the internal-plane ALB. The VPC Link v2 SG gets egress to these, and these get an ingress rule from the VPC Link SG. Set dynamically by wire-gateway-alb.sh. (Issue #4010)"
+  description = "Attached internal-plane ALB security groups. VPC Link egress targets all; Terraform manages ingress on unique groups except a verified redundant Auto Mode frontend rule. Set dynamically by wire-gateway-alb.sh."
   type        = list(string)
   default     = []
+  validation {
+    condition     = length(var.internal_plane_alb_security_group_ids) <= 16 && length(distinct(var.internal_plane_alb_security_group_ids)) == length(var.internal_plane_alb_security_group_ids)
+    error_message = "Internal-plane ALB security groups must be distinct and within the EC2 network-interface maximum of 16 attachments."
+  }
 }
 
 # =============================================================================
@@ -262,6 +276,18 @@ variable "enable_task_api_route" {
   description = "Whether to publish POST /v1/tasks. Must be a plan-time-known bool (not derived from the Lambda's computed invoke ARN, which is unknown until apply) because it drives a count. Publishing the route does not accept tasks: the Lambda refuses every submission unless ADP_TASK_API_ADMISSION_ENABLED is set, so route and admission roll out independently."
   type        = bool
   default     = false
+}
+
+variable "enable_codex_validation_route" {
+  description = "Publish the dedicated AWS_IAM POST /tools/validation route in the canonical API body. The validation service retains its exact Lambda invoke permission and capability switch."
+  type        = bool
+  default     = false
+}
+
+variable "codex_validation_lambda_invoke_arn" {
+  description = "Invoke ARN of the separately managed dedicated Task validation Lambda."
+  type        = string
+  default     = ""
 }
 
 variable "cloudwatch_kms_key_arn" {

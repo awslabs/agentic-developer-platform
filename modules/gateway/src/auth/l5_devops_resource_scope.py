@@ -1,9 +1,16 @@
-"""Exact same-account Lambda/log selection for a disabled DevOps draft."""
-
-from dataclasses import asdict
+"""Exact same-account workload/log selection for a disabled DevOps draft."""
 
 from l5_services.api.configuration import view
-from l5_services.devops.resource_scope import ResourceSelection
+from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
+
+
+def previous_resource_association(binding):
+    observed = next((item.get("observation", {}) for item in binding.readiness or [] if item.get("kind") == "resource_access"), {})
+    if observed.get("association_id") and observed.get("role_arn"):
+        return {"association_id": observed["association_id"], "role_arn": observed["role_arn"]}
+    # A failed/uncertain check retains its original replacement scope. This
+    # recovers selection only; the native submission journal still bars replay.
+    return (observed.get("association_journal") or {}).get("previous_association")
 
 
 def resource_selection_valid(raw, binding, configuration, version, credential, *, generation, admitted=None):
@@ -14,7 +21,7 @@ def resource_selection_valid(raw, binding, configuration, version, credential, *
     connection = (version.settings.get("devops") or {}).get("hosting_connection_ref")
     identity = credential.scopes or {}
     if (
-        selection.workload_kind != "lambda"
+        selection.workload_kind not in {"lambda", "ecs"}
         or selection.account_id != identity.get("account_id")
         or selection.setup_role_arn != identity.get("role_arn")
         or selection.region != version.settings["devops"].get("region")
@@ -52,16 +59,36 @@ def resource_selection_valid(raw, binding, configuration, version, credential, *
         or binding.provider_identity != {"account_id": selection.account_id, "role_arn": selection.setup_role_arn, "region": selection.region}
     ):
         raise ValueError("resource_selection_outside_binding")
-    return asdict(selection)
+    if selection.manage_role:
+        from src.internal.l5_devops_policy import space_arn
+
+        if selection.role_arn != managed_role_spec(selection, space_arn(binding))["role_arn"]:
+            raise ValueError("managed_resource_role_outside_binding")
+    if selection.replace_association:
+        prior = selection.replace_association
+        # After admission the same operation may have recorded its new reader.
+        # The owner grant already pins the exact prior scope in that phase.
+        if admitted is not True and previous_resource_association(binding) != prior:
+            raise ValueError("previous_resource_association_changed")
+    return selection.document()
 
 
 async def current_resource_environment(db, *, tenant_id, project_id, settings):
     from types import SimpleNamespace
 
+    from l5_services.devops.code_review_configuration import validate_settings
     from sqlalchemy import select
 
     from src.products.models import ProductSourceBinding
     from src.products.source_routes import allowed_source_ref
+
+    # The separately validated review consumes exactly its selected base/head.
+    # Remove only that known capability's sources before checking the original
+    # single environment contract; unexpected tenant selections remain denied.
+    try:
+        settings = validate_settings(settings)
+    except (ValueError, TypeError, KeyError):
+        return False
 
     selected = settings.get("devops") or {}
     accounts = selected.get("accounts") or []

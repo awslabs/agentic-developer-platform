@@ -255,9 +255,10 @@ emit(type='complete', status='completed')
     conversation = TransformConversation(intent, workspace=workspace, agent_minutes=1)
     monkeypatch.setattr(provider_runner, "restrict_provider", lambda *args: None)
     monkeypatch.setattr(provider_runner, "emit", lambda *args: None)
+    child_outcomes = []
     kwargs = dict(interpreter=sys.executable, executable=str(script), workspace=workspace, home=home,
         environment={"HOME": str(home), "AWS_REGION": "us-east-1", "FAULT": fault or ""},
-        allowed_writes=["src/app.py"], baseline_commit=args["baseline_commit"])
+        allowed_writes=["src/app.py"], baseline_commit=args["baseline_commit"], child_outcomes=child_outcomes)
     if fault in {"second_exit", "no_metadata", "wrong_native", "deadline"}:
         with pytest.raises(TransformProtocolError): provider_runner.run_session(intent, conversation, **kwargs)
     else:
@@ -266,3 +267,10 @@ emit(type='complete', status='completed')
     requests = [json.loads(line) for line in (home / "requests.jsonl").read_text().splitlines()]
     assert len([request for request in requests if "conversation_id" not in request]) == 1
     assert len(requests) == (1 if fault in {"no_metadata", "explicit_failure"} else 2)
+    assert len(child_outcomes) == len(requests)
+    assert all(child["checkpoint_sigterm_sent"] is False for child in child_outcomes)
+    if fault in {None, "second_exit", "no_metadata", "wrong_native"}:
+        assert child_outcomes[0] == {"returncode_before_cleanup": 17, "returncode_after_cleanup": 17,
+            "checkpoint_sigterm_sent": False, "cleanup_sigterm_sent": False, "cleanup_sigkill_sent": False}
+    if fault == "second_exit":
+        assert child_outcomes[1]["returncode_before_cleanup"] == child_outcomes[1]["returncode_after_cleanup"] == 18

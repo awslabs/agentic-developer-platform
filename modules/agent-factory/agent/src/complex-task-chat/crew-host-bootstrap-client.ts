@@ -19,6 +19,7 @@ const scopeSchema = z.object({
   client_certificate: z.string().startsWith('-----BEGIN CERTIFICATE-----'),
   gateway_fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   verification_keys: z.record(z.string(), z.string()),
+  checkpoints_enabled: z.boolean(),
 }).strict().refine(scope => (scope.checkpoint_id === null) === (scope.manifest_sha256 === null) &&
   (scope.checkpoint_id === null) === (scope.restore_manifest_version === 0),
 { message: 'Crew host restore scope mixes fresh and pinned fields' });
@@ -90,7 +91,15 @@ export async function signedCrewRestoreRequest(options: {
       chunks.push(next.value);
     }
   } finally { reader.releaseLock(); }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (operation === 'context') {
+    const enabled = response.headers.get('x-adp-crew-checkpoints-enabled');
+    if ((enabled !== 'true' && enabled !== 'false') || !value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Crew checkpoint configuration unavailable');
+    }
+    return { ...value, checkpoints_enabled: enabled === 'true' };
+  }
+  return value;
 }
 
 export async function discoverCrewHostRestore(options: Parameters<typeof signedCrewRestoreRequest>[0] & {

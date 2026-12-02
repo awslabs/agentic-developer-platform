@@ -1,14 +1,43 @@
 """One source-owned Pod shape for launch and independent execution readback."""
 
 import json
+import re
 from copy import deepcopy
 
 from l5_services.workers.execution import AuthorityRevoked
+from l5_services._provider_metadata import MetadataRefused
+from l5_services._provider_metadata.kubernetes import (
+    AdmittedNode, TOPOLOGY_LABELS as TOPOLOGY_LABELS,
+    validate_pod_labels as _provider_pod_labels,
+)
 
 
 FINALIZER = "adp.dev/transform-termination-observed"
 CHUNK_BYTES = 256 * 1024
 MAX_PARTS = 128
+
+
+def validate_node(node, *, name, uid):
+    metadata = node.get("metadata") if isinstance(node, dict) else None
+    labels = metadata.get("labels") if isinstance(metadata, dict) else None
+    if (not isinstance(metadata, dict) or metadata.get("name") != name or metadata.get("uid") != uid
+            or not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name)
+            or not isinstance(uid, str) or not re.fullmatch(r"[a-f0-9-]{36}", uid)
+            or not isinstance(labels, dict) or labels.get("adp.dev/transform-isolation") != "v1"):
+        raise AuthorityRevoked("Transform executor node qualification changed")
+    topology = tuple(sorted((key, labels[key]) for key in TOPOLOGY_LABELS if key in labels))
+    if any(not isinstance(value, str) or not value for _, value in topology):
+        raise AuthorityRevoked("Transform executor node topology is unavailable")
+    return AdmittedNode(name, uid, topology)
+
+
+def validate_pod_labels(pod, labels, *, node=None):
+    # The Pod remains ADP-owned. Qualification and immutable cleanup fences stay
+    # in this adapter; the shared rule accepts only independently pinned values.
+    try:
+        return _provider_pod_labels(pod, labels, node=node)
+    except MetadataRefused as exc:
+        raise AuthorityRevoked(str(exc)) from exc
 
 
 def input_sources(name, parts, *, check=False):
@@ -131,7 +160,7 @@ def _difference(actual, expected, path="spec"):
     return None
 
 
-def validate_pod(pod, expected):
+def validate_pod(pod, expected, *, node=None):
     """Reject admission/recovery drift before reading logs or retaining results.
 
     Kubernetes defaults are allowed explicitly, never by dropping unknown keys.
@@ -143,8 +172,9 @@ def validate_pod(pod, expected):
     actual, wanted = pod.get("metadata", {}), expected["metadata"]
     if (not isinstance(actual, dict) or not actual.get("uid")
             or any(not _same(actual.get(key), wanted[key])
-                   for key in ("name", "namespace", "labels", "finalizers"))):
+                   for key in ("name", "namespace", "finalizers"))):
         raise AuthorityRevoked("Transform Pod ownership or termination fence changed")
+    validate_pod_labels(pod, wanted["labels"], node=node)
     annotations = actual.get("annotations", {})
     if (not isinstance(annotations, dict)
             or any(annotations.get(key) != value for key, value in wanted.get("annotations", {}).items())

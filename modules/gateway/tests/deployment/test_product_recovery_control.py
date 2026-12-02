@@ -50,19 +50,32 @@ def identity():
     return {"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/adp-dev-trusted-deployment/fixture"}
 
 
-def test_held_switch_requires_quiescence_and_restores_candidate(gateway, binding):
+@pytest.mark.parametrize("enabled", [False, True])
+def test_held_switch_requires_quiescence_and_restores_candidate(gateway, binding, enabled):
+    binding["product_onboarding_enabled"] = str(enabled).lower()
+    gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][1]["value"] = str(enabled).lower()
     quiesced = control.execute(binding, "quiesce", identity=identity, run=gateway["run"])
     assert quiesced["admissions_disabled"] is True
+    assert quiesced["product_onboarding_enabled"] is False
     assert quiesced["run_id"] == binding["run_id"]
     baseline = control.execute(binding, "baseline", identity=identity, run=gateway["run"])
     assert baseline["admissions_enabled"] is False
+    assert baseline["product_onboarding_enabled"] is False
     assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["image"] == CANDIDATE_IMAGE
     restored = control.execute(binding, "candidate", identity=identity, run=gateway["run"])
     assert restored["admissions_enabled"] is True
+    assert restored["product_onboarding_enabled"] is enabled
+    assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][1]["value"] == str(enabled).lower()
+    gateway["calls"].clear()
+    assert control.execute(binding, "candidate", identity=identity, run=gateway["run"]) == restored
+    assert not any("replace" in call for call in gateway["calls"])
     assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["image"] == IMAGE
 
 
-def test_protected_control_restores_candidate_after_interrupted_baseline(gateway, binding):
+@pytest.mark.parametrize("enabled", [False, True])
+def test_protected_control_restores_candidate_after_interrupted_baseline(gateway, binding, enabled):
+    binding["product_onboarding_enabled"] = str(enabled).lower()
+    gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][1]["value"] = str(enabled).lower()
     control.execute(binding, "quiesce", identity=identity, run=gateway["run"])
     original = gateway["run"]
 
@@ -75,6 +88,15 @@ def test_protected_control_restores_candidate_after_interrupted_baseline(gateway
         control.execute(binding, "baseline", identity=identity, run=interrupted)
     receipt = control.execute(binding, "candidate", identity=identity, run=gateway["run"])
     assert receipt["admissions_enabled"] is True
+    assert receipt["product_onboarding_enabled"] is enabled
+
+
+@pytest.mark.parametrize("value", [None, True, False, "yes", "", 1, {}])
+def test_control_rejects_invalid_admission_binding_before_reads(gateway, binding, value):
+    binding["product_onboarding_enabled"] = value
+    with pytest.raises(ValueError, match="exact qualified"):
+        control.execute(binding, "quiesce", identity=identity, run=gateway["run"])
+    assert gateway["calls"] == []
 
 
 def test_protected_control_restores_candidate_after_interrupted_quiescence(gateway, binding):

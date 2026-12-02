@@ -1206,6 +1206,19 @@ def test_adapter_foundation_paths_resolve_to_the_dedicated_approved_group():
     assert ordinary.artifact_revision == ordinary.workflow.definition_revision == "8ccec3882c6ab9e9f4bf18cf148e5e0855aa0db4"
 
 
+def test_insights_target_prepares_worker_without_authorizing_unreviewed_images():
+    manifest = load_packaged_manifest()
+    entry = manifest.entry("adp-dev-insights")
+    assert entry.status is EntryStatus.UNRESOLVED
+    assert entry.connection_id == manifest.entry("adp-dev-gateway").connection_id
+    assert entry.resource_kind == "eks-namespace"
+    assert entry.resource_id.endswith("/adp-insights")
+    assert entry.workflow.correlation_input == "adp_correlation"
+    assert entry.workflow.check_inputs({"environment": "dev", "stage": "worker", "mode": "apply"}) is None
+    assert entry.workflow.check_inputs({"image": "unreviewed-image"}) is not None
+    assert entry.artifact_revision is None
+
+
 def test_chat_worker_crew_paths_resolve_to_one_blocked_deployment():
     paths = (
         "modules/agent-factory/agent/k8s/chat-crew-pod-admission.yaml",

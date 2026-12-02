@@ -28,7 +28,7 @@ def verify(receipt, env, account, checkout):
         "same-vpc-private-asg": {"vpc_id": config["vpc_id"], "asg_arn": config["asg_arn"], "public_ip": False},
         "qualified-image-lock": {"release_lock_sha256": config["release_lock_sha256"], "ami_id": config["ami_id"]},
         "project-ci-enabled": {"project_id": product["project_id"], "enabled": True, "shared_runners": False,
-                               "developer_user_id": config["developer_user_id"], "developer_access": 30},
+                               "developer_user_id": config["developer_user_id"]},
         "adp-project-runner-assignment": {"project_id": product["project_id"], "group_id": product["group_id"], "assigned": True},
         "legal-pipeline-ran": {"project_id": product["project_id"], "commit": config["smoke"]["commit"],
                                "status": "success", "artifact_verified": True},
@@ -39,6 +39,12 @@ def verify(receipt, env, account, checkout):
         row = receipt["checks"][name]
         require(set(row) == {"verdict", "observed", "evidence_ref"} and row["verdict"] == "pass")
         actual = row["observed"]
+        require(isinstance(actual, dict))
+        if name == "project-ci-enabled":
+            # Validate the independently observed current role, never invent one
+            # from the Product binding or accept Owner/loosely typed values.
+            require(type(actual.get("developer_access")) is int and actual["developer_access"] in (30, 40))
+            observation = {**observation, "developer_access": actual["developer_access"]}
         require(set(actual) == set(observation) and all(type(actual[k]) is type(v) and actual[k] == v for k, v in observation.items()))
         prefix = (f"s3://adp-{config['environment']}-deployment-evidence-{account}/gitlab-runners/repos/"
                   f"{int(env['GITHUB_REPOSITORY_ID'])}/runs/{expected['workflow_run_id']}/attempts/{expected['run_attempt']}/{name}.json?versionId=")

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import wraps
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -20,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from src.activity.service import ActivityService
+from src.activity.tool_calls import DENIAL_CODES
 from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.chat_data_routes import contract_errors
@@ -62,6 +65,33 @@ from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import DenyReason
 
 router = APIRouter(dependencies=[Depends(require_agent_transport)])
+
+
+def audit_tool_denials(handler):
+    """Record only calls whose human/tenant ownership was authenticated below.
+
+    Preserve the original refusal if the audit store is unavailable. Neither
+    request arguments nor exception/provider text belongs in user activity.
+    """
+
+    @wraps(handler)
+    async def wrapped(*args, **kwargs):
+        try:
+            return await handler(*args, **kwargs)
+        except HTTPException as exc:
+            request = kwargs.get("request")
+            owner = getattr(request.state, "tool_audit_owner", None) if request else None
+            table = os.environ.get("WEBHOOK_EVENTS_TABLE")
+            if owner and table and exc.status_code in {403, 429, 503}:
+                code = DENIAL_CODES.get(exc.detail) if isinstance(exc.detail, str) else None
+                code = code or ("service_unavailable" if exc.status_code == 503 else "access_refused")
+                try:
+                    await run_in_threadpool(ActivityService(table_name=table).record_tool_denial, **owner, denial_code=code)
+                except Exception:
+                    logging.getLogger(__name__).warning("Tool denial activity could not be saved")
+            raise
+
+    return wrapped
 
 
 class ToolsAuthorizationBody(BaseModel):
@@ -388,6 +418,7 @@ async def _record_tools_outcome(body: ToolOutcomeBody):
 
 
 @router.post("/tools/authorize")
+@audit_tool_denials
 @contract_errors
 async def tools_authorize(
     body: ToolsAuthorizationBody,
@@ -414,8 +445,10 @@ async def tools_authorize(
     if bearer:
         context, user, team_id = await authenticate_human(request, db)
         tenant_id, human_id = context.org_id, user.id
+        origin = "user_client"
     elif crew:
         context = await authenticate_crew(request)
+        origin = "adp_agent"
         launch, identity = context
         tenant_id, human_id = launch.tenant_id, launch.user_id
         run_id, workload_id, run_expires_at = identity.run_id, launch.sandbox_uid, launch.expires_at
@@ -428,6 +461,7 @@ async def tools_authorize(
         # model token; the assertion carries that proof to this plane, and the live target is
         # resolved again here so tools end with the lease, like model calls do.
         context = await authenticate_crew_host(request)
+        origin = "dev_box"
         tenant_id, human_id = context.tenant_id, context.user_id
         run_id, workload_id, run_expires_at = context.run_id, context.instance_id, context.expires_at
         host_generation = context.generation
@@ -437,6 +471,7 @@ async def tools_authorize(
         team_id = user.team_id
     else:
         context = await authenticate_workload(request, runtime)
+        origin = "adp_agent"
         caller, grant = context[1], context[3]
         execution = context[2]
         run_id, workload_id, run_expires_at = caller.invocation_id, context[0].uid, int(grant.expires_at.timestamp())
@@ -450,6 +485,17 @@ async def tools_authorize(
         if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
             raise HTTPException(403, "tool authority refused")
         team_id = user.team_id
+
+    if body.action == "call":
+        request.state.tool_audit_owner = {
+            "origin": origin,
+            "tenant_id": tenant_id,
+            "user_id": human_id,
+            "team_id": team_id,
+            "run_id": run_id,
+            "tool": body.tool,
+            "request_id": str(body.request_id) if body.request_id else None,
+        }
 
     async def check_native_designation(*, permit_native=False):
         subject = (getattr(context, "_authenticated_subject_id", None) or context.user_id) if bearer else getattr(user, "cognito_sub", None)
@@ -556,11 +602,16 @@ async def tools_authorize(
     ):
         raise HTTPException(503, "tool policy unavailable")
     catalogue = await run_in_threadpool(gateway_catalogue)
+    if native is None and (body.action == "list" or (body.tool or "").startswith("knowledge___")):
+        from src.internal.tools_discovery import refresh_knowledge_metadata
+
+        catalogue = await refresh_knowledge_metadata(catalogue, gateway_catalogue, runtime=runtime)
     deployed = {entry["name"] for entry in catalogue["tools"]}
     entitlements = {}
     current_connection_scopes = {}
     jira_connection = None
     atlassian_connection = None
+    atlassian_connections = {}
     github_connection = None
     slack_connection = None
     slack_post_ready = False
@@ -604,6 +655,10 @@ async def tools_authorize(
             return None, "tool_cost_policy_missing"
         if grant_ceiling is not None:
             ceiling = min(ceiling, grant_ceiling)
+        if tool == "websearch___answer":
+            if ceiling < Decimal("0.01"):
+                return None, "tool_cost_ceiling_exceeded"
+            ceiling = Decimal("0.01")
         from src.internal.tools_knowledge_memory import MEMORY_ESTIMATE_USD, MEMORY_TOOLS
 
         if tool in MEMORY_TOOLS:
@@ -672,6 +727,7 @@ async def tools_authorize(
                     **({"arguments": body.arguments} if operation == "get_project_context" and body.action == "call" else {}),
                 )
                 current_connection_scopes["atlassian___" + operation] = scopes
+                atlassian_connections["atlassian___" + operation] = selected
                 atlassian_connection = selected
             except HTTPException as exc:
                 if exc.status_code != 403:
@@ -844,6 +900,20 @@ async def tools_authorize(
             )
             and await permitted(tool.name)
         ]
+        # Personalize only the serialized listing, never the pinned provider catalogue.
+        # The adapter requires the selected UUID even when upstream accepts site URLs.
+        for entry in listing:
+            selected = atlassian_connections.get(entry["name"], {})
+            site_id = selected.get("site_id")
+            if not isinstance(site_id, str) or not site_id:
+                continue
+            cloud_id = entry["inputSchema"].get("properties", {}).get("cloudId")
+            if isinstance(cloud_id, dict):
+                cloud_id.update(
+                    enum=[site_id],
+                    default=site_id,
+                    description=f"Use the selected ADP Atlassian site ID: {site_id}. Pass this exact ID, not the site URL or 'auto'.",
+                )
     else:
         table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
         if not table_name:
@@ -969,6 +1039,7 @@ async def tools_authorize(
         try:
             await run_in_threadpool(
                 ActivityService(table_name=table_name).record_tool_call,
+                origin=origin,
                 receipt_id=receipt_id,
                 user_id=human_id,
                 tenant_id=tenant_id,

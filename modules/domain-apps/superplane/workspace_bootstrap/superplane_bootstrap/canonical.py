@@ -200,6 +200,12 @@ def publish(store, identity):
     if len(clusters) > 1:
         raise BootstrapRefused("canonical cluster identity is ambiguous")
     cluster = clusters[0] if clusters else None
+    if cluster:
+        metadata = cluster["actual_state_json"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
+        if isinstance(metadata, dict) and "external_registration" in metadata:
+            raise BootstrapRefused("externally managed cluster cannot be bootstrapped")
 
     if cluster_placement == _SHARED:
         approved = registration_membership(identity)

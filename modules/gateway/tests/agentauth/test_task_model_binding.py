@@ -72,8 +72,8 @@ async def test_task_transport_cannot_reuse_cli_probe(monkeypatch, persona, revis
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tools", [False, True])
-async def test_task_responses_requires_distinct_task_probe_and_codex_class(monkeypatch, tools):
+@pytest.mark.parametrize("tools,input_transport", [(False, False), (True, False), (True, True)])
+async def test_task_responses_requires_distinct_task_probe_and_codex_class(monkeypatch, tools, input_transport):
     from src.agentauth.task_responses_contract import TASK_RESPONSES_REVISION
 
     persona = "agent-task-gpt-fixture"
@@ -87,6 +87,7 @@ async def test_task_responses_requires_distinct_task_probe_and_codex_class(monke
             expected_policy_version="1",
             persona=persona,
             responses_tools=tools,
+            responses_input_transport=input_transport,
         )
     monkeypatch.setattr(module, "persona_compatibility_class", lambda key: "codex-sdk" if key == persona else None)
     policy = SimpleNamespace(
@@ -115,13 +116,20 @@ async def test_task_responses_requires_distinct_task_probe_and_codex_class(monke
             expected_policy_version="1",
             persona=persona,
             responses_tools=tools,
+            responses_input_transport=input_transport,
         )
     assert lookup.call_args.kwargs["compatibility_class"] == "codex-sdk"
+    from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE, TASK_MODEL_INPUT_REVISION
     from src.agentauth.task_responses_tools_contract import TASK_RESPONSES_TOOLS_REVISION
 
-    assert lookup.call_args.kwargs["harness_contract_revision"] == (TASK_RESPONSES_TOOLS_REVISION if tools else TASK_RESPONSES_REVISION)
+    revision = TASK_MODEL_INPUT_REVISION if input_transport else TASK_RESPONSES_TOOLS_REVISION if tools else TASK_RESPONSES_REVISION
+    assert lookup.call_args.kwargs["harness_contract_revision"] == revision
     assert lookup.call_args.kwargs["request_shape_sha256"] == (
-        module.TASK_RESPONSES_TOOLS_REQUEST_SHAPE if tools else module.TASK_RESPONSES_REQUEST_SHAPE
+        TASK_MODEL_INPUT_REQUEST_SHAPE
+        if input_transport
+        else module.TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+        if tools
+        else module.TASK_RESPONSES_REQUEST_SHAPE
     )
 
 
@@ -219,3 +227,35 @@ async def test_task_pricing_uses_selected_profile_and_endpoint(monkeypatch, case
     else:
         with pytest.raises(ModelPolicyError, match="task_model_pricing_unavailable"):
             await module.resolve_task_model(db, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_platform_default_still_requires_current_mapping_and_model_policy(monkeypatch):
+    persona = "agent-task-flow-supervisor"
+    policy = SimpleNamespace(
+        principal_status="active", service_policy_unavailable_reason=None, tenant_patterns=["*"], service_restriction_pattern_sets=[]
+    )
+    monkeypatch.setattr(module, "_resolve_active_allowlist_policy", AsyncMock(return_value=policy))
+    db = SimpleNamespace(
+        scalar=AsyncMock(return_value=None),
+        get=AsyncMock(return_value=SimpleNamespace(canonical_model_id="global.anthropic.claude-opus-5-5", revision=3)),
+    )
+    with pytest.raises(ModelPolicyError, match="task_model_policy_version_changed"):
+        await module.resolve_task_model(
+            db,
+            tenant="tenant",
+            principal="principal",
+            persona=persona,
+            deadline=datetime.now(UTC) + timedelta(minutes=5),
+            expected_policy_version="2",
+        )
+    policy.tenant_patterns = ["global.anthropic.claude-haiku-*"]
+    with pytest.raises(ModelPolicyError, match="task_model_not_permitted"):
+        await module.resolve_task_model(
+            db,
+            tenant="tenant",
+            principal="principal",
+            persona=persona,
+            deadline=datetime.now(UTC) + timedelta(minutes=5),
+            expected_policy_version="3",
+        )

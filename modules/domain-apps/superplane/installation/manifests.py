@@ -14,7 +14,61 @@ from .config import (
     digest,
     identity,
     image,
+    skypilot_ssh_peers,
+    require,
 )
+
+
+def project_direct_execution(env: dict, pod: dict) -> None:
+    """Give only the API the existing SkyPilot service credential projection."""
+    require(
+        env.get("direct_execution") is True,
+        "Direct execution must be explicitly selected",
+    )
+    primary = next(c for c in pod["containers"] if c["name"] == "superplane-api")
+    values = {
+        "SUPERPLANE_DIRECT_EXECUTION_ENABLED": "true",
+        "SUPERPLANE_DIRECT_SKYPILOT_URL": f"http://skypilot-api.{env['skypilot_namespace']}.svc.cluster.local:46580",
+        "SUPERPLANE_DIRECT_SKYPILOT_TOKEN_FILE": "/direct-skypilot/token",
+        "SUPERPLANE_MANAGEMENT_API_SERVER": env.get("management_api_server", ""),
+    }
+    for name in values:
+        require(
+            sum(e["name"] == name for e in primary["env"]) <= 1,
+            "Duplicate direct execution setting",
+        )
+    primary["env"] = [e for e in primary["env"] if e["name"] not in values]
+    primary["env"].extend({"name": k, "value": v} for k, v in values.items())
+    volume = {
+        "name": "direct-skypilot",
+        "secret": {
+            "secretName": "superplane-skypilot-auth",
+            "defaultMode": 288,
+            "optional": False,
+            "items": [{"key": "token", "path": "token"}],
+        },
+    }
+    mount = {
+        "name": "direct-skypilot",
+        "mountPath": "/direct-skypilot",
+        "readOnly": True,
+    }
+    for rows, expected in ((pod["volumes"], volume), (primary["volumeMounts"], mount)):
+        existing = [v for v in rows if v["name"] == expected["name"]]
+        require(
+            not existing or existing == [expected],
+            "Existing direct SkyPilot projection differs",
+        )
+        if not existing:
+            rows.append(expected)
+    require(
+        all(
+            not any(m["name"] == "direct-skypilot" for m in c.get("volumeMounts", []))
+            for c in pod["containers"]
+            if c is not primary
+        ),
+        "Direct SkyPilot credential must be mounted only by the API",
+    )
 
 
 def dns_egress(env: dict) -> dict:
@@ -51,6 +105,7 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     control_plane_only = control_plane_mode(env, control_plane_only)
     ns, sky_ns = env["namespace"], env["skypilot_namespace"]
     owner = identity(env)
+    ssh_peers = skypilot_ssh_peers(env)
     release = digest(lock)
     labels = {
         LABEL: owner,
@@ -314,6 +369,7 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 "name": "controller-profiles",
                 "configMap": {
                     "name": profiles["name"],
+                    "defaultMode": 420,
                     "optional": False,
                     "items": [{"key": FILENAME, "path": FILENAME}],
                 },
@@ -445,9 +501,16 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 # SKYPILOT_DB_CONNECTION_URI environment variable below.
                 config.pop("db", None)
                 doc["data"]["config.yaml"] = "{}\n"
+                # Upstream SkyPilot requires a regular config file; /dev/null
+                # fails its isfile check before web-identity authentication.
+                # Empty read-only configuration leaves IRSA as the sole source.
+                doc["data"]["empty-aws-config"] = ""
                 doc["data"]["desired-config.yaml"] = yaml.safe_dump(config)
                 doc["data"]["sitecustomize.py"] = (
                     MODULE / "installation/skypilot_runtime.py"
+                ).read_text()
+                doc["data"]["skypilot_nebius_guard.py"] = (
+                    MODULE / "installation/skypilot_nebius_guard.py"
                 ).read_text()
                 doc["data"]["bootstrap.py"] = (
                     MODULE / "installation/skypilot_bootstrap.py"
@@ -462,6 +525,21 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 )
                 pod["spec"]["automountServiceAccountToken"] = False
                 backend = pod["spec"]["containers"][0]
+                if env.get("skypilot_request_state"):
+                    selected = env["skypilot_request_state"]
+                    for volume in pod["spec"]["volumes"]:
+                        if volume["name"] == "sky-state":
+                            volume.clear()
+                            volume.update(
+                                name="sky-state",
+                                persistentVolumeClaim={"claimName": selected["claim"]},
+                            )
+                    backend["env"].append(
+                        {"name": "ADP_SKYPILOT_STATE_CLAIM", "value": selected["uid"]}
+                    )
+                    for mount in backend["volumeMounts"]:
+                        if mount["name"] == "sky-state":
+                            mount["mountPath"] = "/home/sky"
                 backend["command"] = ["python3", "/skypilot-bootstrap/bootstrap.py"]
                 backend["args"] = [
                     "--host=127.0.0.1" if arg == "--host=0.0.0.0" else arg
@@ -473,8 +551,14 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                     {"name": "USER", "value": "skypilot"},
                     {"name": "PYTHONPATH", "value": "/skypilot-bootstrap"},
                     {"name": "SUPERPLANE_SKYPILOT_GOVERNED", "value": "true"},
-                    {"name": "AWS_CONFIG_FILE", "value": "/dev/null"},
-                    {"name": "AWS_SHARED_CREDENTIALS_FILE", "value": "/dev/null"},
+                    {
+                        "name": "AWS_CONFIG_FILE",
+                        "value": "/skypilot-bootstrap/empty-aws-config",
+                    },
+                    {
+                        "name": "AWS_SHARED_CREDENTIALS_FILE",
+                        "value": "/skypilot-bootstrap/empty-aws-config",
+                    },
                     {"name": "AWS_EC2_METADATA_DISABLED", "value": "true"},
                     {"name": "IS_SKYPILOT_SERVER", "value": "true"},
                     {"name": "PGSSLMODE", "value": "verify-full"},
@@ -524,6 +608,9 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                     backend[probe]["exec"] = {
                         "command": [
                             "python3",
+                            # Health uses only stdlib. Avoid loading the provider
+                            # guard and SkyPilot on every short-lived probe.
+                            "-S",
                             "-c",
                             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:46580/api/health', timeout=5)",
                         ]
@@ -636,6 +723,16 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                         {"from": peers, "ports": [{"port": port, "protocol": "TCP"}]}
                     ],
                     "egress": [
+                        *(
+                            [
+                                {
+                                    "to": ssh_peers,
+                                    "ports": [{"port": 22, "protocol": "TCP"}],
+                                }
+                            ]
+                            if name == "skypilot-api" and ssh_peers
+                            else []
+                        ),
                         dns_egress(env),
                         {
                             "to": peers[:2],
@@ -695,6 +792,15 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 doc["metadata"]["annotations"] = {
                     "eks.amazonaws.com/role-arn": env["execution"]["provider_role_arn"]
                 }
+    if env.get("paid_worker", {}).get("mode") == "native-controller":
+        for doc in docs:
+            if (
+                doc["kind"] == "ServiceAccount"
+                and doc["metadata"]["name"] == "skypilot-api"
+            ):
+                doc["metadata"].setdefault("annotations", {})[
+                    "eks.amazonaws.com/role-arn"
+                ] = env["paid_worker"]["provider_role_arn"]
     for deployment_doc in [d for d in docs if d["kind"] == "Deployment"]:
         name = deployment_doc["metadata"]["name"]
         docs.append(
@@ -732,6 +838,15 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     from .recovery_transport import render as render_recovery_transport
 
     render_recovery_transport(env, lock, docs)
+    if env.get("direct_execution"):
+        project_direct_execution(env, api_pod)
+    if env.get("management_workspace"):
+        from .management_workspace import project
+
+        project(env, docs, api_pod)
+    from .nebius_connection import project as project_nebius
+
+    project_nebius(env, docs)
     return docs
 
 

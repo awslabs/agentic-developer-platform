@@ -11,7 +11,7 @@ def checked_roles(config, manifest, manifest_digest):
     writer = config["writer_db_username"]
     reader = config["reader_db_username"]
     if (not isinstance(database, str) or not migration_receipt.IDENTIFIER.fullmatch(database) or
-            not isinstance(cell, str) or not migration_receipt.IDENTIFIER.fullmatch(cell) or
+            not isinstance(cell, str) or not migration_receipt.CELL_ID.fullmatch(cell) or
             not isinstance(resource_id, str) or not migration_receipt.RESOURCE_ID.fullmatch(resource_id) or
             not isinstance(manifest_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", manifest_digest) or
             not all(isinstance(role, str) and migration_receipt.ROLE.fullmatch(role)
@@ -109,7 +109,8 @@ $cell_sequences$;
 GRANT USAGE ON SCHEMA devlake_meta TO "{reader}";
 REVOKE ALL ON ALL TABLES IN SCHEMA devlake_meta FROM PUBLIC, "{writer}", "{reader}";
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA devlake_meta FROM PUBLIC, "{writer}", "{reader}";
-GRANT SELECT ON devlake_meta.collection_batch_manifests, devlake_meta.collection_batch_items TO "{reader}";
+GRANT SELECT ON devlake_meta.collection_batch_manifests, devlake_meta.collection_batch_items,
+    devlake_meta.schema_receipts TO "{reader}";
 GRANT USAGE ON SCHEMA devlake_meta TO "{writer}";
 GRANT SELECT ON devlake_meta.schema_receipts, devlake_meta.collection_generations,
     devlake_meta.collection_checkpoints TO "{writer}";
@@ -118,6 +119,7 @@ GRANT EXECUTE ON FUNCTION
     devlake_meta.lock_generation(text, bigint),
     devlake_meta.cancel_collection(text, bigint),
     devlake_meta.native_connection(text, text, text, text, text, bigint),
+    devlake_meta.seal_github_attempt(text, bigint, text, bigint, integer, bytea, bytea[]),
     devlake_meta.seal_batch(text, bigint, uuid, bytea[], bytea, jsonb)
 TO "{writer}";
 ALTER DEFAULT PRIVILEGES FOR ROLE "{migration}" IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC;

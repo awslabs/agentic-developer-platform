@@ -9,6 +9,20 @@ from tests.e2e.product_onboarding.product_v02_record import private_json
 
 
 def validate_cleanup(receipt, environment):
+    if isinstance(receipt, dict) and receipt.get("setup_aborted") is not None:
+        raise ValueError("Aborted setup is not completed suite cleanup evidence")
+    return _validate_cleanup(receipt, environment, require_cases=True)
+
+
+def validate_setup_cleanup(receipt, environment):
+    """A restored empty setup is diagnostic evidence, never suite acceptance."""
+    if (not isinstance(receipt, dict) or receipt.get("setup_aborted") is not True
+            or receipt.get("no_work_created") is not True or receipt.get("cases") != {}):
+        raise ValueError("Setup cleanup requires an explicitly empty aborted setup")
+    return _validate_cleanup(receipt, environment, require_cases=False)
+
+
+def _validate_cleanup(receipt, environment, *, require_cases):
     run_id = f"product-{environment['GITHUB_RUN_ID']}-{environment['GITHUB_RUN_ATTEMPT']}"
     source = environment["PRODUCT_EXPECTED_REVISION"]
     suite = environment.get("PRODUCT_SUITE_ID") or None
@@ -21,9 +35,9 @@ def validate_cleanup(receipt, environment):
     cases = receipt.get("cases")
     memberships = receipt.get("memberships")
     lock = receipt.get("ownership_lock")
-    if (not isinstance(cases, dict) or not cases
+    if (not isinstance(cases, dict) or (require_cases and not cases)
             or not isinstance(memberships, dict) or "owner" not in memberships
-            or not set(memberships) <= {"owner", "editor"}
+            or not set(memberships) <= {"owner", "editor", "catalog_peer"}
             or not isinstance(lock, dict) or lock.get("released") is not True
             or not isinstance(lock.get("version"), str) or not lock["version"]):
         raise ValueError("Suite cleanup needs cases, membership observations and a released lock")
@@ -49,8 +63,17 @@ def validate_cleanup(receipt, environment):
 
 def retain_cleanup(receipt, directory, environment):
     validate_cleanup(receipt, environment)
+    return _retain(receipt, directory, "product-suite-cleanup.json")
+
+
+def retain_setup_cleanup(receipt, directory, environment):
+    validate_setup_cleanup(receipt, environment)
+    return _retain(receipt, directory, "catalog-setup-cleanup.json")
+
+
+def _retain(receipt, directory, filename):
     root = Path(directory)
     if (not root.is_absolute() or root.is_symlink() or not root.is_dir()
             or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077):
         raise ValueError("Suite cleanup directory must be private and owned")
-    return private_json(root / "product-suite-cleanup.json", receipt)
+    return private_json(root / filename, receipt)

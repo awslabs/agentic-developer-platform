@@ -1,11 +1,13 @@
 """Real migrated PostgreSQL checks for the #4720 ingestion capability boundary."""
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -17,6 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from src.internal import ingestion_control_routes as control
 from src.internal import ingestion_refresh_routes as refresh
 from src.knowledge.ingestion_callback_grant import mint_ingestion_grant, verify_ingestion_grant
+from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 
@@ -47,6 +50,7 @@ async def assets(pg_url, monkeypatch):  # noqa: F811
             yield db
 
     app.dependency_overrides[get_agent_context_db] = session
+    app.dependency_overrides[get_db] = session
     # GitHub and source resolution are external; authorization and catalog SQL
     # below use the real implementation against the migrated schema.
     monkeypatch.setattr(control, "admit_source", AsyncMock())
@@ -144,11 +148,11 @@ async def test_bootstrap_and_full_catalog_lifecycle(assets):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation", ["forged", "replaced", "terminal", "tenant", "digest", "removed"])
+@pytest.mark.parametrize("mutation", ["forged", "replaced", "terminal", "partial", "failed", "tenant", "digest", "removed"])
 async def test_invalid_authority_never_reaches_source_resolution(assets, monkeypatch, mutation):
     factory, client, _ = assets
     asset, token = await seed(factory)
-    resolver = AsyncMock()
+    resolver = AsyncMock(return_value={"github_token": "fixture-source-token", "allowed_principals": []})
     monkeypatch.setattr(control, "prepare_source", resolver)
     if mutation == "forged":
         token = token[:-8] + "invalid!"
@@ -156,6 +160,8 @@ async def test_invalid_authority_never_reaches_source_resolution(assets, monkeyp
         clauses = {
             "replaced": "ingestion_attempt_id=gen_random_uuid()",
             "terminal": "status='complete'",
+            "partial": "status='partial'",
+            "failed": "status='failed'",
             "tenant": "tenant_id='tenant-b'",
             "digest": "callback_grant_sha256='bad'",
             "removed": "status='removed'",
@@ -235,6 +241,62 @@ async def test_refresh_uses_only_registered_canonical_assets_and_does_not_requeu
 
 
 @pytest.mark.asyncio
+async def test_parser_cleanup_after_terminal_attempt_preserves_uid_and_cannot_read(assets, monkeypatch):
+    from src.knowledge import product_sources
+    from src.knowledge import structural_parser_runtime as runtime
+
+    factory, client, app = assets
+    asset, token = await seed(factory, status="failed")
+    attempt = verify_ingestion_grant(token).attempt_id
+    plan = {"attempt_id": attempt, "operation_id": str(uuid.uuid4()), "parser_runtime": {"state": "created", "uid": "original-job"}}
+    async with factory() as db:
+        await db.execute(
+            text("""UPDATE knowledge_assets SET product_id=:product, refresh_enabled=false,
+        metadata=CAST(:metadata AS jsonb), product_source=CAST(:source AS jsonb)
+        WHERE id=CAST(:asset AS uuid)"""),
+            {
+                "asset": asset,
+                "product": str(uuid.uuid4()),
+                "metadata": json.dumps({"context_plan": plan}),
+                "source": json.dumps({"binding_generation": 1}),
+            },
+        )
+        await db.commit()
+    gateway = AsyncMock()
+    gateway.scalar.return_value = SimpleNamespace(state="failed")
+
+    async def gateway_session():
+        yield gateway
+
+    app.dependency_overrides[get_db] = gateway_session
+    revoked = AsyncMock(side_effect=AssertionError("cleanup must not require a revoked source grant"))
+    monkeypatch.setattr(product_sources, "current_grant", revoked)
+    monkeypatch.setattr(runtime.KubernetesParser, "__init__", lambda self: None)
+    calls = []
+    job = {"metadata": {"uid": "replacement-job"}}
+    monkeypatch.setattr(runtime.KubernetesParser, "request", lambda *a, **kw: (200, job))
+    monkeypatch.setattr(runtime.KubernetesParser, "remove", lambda self, authority, uid: calls.append(uid))
+    assert (await post(client, token, "parser.cancel")).status_code == 409
+    assert not calls
+    job["metadata"]["uid"] = "original-job"
+    response = await post(client, token, "parser.cancel")
+    assert response.status_code == 200, response.text
+    assert response.json()["result"] == {"status": "deleting"}
+    assert calls == ["original-job"]
+    async with factory() as db:
+        persisted = await db.scalar(
+            text("SELECT metadata->'context_plan'->'parser_runtime' FROM knowledge_assets WHERE id=CAST(:asset AS uuid)"), {"asset": asset}
+        )
+    assert persisted == {"state": "deleting", "uid": "original-job"}
+    monkeypatch.setattr(runtime.KubernetesParser, "request", lambda *a, **kw: (404, {}))
+    assert (await post(client, token, "parser.cancel")).json()["result"] == {"status": "deleted"}
+    assert (await post(client, token, "parser.read", {"offset": 0})).status_code == 403
+    assert (await post(client, token, "parser.start")).status_code == 403
+    revoked.assert_not_awaited()
+    assert calls == ["original-job"]
+
+
+@pytest.mark.asyncio
 async def test_document_catalog_uses_asset_id_and_nullable_repo(assets):
     factory, client, _ = assets
     asset, token = await seed(factory, asset_type="doc", source="s3://fixture/tenants/tenant-a/input.pdf")
@@ -262,3 +324,47 @@ async def test_legacy_flattened_filename_collision_confers_no_object_authority(a
     r = await post(client, token, "object.get", {"Bucket": "fixture", "Key": "tenants/tenant-a/code-indexes/a-b-c.json"})
     assert r.status_code == 403
     object_sink.assert_not_called()
+
+
+async def test_gitlab_bootstrap_pins_attempt_and_retains_success_freshness(assets, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.knowledge import gitlab_source
+
+    factory, client, _ = assets
+    asset, token = await seed(factory, source="https://gitlab.example.test/group/coach")
+    async with factory() as db:
+        await db.execute(
+            text("""UPDATE knowledge_assets SET product_id='product-a',refresh_enabled=true,
+            product_source='{"provider":"gitlab"}'::jsonb WHERE id=CAST(:id AS uuid)"""),
+            {"id": asset},
+        )
+        await db.commit()
+    monkeypatch.setattr(gitlab_source, "current", AsyncMock(return_value=SimpleNamespace()))
+    details = {"source_ref": "https://gitlab.example.test/group/coach", "source_revision": "a" * 40}
+    monkeypatch.setattr(gitlab_source, "describe", AsyncMock(return_value=details))
+    envelope = await bootstrap(client, token)
+    assert envelope["source_provider"] == "gitlab" and envelope["source_revision"] == "a" * 40
+    assert envelope["github_token"] is None
+    details["source_revision"] = "b" * 40
+    assert (await bootstrap(client, token))["source_revision"] == "a" * 40
+    archive = AsyncMock(return_value={"source_revision": "a" * 40, "archive": "synthetic"})
+    monkeypatch.setattr(gitlab_source, "archive", archive)
+    assert (await post(client, token, "source.archive")).status_code == 200
+    assert archive.call_args.args[-1] == "a" * 40
+    assert (await post(client, token, "source.archive", {"revision": "b" * 40})).status_code == 403
+    run_response = await post(client, token, "catalog.create_index_run", {"repo": asset, "repo_id": None, "commit_sha": "a" * 40})
+    assert run_response.status_code == 200, run_response.text
+    run = run_response.json()["result"]
+    stage_response = await post(client, token, "catalog.start_stage", {"repo": asset, "run_id": run, "stage": "clone"})
+    assert stage_response.status_code == 200, stage_response.text
+    stage = stage_response.json()["result"]
+    assert (
+        await post(client, token, "catalog.verify_stage", {"stage_id": stage, "artifact_ref": "scratch", "metrics": {"files": 1}})
+    ).status_code == 200
+    completion = await post(client, token, "catalog.complete_index_run", {"run_id": run})
+    assert completion.status_code == 200, completion.text
+    async with factory() as db:
+        row = (await db.execute(text("SELECT last_refreshed_at,metadata FROM knowledge_assets WHERE id=CAST(:id AS uuid)"), {"id": asset})).one()
+        assert row.last_refreshed_at is not None
+        assert row.metadata["last_ingested_revision"] == "a" * 40

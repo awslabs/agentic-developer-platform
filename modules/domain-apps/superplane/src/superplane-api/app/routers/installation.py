@@ -11,6 +11,7 @@ from app.database import get_session
 from app.installation import (
     capabilities_async,
     prepared_lifecycle_binding,
+    registration_runtime_checks,
     runtime_dependencies,
 )
 from app.management import management_only
@@ -55,6 +56,24 @@ async def installation_readiness(
         dependencies.values()
     )
     executable = executable and all(capabilities.values())
+    runtime_eligibility = None
+    if org_id is not None:
+        from app.operation_activation import expected_lifecycle_binding
+
+        try:
+            binding = expected_lifecycle_binding()
+            checks = await registration_runtime_checks(composition, org_id)
+            if binding == expected_lifecycle_binding() and all(
+                value is True for value in checks.values()
+            ):
+                runtime_eligibility = {
+                    "organization_id": str(org_id),
+                    "worker_image_digest": binding["worker_image_digest"],
+                    "worker_state": "executable",
+                    "checks": checks,
+                }
+        except Exception:
+            runtime_eligibility = None
     return {
         "release_id": os.environ.get("SUPERPLANE_RELEASE_ID"),
         "source_revision": os.environ.get("SUPERPLANE_SOURCE_REVISION"),
@@ -62,6 +81,7 @@ async def installation_readiness(
         "operation_dispatch_enabled": settings.superplane_operation_dispatch_enabled,
         "paid_admission_enabled": executable,
         "paid_worker_binding": {"prepared": prepared, "executable": executable},
+        "runtime_eligibility": runtime_eligibility,
         "domain_auth_enforced": getattr(request.app.state, "domain_policy", None)
         is not None,
         # Exactly the four booleans, unchanged: the post-rollout recheck asserts

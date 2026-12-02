@@ -106,6 +106,7 @@ jobs:
             modules/agent-factory/webhook-ingress/tests/test_scaledjob_manifest.py \
             modules/agent-factory/webhook-ingress/tests/test_engine_command_signing_iam.py \
             modules/agent-factory/webhook-ingress/tests/test_webhook_waf.py \
+            modules/agent-factory/webhook-ingress/tests/test_terraform_convergence.py \
             modules/agent-factory/webhook-ingress/tests/test_correlation_pointer_attribute_boundary_5663.py \
             modules/agent-factory/webhook-ingress/scripts/tests/test_domain_operation_registration.py
       - name: Check Terraform rollout states with mocked providers

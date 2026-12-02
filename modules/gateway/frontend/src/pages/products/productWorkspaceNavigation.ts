@@ -4,7 +4,7 @@ import type { L5Service } from './services/L5ServiceJourney';
 
 export const productWorkspaces = [
   ['profile', 'Profile'], ['build', 'Build'], ['release', 'Release'], ['operate', 'Operate'],
-  ['insights', 'Insights'], ['agents', 'Agents'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend'],
+  ['insights', 'Insights'], ['agents', 'Agents'], ['superplane', 'AI Superplane'], ['knowledge', 'Knowledge'], ['architecture', 'Architecture'], ['budget', 'Budget & spend'],
 ] as const;
 export type ProductWorkspace = typeof productWorkspaces[number][0];
 

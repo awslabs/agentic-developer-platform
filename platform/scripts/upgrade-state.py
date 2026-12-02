@@ -13,6 +13,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -20,9 +21,16 @@ import urllib.request
 # apply and an --update run cannot disagree about which subnets the cluster keeps.
 # This module is loaded by path in tests, so sys.path may not contain its directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "modules/agent-context/scripts"))
+from worker_door_build import build_only_state  # noqa: E402
 import capacity_subnets  # noqa: E402
 from native_credential_inputs import native_credential_settings  # noqa: E402
-from product_dispatch_inputs import product_dispatch_settings  # noqa: E402
+from github_user_access_inputs import retained_settings as github_user_access_settings  # noqa: E402
+from product_profile_inputs import retained_settings as product_profile_settings  # noqa: E402
+from product_onboarding_inputs import retained_settings as product_onboarding_settings  # noqa: E402
+from product_dispatch_inputs import gitlab_flow_settings, product_dispatch_settings  # noqa: E402
+from crew_dashboard_inputs import retained_settings as crew_dashboard_settings  # noqa: E402
+from agent_control_inputs import retained_settings as agent_control_settings  # noqa: E402
 from teardown import instances as teardown_instances, protected as teardown_protected  # noqa: E402
 
 
@@ -150,25 +158,85 @@ def legacy_chat_settings(state, saved):
     return result
 
 
+def gitlab_ingress_settings(state, saved):
+    """Recover omitted GitLab selections before the first webhook update."""
+    keys = ("gitlab_webhook_enabled", "gitlab_legacy_webhook_secret_enabled",
+            "gitlab_model_policy_enabled", "gitlab_project_registry_enabled")
+    functions = [a for r, a in resources(state, "aws_lambda_function")
+                 if not r.get("module") and r["name"] == "gitlab_webhook"]
+    secrets = [a for r, a in resources(state, "aws_secretsmanager_secret")
+               if not r.get("module") and r["name"] == "gitlab_webhook_secret"]
+    if len(functions) > 1 or len(secrets) > 1:
+        raise ValueError("Ambiguous retained GitLab ingress ownership")
+    if not functions and not secrets and not any(key in (saved or {}) for key in keys):
+        return {}
+    environment = (functions[0].get("environment") or [{}])[0].get("variables", {}) if functions else {}
+    # A failed legacy create may have persisted the secret before the Lambda.
+    # Retain that selected module instead of deleting its owned credential.
+    values = {keys[0]: bool(functions or secrets), keys[1]: bool(secrets)}
+    for key, name in ((keys[2], "ADP_GITLAB_MODEL_POLICY_ENABLED"),
+                      (keys[3], "ADP_GITLAB_PROJECT_REGISTRY_ENABLED")):
+        value = environment.get(name, "false")
+        if value not in ("true", "false"):
+            raise ValueError(f"Invalid retained GitLab ingress input: {key}")
+        values[key] = value == "true"
+    for key in keys:
+        if key in (saved or {}):
+            if type(saved[key]) is not bool:
+                raise ValueError(f"Invalid retained GitLab ingress input: {key}")
+            values[key] = saved[key]
+    return values
+
+
+def probe_scheduler_settings(state, saved):
+    """Older outputs omitted the scheduler; preserve its actual hold and limits."""
+    names = {'persona_model_probe_enabled', 'persona_model_probe_schedule', 'persona_model_probe_deadline_seconds'}
+    rows = [attrs for resource, attrs in resources(state, 'kubernetes_cron_job_v1')
+            if resource.get('name') == 'persona_model_probe' and not resource.get('module')]
+    if not rows or names.issubset(saved or {}):
+        return {}
+    if len(rows) != 1:
+        raise ValueError('Ambiguous retained persona model probe scheduler')
+    spec = rows[0]['spec'][0]
+    deadline = spec['job_template'][0]['spec'][0]['active_deadline_seconds']
+    if type(spec.get('suspend')) is not bool or not spec.get('schedule') or not isinstance(deadline, (int, float)):
+        raise ValueError('Invalid retained persona model probe scheduler')
+    values = {'persona_model_probe_enabled': not spec['suspend'], 'persona_model_probe_schedule': spec['schedule'],
+              'persona_model_probe_deadline_seconds': deadline}
+    return {key: value for key, value in values.items() if key not in (saved or {})}
+
+
 def release_settings(state, module):
     """Retain account-local inputs; never import platform dev activation flags."""
-    native = native_credential_settings(state) if module == "gateway" else {}
-    dispatch = product_dispatch_settings(state) if module == "gateway" else {}
+    native = {**native_credential_settings(state), **github_user_access_settings(state), **product_profile_settings(state), **product_onboarding_settings(state),
+              **crew_dashboard_settings(state), **agent_control_settings(state)} if module == "gateway" else {}
+    dispatch = {**product_dispatch_settings(state), **gitlab_flow_settings(state)} if module == "gateway" else {}
     if os.environ.get("ADP_PORTABLE_RELEASE_CONFIG") != "true":
         # Security cutovers remain authoritative on subsequent source updates,
         # even when an older operator overlay still contains legacy defaults.
         saved = output(state, "release_configuration", {})
         security = {
             'platform': {'agent_authority_legacy_workers_drained', 'agent_legacy_worker_admin_retired'},
-            'gateway': {'orchestration_agent_authority_enabled'},
+            'gateway': {'orchestration_agent_authority_enabled', 'gitlab_automation_table',
+                'gitlab_origin_arn', 'gitlab_origin_dns',
+                'task_api_prerequisites_enabled', 'task_api_artifact_bucket_name', 'task_api_flags', 'task_api_runtime_bindings',
+                'enable_codex_validation_route', 'codex_validation_lambda_invoke_arn'},
             'webhook-ingress': {'agent_authority_prepared', 'agent_authority_enabled',
                 'agent_authority_runtime_ready', 'agent_authority_legacy_workers_drained',
                 'agent_task_source_isolation_confirmed', 'agent_legacy_worker_admin_retired',
-                'agent_worker_admission_paused', 'agent_authority_worker_image_digests'},
+                'agent_worker_admission_paused', 'agent_authority_worker_image_digests',
+                'agent_explanations_enabled', 'agent_control_enabled',
+                'internal_human_tasks_enabled', 'internal_human_tasks_admission_ready', 'internal_task_artifact_bucket_name',
+                'task_api_worker_enabled', 'task_api_recovery_enabled', 'task_api_admission_enabled', 'task_api_human_enabled',
+                'persona_model_probe_enabled', 'persona_model_probe_schedule', 'persona_model_probe_deadline_seconds',
+                'gitlab_automation_table', 'gitlab_automation_instance', 'codex_validation_service_endpoint',
+                'task_persona_tools', 'task_tool_invoke_resources'},
         }
         if not isinstance(saved, dict):
             raise ValueError(f"Invalid retained {module} security configuration")
-        return {**{key: value for key, value in saved.items() if key in security.get(module, set())}, **native, **dispatch}
+        gitlab = gitlab_ingress_settings(state, saved) if module == "webhook-ingress" else {}
+        scheduler = probe_scheduler_settings(state, saved) if module == 'webhook-ingress' else {}
+        return {**{key: value for key, value in saved.items() if key in security.get(module, set())}, **native, **dispatch, **gitlab, **scheduler}
     contract = Path(__file__).resolve().parents[2] / "config/release-defaults/preserved-inputs.json"
     keys = set(json.loads(contract.read_text())[module])
     saved = output(state, "release_configuration")
@@ -177,13 +245,16 @@ def release_settings(state, module):
     if saved is not None and (not isinstance(saved, dict) or set(saved) - keys):
         raise ValueError(f"Invalid retained {module} release configuration")
     chat = legacy_chat_settings(state, saved) if module == "gateway" else {}
+    # Older outputs existed without carrying ingress/mixed-mode selections.
+    gitlab = gitlab_ingress_settings(state, saved) if module == "webhook-ingress" else {}
+    scheduler = probe_scheduler_settings(state, saved) if module == 'webhook-ingress' else {}
     if module == "gateway" and "create_test_users" not in (saved or {}) and any(
             r["type"] == "aws_cognito_user" and r["name"] in {"test_user", "test_admin"}
             for r, _ in resources(state)):
         raise ValueError("Existing test users have no retained configuration; use a reviewed direct upgrade with original "
                          "target-specific tfvars before a portable upgrade, to avoid deleting the only administrator")
     if saved is not None:
-        return {**chat, **saved, **native, **dispatch}
+        return {**chat, **saved, **native, **dispatch, **gitlab, **scheduler}
     # Older states did not retain inputs. Basic settings can be recovered from
     # their resources. Activated Task/authority configurations need exact original
     # inputs; guessing could disable active work or copy another account's proof.
@@ -223,7 +294,7 @@ def release_settings(state, module):
             env = (attrs.get("environment") or [{}])[0].get("variables", {})
             if "FEATURE_ORCHESTRATION_ENGINE_ENABLED" in env:
                 result["orchestration_engine_enabled"] = env["FEATURE_ORCHESTRATION_ENGINE_ENABLED"] == "true"
-    return {**result, **chat, **native, **dispatch}
+    return {**result, **chat, **native, **dispatch, **gitlab, **scheduler}
 
 
 def preserve_access(state, cluster, extra=(), requested_cidrs=()):
@@ -471,6 +542,61 @@ def factory_settings(state):
     return result
 
 
+def marker_key_snapshot(states, environment):
+    """Read only metadata for the one Terraform-owned worker signing key."""
+    state = states.get("webhook-ingress", {})
+    owned = [instance["attributes"] for resource in state.get("resources", [])
+             if resource.get("mode") == "managed" and resource.get("type") == "aws_secretsmanager_secret"
+             and resource.get("name") == "marker_signing_key" and not resource.get("module")
+             for instance in resource.get("instances", []) if not instance.get("deposed")]
+    if not owned:
+        return None
+    name = f"adp/{environment}/webhook-ingress/marker-signing-key"
+    if (len(owned) != 1 or not state.get("lineage") or owned[0].get("name") != name
+            or not re.fullmatch(rf"arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{{12}}:secret:{re.escape(name)}-[A-Za-z0-9]{{6}}",
+                                owned[0].get("arn", ""))):
+        raise ValueError("Worker marker key has no unique canonical owner")
+    attrs = owned[0]
+    arn = attrs["arn"]
+    meta = aws("secretsmanager", "describe-secret", "--secret-id", arn)
+    if meta.get("ARN") != arn or meta.get("Name") != name or meta.get("DeletedDate"):
+        raise ValueError("Worker marker key metadata differs from its canonical owner")
+    # This API has no CLI/SDK paginator. Follow its service NextToken explicitly,
+    # including versions without staging labels; a first page is not an inventory.
+    versions, token, seen_tokens, seen_versions = [], None, set(), set()
+    while True:
+        token_args = ("--next-token", token) if token is not None else ()
+        inventory = aws("secretsmanager", "list-secret-version-ids", "--secret-id", arn, "--include-deprecated", *token_args)
+        if not isinstance(inventory, dict):
+            raise ValueError("Worker marker key version inventory is incomplete or invalid")
+        page = inventory.get("Versions")
+        if (inventory.get("ARN") != arn or inventory.get("Name") != name
+                or not isinstance(page, list)
+                or any(not isinstance(v, dict) or not isinstance(v.get("VersionId"), str) or not v["VersionId"]
+                       or not isinstance(v.get("VersionStages", []), list)
+                       or any(not isinstance(stage, str) for stage in v.get("VersionStages", [])) for v in page)):
+            raise ValueError("Worker marker key version inventory is incomplete or invalid")
+        page_ids = [v["VersionId"] for v in page]
+        if len(set(page_ids)) != len(page_ids) or seen_versions.intersection(page_ids):
+            raise ValueError("Worker marker key version inventory contains duplicate versions")
+        versions.extend(page)
+        seen_versions.update(page_ids)
+        if "NextToken" not in inventory:
+            break
+        token = inventory["NextToken"]
+        if not isinstance(token, str) or not token.strip() or token in seen_tokens:
+            raise ValueError("Worker marker key version inventory pagination is invalid")
+        seen_tokens.add(token)
+    return {
+        "owner": {"address": "aws_secretsmanager_secret.marker_signing_key", "state_lineage": state["lineage"],
+                  **{key: attrs.get(key) for key in ("arn", "name", "kms_key_id", "tags_all")}},
+        "metadata": {"arn": arn, "name": name, "kms_key_id": meta.get("KmsKeyId"),
+                     "tags": sorted(meta.get("Tags", []), key=lambda tag: (tag["Key"], tag["Value"]))},
+        "versions": sorted(({"version_id": v["VersionId"], "stages": sorted(v.get("VersionStages", []))}
+                            for v in versions), key=lambda v: v["version_id"]),
+    }
+
+
 def integration_snapshot(states, environment):
     prefixes = (f"adp/{environment}/",)
     secrets = {}
@@ -495,17 +621,123 @@ def integration_snapshot(states, environment):
                     rows.append({k: v for k, v in row.items() if k in (
                         "identity_type", "identity_value", "org_id", "tenant_id", "installation_id", "app_id")})
             mappings[attrs["name"]] = rows
-    return {"secrets": secrets, "mappings": mappings}
+    result = {"secrets": secrets, "mappings": mappings}
+    marker = marker_key_snapshot(states, environment)
+    if marker is not None:
+        result["marker_key"] = marker
+        secrets[marker["owner"]["arn"]] = sorted(v["version_id"] for v in marker["versions"] if "AWSCURRENT" in v["stages"])
+    return result
 
 
-def assert_integrations_preserved(before, after):
+def verified_first_marker_initialization(before, after, arn, receipt):
+    """Permit the installer's first version, never key rotation or recovery."""
+    original, current = before.get("marker_key"), after.get("marker_key")
+    if not isinstance(original, dict) or not isinstance(current, dict) or not isinstance(receipt, dict):
+        return False
+    owner = original.get("owner", {})
+    version = receipt.get("version_id")
+    name = f"adp/{before.get('environment')}/webhook-ingress/marker-signing-key"
+    return (owner.get("address") == "aws_secretsmanager_secret.marker_signing_key"
+            and owner.get("arn") == arn and owner.get("name") == name
+            and bool(owner.get("state_lineage"))
+            and bool(re.fullmatch(rf"arn:aws:secretsmanager:[a-z0-9-]+:{re.escape(before.get('account', ''))}:secret:{re.escape(name)}-[A-Za-z0-9]{{6}}", arn))
+            and current.get("owner") == owner and current.get("metadata") == original.get("metadata")
+            and isinstance(original.get("metadata"), dict)
+            and original["metadata"].get("arn") == arn and original["metadata"].get("name") == name
+            and before["secrets"].get(arn) == [] and original.get("versions") == []
+            and receipt.get("phase") == "verified" and receipt.get("secret_arn") == arn
+            and receipt.get("state_lineage") == owner["state_lineage"]
+            and isinstance(version, str) and bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", version))
+            and receipt.get("operation_id") == version
+            and isinstance(receipt.get("payload_sha256"), str)
+            and bool(re.fullmatch(r"[0-9a-f]{64}", receipt["payload_sha256"]))
+            and after["secrets"].get(arn) == [version]
+            and current.get("versions") == [{"version_id": version, "stages": ["AWSCURRENT"]}])
+
+
+def assert_integrations_preserved(before, after, marker_initialization=None):
+    original_marker = before.get("marker_key")
+    if original_marker is not None:
+        current_marker = after.get("marker_key", {})
+        if any(current_marker.get(key) != original_marker.get(key) for key in ("owner", "metadata")):
+            raise ValueError("Worker marker ownership, KMS or metadata changed during upgrade")
+    initialized_marker = None
     for arn, versions in before["secrets"].items():
         if after["secrets"].get(arn) != versions:
-            raise ValueError(f"GitHub credential version changed or disappeared: {arn}")
+            if verified_first_marker_initialization(before, after, arn, marker_initialization):
+                initialized_marker = {"secret_arn": arn, "version_id": marker_initialization["version_id"]}
+            else:
+                raise ValueError(f"Protected credential version changed or disappeared: {arn}")
+    if original_marker is not None and initialized_marker is None and after["marker_key"]["versions"] != original_marker["versions"]:
+        raise ValueError("Existing worker marker version inventory changed during upgrade")
     for table, rows in before["mappings"].items():
         for row in rows:
             if not any(all(candidate.get(k) == v for k, v in row.items()) for candidate in after["mappings"].get(table, [])):
                 raise ValueError(f"Existing GitHub installation mapping changed in {table}")
+    return initialized_marker
+
+
+def gateway_api_origin_settings(state, account, region):
+    """Retain the API origin wired after the gateway's initial deployment.
+
+    The Ingress-managed ALB inputs are not in release_configuration. Bind them
+    through the original CloudFront resources instead of defaulting them off
+    when preparing an upgrade or an optional module's routing-only plan.
+    """
+    frontends = [attrs for resource, attrs in resources(state, "aws_cloudfront_distribution")
+                 if resource.get("module") == "module.cloudfront" and resource["name"] == "frontend"]
+    api_origins = [attrs for resource, attrs in resources(state, "aws_cloudfront_vpc_origin")
+                   if resource.get("module") == "module.cloudfront" and resource["name"] == "api"]
+    paths = {"/api/*", "/.well-known/*"}
+    routes = [route for frontend in frontends for route in (frontend.get("ordered_cache_behavior") or [])
+              if route.get("path_pattern") in paths]
+    if not api_origins and not routes:
+        return {}
+    # The gateway root exposes only the VPC API inputs (its public ALB input is
+    # empty). Refuse legacy custom-origin routes rather than invent a migration.
+    error = "Cannot preserve gateway API routing: original CloudFront bindings are incomplete or ambiguous"
+    if len(frontends) != 1 or len(api_origins) != 1:
+        raise ValueError(error)
+    api = api_origins[0]
+    if not api.get("id"):
+        raise ValueError(error)
+    origins = [origin for origin in (frontends[0].get("origin") or [])
+               if any(config.get("vpc_origin_id") == api["id"] for config in (origin.get("vpc_origin_config") or []))]
+    if len(origins) != 1 or len(routes) != 2 or {route["path_pattern"] for route in routes} != paths:
+        raise ValueError(error)
+    origin = origins[0]
+    if not origin.get("origin_id") or any(route.get("target_origin_id") != origin["origin_id"] for route in routes):
+        raise ValueError(error)
+    endpoints = api.get("vpc_origin_endpoint_config") or []
+    configs = origin.get("vpc_origin_config") or []
+    if len(endpoints) != 1 or len(configs) != 1:
+        raise ValueError(error)
+    arn, dns = endpoints[0].get("arn", ""), origin.get("domain_name", "")
+    if (not isinstance(arn, str) or not re.fullmatch(
+            rf"arn:aws:elasticloadbalancing:{re.escape(region)}:{re.escape(account)}:loadbalancer/app/[A-Za-z0-9-]+/[A-Za-z0-9]+", arn)
+            or not isinstance(dns, str) or not re.fullmatch(r"[a-zA-Z0-9.-]+", dns)
+            or not dns.endswith(f".{region}.elb.amazonaws.com")):
+        raise ValueError("Cannot preserve gateway API routing: ALB binding differs from the target account or region")
+    settings = dict(enable_vpc_origin=True, internal_alb_arn=arn, internal_alb_dns=dns)
+    for name in ("read", "keepalive"):
+        value = configs[0].get(f"origin_{name}_timeout")
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 60:
+            raise ValueError("Cannot preserve gateway API routing: invalid retained origin timeout")
+        settings[f"vpc_origin_{name}_timeout"] = value
+    return settings
+
+
+def gitlab_origin_settings(state):
+    """Recover routing even from releases predating its retained input fields."""
+    values = {}
+    for resource, attrs in resources(state):
+        if resource["type"] == "aws_cloudfront_vpc_origin" and "gitlab" in resource["name"]:
+            values["gitlab_origin_arn"] = attrs["vpc_origin_endpoint_config"][0]["arn"]
+        if resource["type"] == "aws_cloudfront_distribution":
+            for origin in attrs.get("origin", []):
+                if "gitlab" in origin.get("origin_id", "").lower():
+                    values["gitlab_origin_dns"] = origin["domain_name"]
+    return values
 
 
 def prepare(args):
@@ -531,6 +763,9 @@ def prepare(args):
             states[name] = state
     if "platform" not in states:
         raise ValueError("--update requires existing platform state")
+    build_only = [name for name in states if name == "agent-context" and build_only_state(
+        states[name], account=args.account, region=args.region, environment=args.environment)]
+    runtime_modules = [name for name in states if name not in build_only]
     cluster_name = output(states["platform"], "eks_cluster_name")
     if cluster_name != f"adp-{args.environment}-eks-cluster":
         raise ValueError("Platform state names an unexpected EKS cluster")
@@ -571,15 +806,12 @@ def prepare(args):
     if brokers:
         broker_before = aws("lambda", "get-function-configuration", "--function-name", brokers[0]["function_name"])["Environment"]["Variables"]
         gateway.update(broker_settings(broker_before))
-    # Retain customer CloudFront hostnames and their certificates.
+    # Retain runtime-wired API routing, optional GitLab and customer hostnames.
+    gateway.update(gateway_api_origin_settings(gateway_state, args.account, args.region))
+    gateway.update(gitlab_origin_settings(gateway_state))
     for resource, attrs in resources(gateway_state):
-        if resource["type"] == "aws_cloudfront_vpc_origin" and "gitlab" in resource["name"]:
-            gateway["gitlab_origin_arn"] = attrs["vpc_origin_endpoint_config"][0]["arn"]
         if resource["type"] != "aws_cloudfront_distribution":
             continue
-        for origin in attrs.get("origin", []):
-            if "gitlab" in origin.get("origin_id", "").lower():
-                gateway["gitlab_origin_dns"] = origin["domain_name"]
         aliases = attrs.get("aliases") or []
         if len(aliases) > 1:
             raise ValueError("Multiple CloudFront aliases require explicit environment configuration")
@@ -591,7 +823,7 @@ def prepare(args):
     if "agent-factory" in states and "github_org" not in factory:
         raise ValueError("Existing factory state has no organization; provide its original configuration before upgrading")
     factory.update(environment=args.environment, aws_region=args.region, gateway_deployed="gateway" in states,
-                   enable_agent_context_rbac="agent-context" in states)
+                   enable_agent_context_rbac="agent-context" in runtime_modules)
     write_json(directory / "agent-factory.tfvars.json", factory)
     write_json(directory / "agent-context.tfvars.json", {"environment": args.environment, "aws_region": args.region})
     ws = states.get("webhook-ingress", {})
@@ -613,6 +845,7 @@ def prepare(args):
     write_json(directory / "webhook-ingress.tfvars.json", webhook)
     snapshot = integration_snapshot(states, args.environment)
     snapshot.update(account=args.account, environment=args.environment, modules=list(states),
+                    preserved_image_builders=build_only,
                     outputs={name: integration_outputs(state) for name, state in states.items()},
                     broker_function=brokers[0]["function_name"] if brokers else None,
                     broker_settings={k: v for k, v in broker_before.items() if k in (
@@ -620,11 +853,13 @@ def prepare(args):
                         "ALLOWLIST_MODE", "ALLOWED_ORGS", "ALLOW_OPEN_SIGNUP", "GITHUB_TOKEN_SECRET_ARN")})
     write_json(directory / "integration-before.json", snapshot)
     old_cidrs = set(cluster["resourcesVpcConfig"].get("publicAccessCidrs", []))
-    env = {"UPGRADE_MODULES": ",".join(states), "UPGRADE_BROKER_ENABLED": str(bool(brokers)).lower(),
+    env = {"UPGRADE_MODULES": ",".join(runtime_modules), "UPGRADE_BROKER_ENABLED": str(bool(brokers)).lower(),
            "UPGRADE_NEEDS_EKS_ACCESS": str(cluster["resourcesVpcConfig"].get("endpointPublicAccess", False)
                and set(platform["eks_public_access_cidrs"]) != old_cidrs).lower()}
     (directory / "context.env").write_text("\n".join(f"export {k}={shlex.quote(v)}" for k, v in env.items()) + "\n")
-    print("Discovered existing modules: " + ", ".join(states))
+    print("Discovered existing modules: " + ", ".join(runtime_modules))
+    if build_only:
+        print("Preserving image builder outside runtime deployment scope: " + ", ".join(build_only))
     print(f"Saved GitHub preservation snapshot ({len(snapshot['secrets'])} secrets, "
           f"{sum(map(len, snapshot['mappings'].values()))} installation rows); secret values were not read")
 
@@ -698,6 +933,37 @@ def prepare_factory(args):
 
 
 def verify(args):
+    """Keep every prior result, and never expose a stale success as current."""
+    directory = Path(args.directory)
+    attempt = Path(tempfile.mkdtemp(prefix="verification-attempt-", dir=directory))
+    names = ("integration-verification.json", "module-verification.json")
+    for name in names:
+        current = directory / name
+        if current.exists():
+            prior = attempt / ("previous-" + name)
+            prior.write_bytes(current.read_bytes())
+            prior.chmod(0o600)
+
+    def publish(name, result):
+        result = dict(result, attempt=attempt.name)
+        write_json(attempt / name, result)
+        temporary = directory / (name + ".tmp")
+        write_json(temporary, result)
+        temporary.replace(directory / name)
+
+    for name in names:
+        publish(name, {"status": "running", "preserved": False})
+    try:
+        integration, modules = verify_integrations(args)
+    except (ValueError, RuntimeError, KeyError, OSError, TypeError) as error:
+        for name in names:
+            publish(name, {"status": "failed", "preserved": False, "error": str(error)})
+        raise
+    publish(names[0], dict(integration, status="passed"))
+    publish(names[1], dict(modules, status="passed"))
+
+
+def verify_integrations(args):
     directory = Path(args.directory)
     before = json.loads((directory / "integration-before.json").read_text())
     if aws("sts", "get-caller-identity")["Account"] != before["account"]:
@@ -716,6 +982,11 @@ def verify(args):
         aws("s3api", "get-object", "--bucket", f"adp-terraform-state-{before['account']}", "--key", key, str(target))
         target.chmod(0o600)
         current = json.loads(target.read_text())
+        if name in before.get("preserved_image_builders", []):
+            if current != states[name]:
+                raise ValueError("Preserved context-mcp image builder state changed during core upgrade")
+            if name in required:
+                raise ValueError("Image builder prerequisites do not establish agent-context runtime installation")
         if name in required and not list(resources(current)):
             raise ValueError(f"Required module {name} has no deployed resources")
         for key, value in expected.items():
@@ -723,16 +994,21 @@ def verify(args):
                 raise ValueError(f"Existing integration endpoint changed: {name}/{key}")
         states[name] = current
     after = integration_snapshot(states, before["environment"])
-    assert_integrations_preserved(before, after)
+    marker_path = directory / "marker-initialization.json"
+    marker_initialization = json.loads(marker_path.read_text()) if marker_path.exists() else None
+    initialized_marker = assert_integrations_preserved(before, after, marker_initialization)
     if before["broker_function"]:
         variables = aws("lambda", "get-function-configuration", "--function-name", before["broker_function"])["Environment"]["Variables"]
         for key, value in before["broker_settings"].items():
             if variables.get(key) != value:
                 raise ValueError(f"Existing GitHub broker setting changed: {key}")
-    write_json(directory / "integration-verification.json", {"preserved": True, "secret_count": len(before["secrets"]),
-               "installation_rows": sum(map(len, before["mappings"].values()))})
-    write_json(directory / "module-verification.json", {"required": sorted(required), "verified": sorted(modules)})
-    print("Existing GitHub credentials, installation mappings and broker settings preserved")
+    result = {"preserved": True, "secret_count": len(before["secrets"]),
+              "installation_rows": sum(map(len, before["mappings"].values()))}
+    if initialized_marker is not None:
+        result["first_marker_initialization"] = initialized_marker
+        print("Canonical first worker marker initialization verified")
+    print("Existing credentials, installation mappings and broker settings preserved")
+    return result, {"required": sorted(required), "verified": sorted(modules)}
 
 
 def main():

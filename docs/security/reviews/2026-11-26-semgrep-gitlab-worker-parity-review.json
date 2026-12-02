@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "purpose": "Focused renewal of one exact GitLab SSRF occurrence after native worker model/failure parity changes; no blanket suppression or vulnerability acceptance",
+  "reviewed_source_revision": "72838e271f6f673c41e54c623b534512e9fc2a2e",
+  "construction_base_revision": "dc07a056b73770b346f88afe2af0970f98e9f457",
+  "fingerprint": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf:modules/agent-factory/codex-reviewer/src/gitlab.ts:20",
+  "native_severity": "high",
+  "severity_source": "native",
+  "disposition": "reviewed_no_vulnerability_at_this_sink",
+  "justification": "The destination remains the protected own-run GitLab session origin plus its immutable project ID and an allowlisted project-relative operation. HTTPS, URL userinfo/query/fragment rejection, positive integer project identity, scoped token lookup and redirect refusal are unchanged. The only changed dependency adds dispatch model hints and a bounded private native failure-report path/read; neither change writes the GitLab origin, project or token binding, nor supplies an API host/path. Static review of the current eight-source call chain finds no caller-selected URL reaching this sink under the existing protected-worker and deployment-owned registration boundary.",
+  "sources": {
+    "modules/agent-factory/agent-worker-image/entrypoint.py": "5afa6e8537078f6a2a9bdd672bc8f144ae04080b7ee9e31e5befafc1f997d487",
+    "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py": "431a984df3d96d9dfd09dc376520d1226dcd5797eeceaa61793a51c8744a811b",
+    "modules/agent-factory/agent-worker-image/lib/status_gateway_client.py": "bee797ddc7cdb1ee8a1389bad9a096c578696f76d81a57c57aa87685d549388e",
+    "modules/agent-factory/codex-reviewer/src/gitlab-cli.ts": "ab26c73c39766d97ee67b969df00c022a4bb21af29ecf9b39849a6da53a7b75c",
+    "modules/agent-factory/codex-reviewer/src/gitlab.ts": "03296721a0d015afeb858ee3dc22e398af00d962be10bfccffc4d1454fc54f27",
+    "modules/gateway/src/agentauth/gitlab_execution.py": "1a1c675df9e5e8ff37d93504f2a32f6a8ed2e7c6f121cd5fb3f9d0ff4751c3ba",
+    "modules/gateway/src/agentauth/root_bindings.py": "50f7d2e954c8c9f909d3fea7aab114f02549db26f3155b7cef471c4e47ddad3e",
+    "modules/gateway/src/agentauth/run_services.py": "b825012a3b65dd300c0e5ada1a2e2f91712b258aa6fcf3cc8079497b0fe4da90"
+  },
+  "method": "Static sink, caller and dependency review plus canonical local source-binding invalidation checks. This document does not claim a fresh scanner run, final-source CI or root approval.",
+  "input_and_trust_trace": [
+    "The protected supported-persona worker bootstraps run identity, requests its own /gitlab/session with an empty body, and passes the response to the unchanged checkout validator.",
+    "The own-run client validates HTTPS control configuration; SigV4, run credential and projected workload token authenticate the request. Environment proxies and redirects remain disabled and responses bounded.",
+    "The gateway revalidates live execution, current deployment-owned/static or managed registration, tenant/repo/persona, Product membership and relationship revision. Only the matching unexpired non-admin project bot credential is returned after live project identity checks.",
+    "Checkout compares session Product/Project/persona/repository/issue to the protected dispatch, rejects invalid HTTPS URL features and unsafe repository paths, writes a private token file, and overwrites ADP_GITLAB_INSTANCE/PROJECT_ID/TOKEN_FILE from the validated session.",
+    "gitlabProject validates the selected HTTPS URL and positive integer project ID. gitlabApi permits only issues, merge_requests, repository/branches or pipelines relative paths, rejects literal traversal and refuses redirects. CLI input and issue/MR text do not supply the origin.",
+    "The eleven new model propagation lines only assign/remove ADP_MODEL_REQUESTED/ADP_MODEL_RESOLVED and select ANTHROPIC_MODEL. They do not modify GitLab origin/project/credential variables or the checkout validation.",
+    "The seven new failure-report lines select failure.json within the existing private temporary directory and read at most16KiB after a failed non-reviewer child. They feed the existing native failure classifier, not URL construction or credential selection."
+  ],
+  "line_references": [
+    {
+      "path": "modules/agent-factory/codex-reviewer/src/gitlab.ts",
+      "start": 4,
+      "end": 24
+    },
+    {
+      "path": "modules/agent-factory/codex-reviewer/src/gitlab-cli.ts",
+      "start": 1,
+      "end": 27
+    },
+    {
+      "path": "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py",
+      "start": 22,
+      "end": 49
+    },
+    {
+      "path": "modules/agent-factory/agent-worker-image/entrypoint.py",
+      "start": 1154,
+      "end": 1203
+    },
+    {
+      "path": "modules/agent-factory/agent-worker-image/entrypoint.py",
+      "start": 1233,
+      "end": 1240
+    },
+    {
+      "path": "modules/agent-factory/agent-worker-image/entrypoint.py",
+      "start": 1271,
+      "end": 1280
+    },
+    {
+      "path": "modules/agent-factory/agent-worker-image/lib/status_gateway_client.py",
+      "start": 102,
+      "end": 207
+    },
+    {
+      "path": "modules/gateway/src/agentauth/gitlab_execution.py",
+      "start": 145,
+      "end": 269
+    },
+    {
+      "path": "modules/gateway/src/agentauth/run_services.py",
+      "start": 144,
+      "end": 196
+    },
+    {
+      "path": "modules/gateway/src/agentauth/root_bindings.py",
+      "start": 49,
+      "end": 86
+    }
+  ],
+  "prior_review": {
+    "document": "docs/security/reviews/2026-11-26-semgrep-source-review.json",
+    "document_sha256": "a0a3b7da17a5a51f28e9f7cab623c459d51cbb5f0f93eeb3b0be3020689fced7",
+    "only_invalidated_source": {
+      "modules/agent-factory/agent-worker-image/entrypoint.py": {
+        "prior_sha256": "3b78a0dcbbb04ca572fc2e19301c24ebbf99bb684631710b32713c223d433ca9",
+        "current_sha256": "5afa6e8537078f6a2a9bdd672bc8f144ae04080b7ee9e31e5befafc1f997d487",
+        "runtime_diff_sha256": "5b0acf981b8b26dd1d988fc25a693e089bc7af7b97e0fef7a2c8195b8cdb05ce",
+        "added_lines": 18,
+        "deleted_lines": 0
+      }
+    },
+    "other_seven_bound_sources_byte_identical": true
+  },
+  "retention": {
+    "modified_baseline_row": [
+      3,
+      1
+    ],
+    "total_rows": 208,
+    "unrelated_rows_preserved": 207,
+    "original_sink_rule_message_location_fingerprint_and_severity_unchanged": true,
+    "original_review_documents_unchanged": {
+      "docs/security/reviews/2026-11-26-semgrep-source-review.json": "a0a3b7da17a5a51f28e9f7cab623c459d51cbb5f0f93eeb3b0be3020689fced7",
+      "docs/security/reviews/2026-11-26-semgrep-native-credential-review.json": "9776b9b987023b4d0ae63c8c09aa3d4e399a6647509fd83709f2a54a703d6fb5"
+    },
+    "before_baseline_sha256": "38cea26baf5ec3541724820cc4033419c0ac25599ff2295dcf83c9ec5ae1478a",
+    "historical_ineligible_rows_not_revalidated": true
+  },
+  "controls": {
+    "scanner_rules_version_ignore_scope_severity_and_gate_unchanged": true,
+    "source_sha256": {
+      ".github/workflows/_regression-security.yml": "a7af56f74f5d36d8c18a124f1eee298486ec7befd282ca9c346b8cbf48ff36a7",
+      ".github/workflows/security-scan.yml": "c4040806b9e77b197b6dfd08d0c8bde4eaf4ee004596fa8f021e4de122249c25",
+      ".github/scripts/regression_security.py": "c08d45acccefd63e6aa173524308c2607df1527e2ab93ffe8ddd83c9bcb5df13",
+      ".github/scripts/diff_security_findings.py": "c1e8f2ad9ec9f4744b1b691dda61157b1341d1abd79b2d8b481aaabc416b4a3d",
+      ".github/security/semgrep.yml": "d4840c4fe6360663c8cabbca4cbf6063bc4cc77404be90931c7b5f15d5b1a3ac",
+      ".semgrepignore": "80b1071b976bf6851b8c2d25c97867b4efd335b4a49e3522501523ed8198131e"
+    }
+  },
+  "limitations": [
+    "The registered self-hosted GitLab origin may legitimately be private; this review does not add a public-host restriction or trust arbitrary caller-selected origins.",
+    "The deployment-owned registration, protected worker bootstrap and same-process environment are the stated boundary. Arbitrary code execution that replaces the trusted worker environment is outside this sink assessment.",
+    "The original finding is retained; source changes invalidate this exact review through the canonical gate. No fresh scan, final-source CI or live acceptance is claimed."
+  ]
+}

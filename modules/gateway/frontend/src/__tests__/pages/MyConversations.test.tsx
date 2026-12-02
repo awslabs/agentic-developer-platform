@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MyConversations, { dayLabel, relative } from '@/pages/MyConversations';
+import { MemoryRouter } from 'react-router-dom';
 import { apiClient } from '@/services/api';
+
+/** The page reads its selection from the query string (#10205), so it needs a Router.
+ *  Rendering it bare threw "useLocation() may be used only in the context of a <Router>". */
+const renderPage = (url = '/my-conversations') =>
+  render(<MemoryRouter initialEntries={[url]}><MyConversations /></MemoryRouter>);
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn() } }));
 
@@ -49,16 +55,17 @@ beforeEach(() => {
 
 describe('My conversations (#9027)', () => {
   it('lists conversations newest first with harness and origin badges, then opens the turns', async () => {
-    render(<MyConversations />);
+    renderPage();
     const list = await screen.findByRole('list', { name: 'My conversations' });
     const items = within(list).getAllByRole('listitem');
-    expect(items.map(item => within(item).getByRole('button').textContent)).toEqual(['rank repos by commits', 'fix the login bug', 'Untracked turns', 'fix the login bug on the box']);
+    // A LINK, not a button (#10205): the title carries a shareable href now.
+    expect(items.map(item => within(item).getByRole('link').textContent)).toEqual(['rank repos by commits', 'fix the login bug', 'Untracked turns', 'fix the login bug on the box']);
     expect(items[0]).toHaveTextContent('Codex'); expect(items[0]).toHaveTextContent('Dev Box'); expect(items[0]).toHaveTextContent('openai.gpt-6-astra'); expect(items[0]).toHaveTextContent('2 requests');
     expect(within(list).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual([dayLabel('2026-10-26T10:10:00Z')]);
-    expect(within(items[0]).getByRole('button').getAttribute('title')).toBe('rank repos by commits');
+    expect(within(items[0]).getByRole('link').getAttribute('title')).toBe('rank repos by commits');
     expect(items[1]).toHaveTextContent('Claude Code'); expect(items[1]).toHaveTextContent('Direct');
     expect(items[2]).toHaveTextContent('Kiro Crew'); expect(items[2]).toHaveTextContent('untracked');
-    fireEvent.click(within(items[1]).getByRole('button', { name: 'fix the login bug' }));
+    fireEvent.click(within(items[1]).getByRole('link', { name: 'fix the login bug' }));
     const detail = await screen.findByRole('region', { name: 'Conversation detail' });
     expect(await within(detail).findByText('Fixed it.')).toBeInTheDocument();
     expect(within(within(detail).getByRole('list', { name: 'Conversation turns' })).getByText('fix the login bug')).toBeInTheDocument();
@@ -68,8 +75,8 @@ describe('My conversations (#9027)', () => {
   });
 
   it('says so when only request metadata exists, filters by harness, and loads older pages', async () => {
-    render(<MyConversations />);
-    fireEvent.click(await screen.findByRole('button', { name: 'rank repos by commits' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('link', { name: 'rank repos by commits' }));
     const detail = await screen.findByRole('region', { name: 'Conversation detail' });
     expect(await within(detail).findByRole('note')).toHaveTextContent('not retained by the scrubber');
     const timeline = within(detail).getByRole('list', { name: 'Conversation turns' });
@@ -77,7 +84,7 @@ describe('My conversations (#9027)', () => {
     expect(timeline).toHaveTextContent('12 in / 300 out · $0.012');
     expect(timeline).toHaveTextContent('rank repos by commits');
     fireEvent.click(screen.getByRole('button', { name: 'Load older conversations' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'older web chat' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('link', { name: 'older web chat' })).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Load older conversations' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Harness' }), { target: { value: 'claude_code' } });
     await waitFor(() => expect(within(screen.getByRole('list', { name: 'My conversations' })).getAllByRole('listitem')).toHaveLength(1));
@@ -87,12 +94,12 @@ describe('My conversations (#9027)', () => {
   });
 
   it('opens a Dev Box backup conversation from the same list, counts turns and loads more of them (#9069)', async () => {
-    render(<MyConversations />);
+    renderPage();
     const list = await screen.findByRole('list', { name: 'My conversations' });
     const item = within(list).getAllByRole('listitem')[3];
     expect(item).toHaveTextContent('3 turns'); expect(item).toHaveTextContent('Claude Code'); expect(item).toHaveTextContent('Dev Box');
     expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('2 requests');
-    fireEvent.click(within(item).getByRole('button', { name: 'fix the login bug on the box' }));
+    fireEvent.click(within(item).getByRole('link', { name: 'fix the login bug on the box' }));
     const detail = await screen.findByRole('region', { name: 'Conversation detail' });
     expect(await within(detail).findByText('Looking on the box.')).toBeInTheDocument();
     expect(within(detail).queryByRole('note')).not.toBeInTheDocument();
@@ -105,9 +112,50 @@ describe('My conversations (#9027)', () => {
     expect(calls).toContain('/v1/me/conversations/claude_code/owner-session-1/turns?source=backup&offset=2');
   });
 
+  it('defaults to the Dev Box sessions and titles them as a shareable link (#10205)', async () => {
+    // The owner's complaint: the titles were not clickable, and the gateway half titled a
+    // conversation with its first message -- for Codex, the AGENTS.md preamble, identical
+    // across 43 of 50 rows. The Dev Box index carries the tools' own labels.
+    renderPage();
+    const link = await screen.findByRole('link', { name: 'rank repos by commits' });
+    expect(link).toHaveAttribute('href', expect.stringContaining('conversation=thread-9'));
+    expect(apiClient.get).toHaveBeenCalledWith(expect.stringContaining('source=backup'), expect.anything());
+  });
+
+  it('opens the conversation named in the URL, so a shared link lands on the chat (#10205)', async () => {
+    renderPage('/my-conversations?conversation=thread-9&harness=codex_cli&source=backup');
+    // No click: the selection comes from the query string.
+    expect(await screen.findByRole('region', { name: 'Conversation detail' })).toBeInTheDocument();
+  });
+
+  it('puts the conversation beside the list, not below it, and brings it into view (#10221)', async () => {
+    // The owner's report: "the click on hyperlink opens the detail view at the bottom which
+    // the user cannot see". The panel was rendered after the list in a single narrow column,
+    // so selecting a title scrolled nothing and appeared to do nothing at all.
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderPage();
+    fireEvent.click(await screen.findByRole('link', { name: 'rank repos by commits' }));
+    const panel = await screen.findByRole('region', { name: 'Conversation panel' });
+    // Beside the list on a wide screen, and sticky so it stays visible while the list scrolls.
+    expect(panel.className).toContain('xl:sticky');
+    // Stacked on a narrow screen, so it is scrolled to instead.
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('uses the platform page shell rather than its own narrow column (#10221)', async () => {
+    // It imposed `mx-auto max-w-3xl`, so it read as narrower than every other page. The
+    // master-detail grid matches Context (pages/Knowledge.tsx).
+    const { container } = renderPage();
+    await screen.findByRole('link', { name: 'rank repos by commits' });
+    expect(container.querySelector('main')).toBeNull();
+    expect(container.innerHTML).not.toContain('max-w-3xl');
+    expect(container.querySelector('[class*="xl:grid-cols-"]')).not.toBeNull();
+  });
+
   it('shows an alert with retry when the list fails, and an empty state when there is nothing', async () => {
     vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('boom'));
-    render(<MyConversations />);
+    renderPage();
     expect(await screen.findByText('Could not load your conversations')).toBeInTheDocument();
     vi.mocked(apiClient.get).mockResolvedValueOnce({ conversations: [], next_before: null });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

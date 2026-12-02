@@ -558,7 +558,10 @@ class TestAnthropicRoutes:
                 "metadata": {"user_id": "example-user"},
                 "anthropic_beta": ["body-beta"],
             },
-            headers={"Authorization": "Bearer bg-test-token", "anthropic-beta": "header-beta"},
+            headers={
+                "Authorization": "Bearer bg-test-token",
+                "anthropic-beta": "header-beta,prompt-caching-scope-2026-01-05,redact-thinking-2026-02-12",
+            },
         )
 
         assert response.status_code == 200
@@ -575,6 +578,54 @@ class TestAnthropicRoutes:
         assert body["anthropic_beta"] == ["body-beta", "header-beta"]
         assert response.json()["content"] == mock_bedrock_client.response["content"]
         assert response.json()["usage"]["input_tokens"] >= 50
+
+    def test_adaptive_thinking_tool_round_trip_preserves_signed_history(self, client: TestClient, mock_bedrock_client: MockBedrockClient) -> None:
+        history = [
+            {"type": "thinking", "thinking": "Read the requested file", "signature": "signed-provider-history"},
+            {"type": "redacted_thinking", "data": "opaque-provider-history"},
+            {"type": "tool_use", "id": "tool_read", "name": "Read", "input": {"path": "example.txt"}},
+        ]
+        mock_bedrock_client.response = {
+            "id": "msg_read",
+            "type": "message",
+            "role": "assistant",
+            "model": "global.anthropic.claude-opus-5-5",
+            "content": history,
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 80, "output_tokens": 20},
+        }
+        payload = {
+            "model": "global.anthropic.claude-opus-5-5",
+            "max_tokens": 128,
+            "messages": [{"role": "user", "content": "Read example.txt"}],
+            "tools": [{"name": "Read", "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}}}],
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high"},
+        }
+        first = client.post("/v1/messages", json=payload)
+        assert first.status_code == 200, first.text
+        assert first.json()["content"] == history
+        payload["messages"].extend(
+            [
+                {"role": "assistant", "content": first.json()["content"]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tool_read", "content": "file contents"}]},
+            ]
+        )
+        mock_bedrock_client.response = {
+            **mock_bedrock_client.response,
+            "id": "msg_done",
+            "content": [{"type": "text", "text": "The file contains: file contents"}],
+            "stop_reason": "end_turn",
+        }
+        second = client.post("/v1/messages", json=payload)
+        assert second.status_code == 200, second.text
+        assert len(mock_bedrock_client.invoke_calls) == 2
+        forwarded = mock_bedrock_client.invoke_calls[-1]["body"]
+        assert forwarded["messages"][1]["content"] == history
+        assert forwarded["messages"][2]["content"] == payload["messages"][2]["content"]
+        assert forwarded["thinking"] == payload["thinking"]
+        assert forwarded["output_config"] == payload["output_config"]
+        assert second.json()["content"] == mock_bedrock_client.response["content"]
 
     def test_tool_fidelity_mixed_bedrock_blocks(self, client: TestClient, mock_bedrock_client: MockBedrockClient) -> None:
         blocks = [

@@ -13,6 +13,29 @@ separate from the gateway/platform state. Do not commit generated plans or state
 The native root consumes the original ADP setup identity; it does not create or
 replace the agent space.
 
+For a new Product, set `install_connection_policy = true` in that source root's
+private inputs. It adds a dedicated managed policy to the selected AWS connection
+for this source prefix and service role, preserving its other policies and inline
+quota. Existing installations retain the previous default. Review and apply the
+root in its own private Terraform state before continuing setup.
+
+Then use the Product Security binding's normal **Check** operation in ADP UI,
+CLI or API. For an empty ADP-created workspace, it registers only that Product's
+deterministic source role and bucket, reads them back, and initializes the selected
+threat model. It verifies the original creation receipt and refuses to replace an
+existing source selection. No manual AWS workspace update is required. An absent
+source role or missing connection permission remains a setup prerequisite.
+
+The Security setup's **Check source size** action supports pinned GitHub and
+managed Product GitLab repositories. It reads repository metadata only, using
+GitLab's [file metadata HEAD API](https://docs.gitlab.com/api/repository_files/#get-file-metadata-only)
+to obtain sizes without downloading source contents. Product access and the
+saved revision are checked again before returning the result. Each repository
+shows its provider's capture limits: managed GitLab currently allows 10,000 files
+and a 64 MiB archive. An incomplete tree or mismatched metadata reports an unknown
+size, never a successful partial check. This diagnostic does not start a scan or
+grant run access.
+
 The Product snapshot root publishes the bucket name to
 `/adp/<environment>/gateway/product-source-snapshot-bucket`. Gateway Deploy reads
 that setting into `PRODUCT_SOURCE_SNAPSHOT_BUCKET`. Provision storage before

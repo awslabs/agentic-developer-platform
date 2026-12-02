@@ -15,8 +15,9 @@ Issue #4969.
 
 from tests.migrations.conftest_postgres import (
     connect,
+    pg_head_connect,
     pg_server,
     pg_url,
 )
 
-__all__ = ["connect", "pg_server", "pg_url"]
+__all__ = ["connect", "pg_head_connect", "pg_server", "pg_url"]

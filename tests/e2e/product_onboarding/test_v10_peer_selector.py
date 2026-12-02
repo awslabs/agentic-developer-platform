@@ -3,6 +3,7 @@
 import hashlib
 import subprocess
 import sys
+from contextlib import contextmanager
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -24,11 +25,22 @@ def selected(monkeypatch):
     for actor in ("owner", "observer", "foreign", "revoked"):
         fixture[actor] = {"access_token": "synthetic-" + actor}
     fixture["owner"].update(id_token="synthetic-id", expires_in="3600", tenant_id=fixture["tenant_id"])
+    fixture["revoked"] = fixture["owner"]
     hashes = {name: character * 64 for name, character in
               (("adp", "c"), ("adp-onboard.py", "d"), ("adp-product.py", "e"))}
     cleanup_calls = []
     effect_calls = []
     peer_calls = []
+    revoked = False
+
+    @contextmanager
+    def revoked_access():
+        nonlocal revoked
+        revoked = True
+        try:
+            yield
+        finally:
+            revoked = False
 
     def observe_effects():
         effect_calls.append(1)
@@ -52,6 +64,8 @@ def selected(monkeypatch):
         assert headers["Idempotency-Key"].startswith("deferred_")
         peer = url.rsplit("/", 1)[1]
         actor = headers["Authorization"].removeprefix("Bearer synthetic-")
+        if actor == "owner" and revoked:
+            actor = "revoked"
         unknown = "/no-such-product/" in url
         peer_calls.append((peer, actor, unknown))
         if actor == "owner":
@@ -61,12 +75,14 @@ def selected(monkeypatch):
             observed = reads["unknowns" if unknown else "denials"][actor][peer]
         return SimpleNamespace(status=observed["status"], json=lambda: deepcopy(observed["body"]))
 
-    record = SimpleNamespace(cli_events=[])
+    record = SimpleNamespace(cli_events=[], request=lambda value: value)
     run = {"fixture": fixture, "provider": SimpleNamespace(request=SimpleNamespace(get=get, post=post)),
            "base_url": "https://example.invalid", "binary": "adp", "checksums": hashes,
            "expected_cli_hashes": hashes, "deployment_source_revision": SOURCE,
            "requirements_revision": REQUIREMENTS, "record": record, "page": object(),
            "create_ui_session": lambda: deepcopy(reads["ui_session"]),
+           "resume_ui_session": lambda _session: deepcopy(reads["session_after"]),
+           "revoked_access": revoked_access,
            "observe_effects": observe_effects,
            "cleanup": lambda: cleanup_calls.append(1) or {
                "run_id": fixture["run_id"], "source_revision": SOURCE, "status": "verified",
@@ -110,10 +126,11 @@ def test_peer_selector_exercises_distinct_actors_and_readbacks(monkeypatch):
                          ("l5", "owner", False)]
     assert {actor for _peer, actor, _unknown in peers} == {"owner", "foreign", "revoked"}
     assert [event["command"][1] for event in run["record"].cli_events] == ["product", "onboard"]
+    assert len(run["record"].peer_attempts) == 11
 
 
 @pytest.mark.parametrize("fault", ("missing_product_hash", "wrong_release_pin", "same_actor",
-                                    "wrong_source", "wrong_owner", "no_effect_oracle", "no_cleanup"))
+                                    "wrong_source", "wrong_owner", "no_effect_oracle", "no_cleanup", "no_revocation", "no_ui_resume"))
 def test_peer_selector_refuses_unpinned_or_missing_authority(monkeypatch, fault):
     run, _reads, cleanup, peers, _effects = selected(monkeypatch)
     if fault == "missing_product_hash":
@@ -121,13 +138,17 @@ def test_peer_selector_refuses_unpinned_or_missing_authority(monkeypatch, fault)
     elif fault == "wrong_release_pin":
         run["expected_cli_hashes"] = {**run["checksums"], "adp": "f" * 64}
     elif fault == "same_actor":
-        run["fixture"]["revoked"] = run["fixture"]["owner"]
+        run["fixture"]["observer"] = run["fixture"]["owner"]
     elif fault == "wrong_source":
         run["deployment_source_revision"] = "f" * 40
     elif fault == "wrong_owner":
         run["fixture"]["owner"]["tenant_id"] = "foreign-tenant"
     elif fault == "no_effect_oracle":
         run["observe_effects"] = None
+    elif fault == "no_revocation":
+        run["revoked_access"] = None
+    elif fault == "no_ui_resume":
+        run["resume_ui_session"] = None
     else:
         run["cleanup"] = None
     with pytest.raises(ValueError, match="pinned installed clients"):
@@ -141,7 +162,7 @@ def test_peer_selector_rejects_false_success_and_always_cleans_up(monkeypatch, f
     if fault == "accepted_peer":
         reads["refusals"]["l5"][0]["status"] = 202
     elif fault == "invented_receipt":
-        reads["effects_after"]["receipts"] = ["invented"]
+        reads["effects_after"]["operations"][0]["receipt_fingerprint"] = "f" * 64
     elif fault == "changed_lineage":
         reads["lineage_after"][0]["revision"] = 3
     else:

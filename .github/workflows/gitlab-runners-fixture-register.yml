@@ -1,0 +1,125 @@
+name: GitLab Fixture Runner Registration
+run-name: GitLab fixture registration ${{ inputs.qualification_run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: 'Exact target AWS region'
+        required: false
+        default: us-east-1
+        type: string
+      deployment_scope:
+        description: 'Legacy existing environment, or a separate environment for this exact account'
+        required: false
+        default: legacy
+        type: choice
+        options:
+          - legacy
+          - account
+      source_revision:
+        description: 'Exact reviewed main commit'
+        required: true
+        type: string
+      account_id:
+        description: 'Exact target account'
+        required: true
+        type: string
+      qualification_run_id:
+        description: 'Retained fixture run UUID'
+        required: true
+        type: string
+      config_sha256:
+        description: 'Reviewed protected registration configuration digest'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitlab-runners-${{ inputs.account_id }}-dev
+  cancel-in-progress: false
+
+jobs:
+  target:
+    name: Validate existing GitLab deployment environment
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      environment: ${{ steps.target.outputs.environment }}
+      deployment_scope: ${{ steps.target.outputs.deployment_scope }}
+      role_arn: ${{ steps.target.outputs.role_arn }}
+      region: ${{ steps.target.outputs.region }}
+      upper_scope_rc_present: ${{ steps.target.outputs.upper_scope_rc_present }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Refuse missing or non-main-only environments before scheduling
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPPER_SCOPE_APPROVED_RC_JSON: ${{ vars.GITLAB_APPROVED_RC_JSON }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          REQUESTED_ACCOUNT: ${{ inputs.account_id }}
+          REQUESTED_ENVIRONMENT: dev
+          REQUESTED_REGION: ${{ inputs.region }}
+          DEPLOYMENT_SCOPE: ${{ inputs.deployment_scope || 'legacy' }}
+        run: python3 -I .github/scripts/gitlab-reviewed-source.py --target-preflight
+
+  stage:
+    needs: target
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 10
+    runs-on: arc-runner-org
+    environment: ${{ needs.target.outputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      DEPLOYMENT_SCOPE: ${{ needs.target.outputs.deployment_scope }}
+      SELECTED_GITHUB_ENVIRONMENT: ${{ needs.target.outputs.environment }}
+      SELECTED_ROLE_ARN: ${{ needs.target.outputs.role_arn }}
+      SELECTED_REGION: ${{ needs.target.outputs.region }}
+      UPPER_SCOPE_RC_PRESENT: ${{ needs.target.outputs.upper_scope_rc_present }}
+      ACCOUNT_ID: ${{ inputs.account_id }}
+      AWS_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+      FIXTURE_CONFIG_SHA256: ${{ inputs.config_sha256 }}
+      FIXTURE_REGISTRATION_CONFIG: ${{ vars.GITLAB_QUALIFICATION_REGISTRATION_JSON }}
+    steps:
+      - name: Bind reviewed main source before authentication
+        env:
+          DISPATCH_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$DISPATCH_REVISION" = "$SOURCE_REVISION"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate exact protected fixture inputs
+        run: python3 modules/source-control/gitlab/scripts/registration_fixtures.py validate
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ needs.target.outputs.role_arn }}
+          region: ${{ needs.target.outputs.region }}
+          duration_seconds: '900'
+      - name: Install registration dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/gitlab-fixture-venv"
+          "$RUNNER_TEMP/gitlab-fixture-venv/bin/pip" install --quiet ./modules/gateway boto3
+          echo "$RUNNER_TEMP/gitlab-fixture-venv/bin" >> "$GITHUB_PATH"
+      - name: Stage both owned runners with admissions paused
+        run: python3 modules/source-control/gitlab/scripts/registration_fixtures.py stage
+      - name: Remove temporary dependencies
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/gitlab-fixture-venv"

@@ -1,7 +1,7 @@
 import { once } from 'events';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { createPolicyQuery, policyBody, ModelPolicyRefused } from './model-policy-runtime';
+import { createPolicyQuery, policyBody, ModelPolicyRefused, nativeCodexModelPolicyApplies, prepareNativeCodexRequest } from './model-policy-runtime';
 import { workerAwsCredentialProvider } from './lib/runIdentity';
 import { resilientQuery } from './utils/resilientQuery';
 
@@ -21,6 +21,7 @@ const model = 'gateway-model';
 let responsePolicy: any;
 let mutate: ((doc: any) => void) | undefined;
 let nonceOverride: string | undefined;
+let mutateSignedClaims: ((claims: any) => void) | undefined;
 
 function signedReply(nonce: string, policy = responsePolicy, context?: any) {
   const result = { nonce, invocation_id: 'run-a', tenant_id: 'tenant-a', attempt: 2, model_policy: policy, ...(context ? { context } : {}) };
@@ -31,6 +32,7 @@ function signedReply(nonce: string, policy = responsePolicy, context?: any) {
     action: 'model_policy_response', command_id: nonce, grant_id: 'grant-a', revocation_epoch: 1,
     body_digest: createHash('sha256').update(policyBody(result)).digest('hex'),
     iat: iso(0), nbf: iso(0), exp: iso(30000) };
+  mutateSignedClaims?.(payload);
   const bytes = Buffer.from(JSON.stringify(payload));
   const signature = sign(null, Buffer.concat([Buffer.from('adpe1.'), bytes]), keys.privateKey);
   return { result, assertion: `adpe1.${bytes.toString('base64url')}.${signature.toString('base64url')}` };
@@ -49,7 +51,7 @@ beforeEach(() => {
     ADP_AGENT_CONTROL_ENDPOINT: 'https://api123.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent',
     ADP_CONTROL_ENVELOPE_KEYS: JSON.stringify({ test: keys.publicKey.export({ type: 'spki', format: 'pem' }) }) };
   delete process.env.ADP_CONTROL_ENVELOPE_KEYS_FILE;
-  responsePolicy = policy('enforcing'); mutate = undefined; nonceOverride = undefined;
+  responsePolicy = policy('enforcing'); mutate = undefined; nonceOverride = undefined; mutateSignedClaims = undefined;
   global.fetch = jest.fn(async (_url, init) => {
     const request = JSON.parse(init!.body as string);
     expect(Object.keys(request).sort()).toEqual(process.env.ADP_MODEL_POLICY_SOURCE === 'chat'
@@ -71,6 +73,109 @@ function expectLegacyCall(index = 0) {
   expect(actual.options.env.ANTHROPIC_CUSTOM_HEADERS).toMatch(/^X-Existing: retained\nX-Adp-Model-Evidence: [0-9a-f]{64}$/);
   expect(legacy.options.env.ANTHROPIC_CUSTOM_HEADERS).toBe('X-Existing: retained');
 }
+
+describe('native GitLab Codex model requests', () => {
+  const request = Buffer.from('{ "model":"openai.gpt-5.6-sol", "input":"review", "max_output_tokens":256 }');
+  beforeEach(() => {
+    process.env.ADP_REPOSITORY_PROVIDER = 'gitlab';
+    process.env.AGENT_TYPE = 'agent-codex-reviewer';
+    Object.assign(responsePolicy.decision, { persona: process.env.AGENT_TYPE,
+      compatibility_class: 'codex-sdk', harness_contract_revision: '0.155.1', resolved_model_id: 'openai.gpt-6-luna' });
+  });
+
+  it.each(['reviewer', 'developer', 'architect'])('uses the signed %s mapping and carries fresh usage evidence', async persona => {
+    process.env.AGENT_TYPE = responsePolicy.decision.persona = 'agent-codex-' + persona;
+    expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses')).toBe(true);
+    const first = await prepareNativeCodexRequest(request);
+    const second = await prepareNativeCodexRequest(request);
+    expect(JSON.parse(first.body.toString())).toEqual({ model: 'openai.gpt-6-luna', input: 'review', max_output_tokens: 256 });
+    expect(first.evidenceId).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.evidenceId).not.toBe(second.evidenceId);
+    const nonces = (fetch as jest.Mock).mock.calls.map(([, init]) => JSON.parse(init.body).nonce);
+    expect(nonces).toEqual([first.evidenceId, second.evidenceId]);
+    expect(JSON.parse(request.toString()).model).toBe('openai.gpt-5.6-sol');
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each(['disabled', 'report_only'])('preserves original bytes after a verified %s rollback', async posture => {
+    const enforced = await prepareNativeCodexRequest(request);
+    responsePolicy = { posture, posture_verified: true, status: 'unavailable', reason: 'snapshot_missing' };
+    const rolledBack = await prepareNativeCodexRequest(request);
+    expect(rolledBack.body).toBe(request);
+    expect(rolledBack.evidenceId).not.toBe(enforced.evidenceId);
+  });
+
+  it.each([
+    { compatibility_class: 'claude-agent-sdk' }, { harness_contract_revision: 'other' },
+    { invocation_id: 'other-run' }, { tenant_id: 'other-tenant' },
+    { persona: 'agent-codex-developer' }, { resolved_model_id: '' }, { resolved_model_id: '  ' },
+  ])('rejects an authentic but incompatible native decision %j', async change => {
+    Object.assign(responsePolicy.decision, change);
+    await expect(prepareNativeCodexRequest(request)).rejects.toBeInstanceOf(ModelPolicyRefused);
+  });
+
+  it('rejects replayed or altered authority instead of forwarding the fallback model', async () => {
+    nonceOverride = '0'.repeat(64);
+    await expect(prepareNativeCodexRequest(request)).rejects.toBeInstanceOf(ModelPolicyRefused);
+    nonceOverride = undefined;
+    mutate = doc => { doc.result.attempt = 1; };
+    await expect(prepareNativeCodexRequest(request)).rejects.toBeInstanceOf(ModelPolicyRefused);
+    mutate = doc => { doc.result.model_policy.posture = 'disabled'; };
+    await expect(prepareNativeCodexRequest(request)).rejects.toBeInstanceOf(ModelPolicyRefused);
+  });
+
+  it.each(['expired', 'attempt', 'run', 'tenant'])('rejects correctly signed %s mismatch', async mismatch => {
+    mutateSignedClaims = claims => {
+      if (mismatch === 'expired') {
+        claims.iat = claims.nbf = new Date(Date.now() - 180000).toISOString();
+        claims.exp = new Date(Date.now() - 120000).toISOString();
+      } else if (mismatch === 'attempt') claims.target_generation = 1;
+      else if (mismatch === 'run') claims.target_run_id = 'other-run';
+      else claims.tenant_id = 'other-tenant';
+    };
+    await expect(prepareNativeCodexRequest(request)).rejects.toBeInstanceOf(ModelPolicyRefused);
+  });
+
+  it.each(['not-json', '[]', '{}', '{"model":null}', '{"model":""}'])('does not admit malformed input %s', async value => {
+    await expect(prepareNativeCodexRequest(Buffer.from(value))).rejects.toBeInstanceOf(ModelPolicyRefused);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not change other provider, persona, tool or endpoint paths', () => {
+    expect(nativeCodexModelPolicyApplies('GET', '/openai/v1/responses')).toBe(false);
+    expect(nativeCodexModelPolicyApplies('POST', '/tools/call')).toBe(false);
+    expect(nativeCodexModelPolicyApplies('POST', '/v1/messages')).toBe(false);
+    process.env.ADP_REPOSITORY_PROVIDER = 'github';
+    expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses')).toBe(false);
+    process.env.ADP_REPOSITORY_PROVIDER = 'gitlab'; process.env.AGENT_TYPE = 'agent-codex-product';
+    expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses')).toBe(false);
+  });
+
+  it.each([
+    '/openai/v1/%72esponses', '/%6fpenai/v1/responses', '/openai%2fv1%2fresponses',
+    '/openai/v1/%2572esponses', '/openai/v1/./responses', '/other/../openai/v1/responses',
+    '/../agent/openai/v1/responses', '/openai//v1/responses', '/openai/v1/responses/',
+    '/openai\\v1\\responses', '/openai/v1/responses%3fignored', '/openai/v1/responses%23ignored',
+  ])('refuses the ambiguous native model path %s before admission', path => {
+    expect(() => nativeCodexModelPolicyApplies('POST', path)).toThrow(ModelPolicyRefused);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps canonical model queries and non-model progress/Tools paths distinct', () => {
+    expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses?trace=literal%2fvalue')).toBe(true);
+    expect(nativeCodexModelPolicyApplies('POST', '/internal/v1/agent/self/status')).toBe(false);
+    expect(nativeCodexModelPolicyApplies('POST', '/tools/call')).toBe(false);
+  });
+
+  it('refuses missing worker authority even when local configuration claims policy rollback', async () => {
+    process.env.ADP_AGENT_AUTHORITY_ENABLED = 'false';
+    process.env.ADP_MODEL_POLICY_POSTURE = 'disabled';
+    responsePolicy = { posture: 'disabled', posture_verified: true, status: 'unavailable' };
+    expect(nativeCodexModelPolicyApplies('POST', '/openai/v1/responses')).toBe(true);
+    await expect(prepareNativeCodexRequest(request)).rejects.toBeInstanceOf(ModelPolicyRefused);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
 
 it('reaches the real SDK boundary with the gateway model and no fallback', async () => {
   const session = await createPolicyQuery(legacy);
@@ -127,13 +232,51 @@ it('does not retry a policy refusal as an SDK transient error', async () => {
   expect(query).not.toHaveBeenCalled();
 });
 
+it('accepts a fresh signed gateway decision that takes longer than ten seconds', async () => {
+  jest.useFakeTimers();
+  const reply = global.fetch;
+  global.fetch = jest.fn(async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 14500));
+    return reply(...args);
+  });
+  try {
+    const launch = createPolicyQuery(legacy);
+    await jest.advanceTimersByTimeAsync(10000);
+    expect(query).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(4500);
+    await launch;
+    expect(query).toHaveBeenCalledTimes(1);
+  } finally { jest.useRealTimers(); }
+});
+
+it('aborts a hung gateway and ignores a signed response received after the deadline', async () => {
+  jest.useFakeTimers();
+  const reply = global.fetch;
+  let finish!: () => void;
+  let signal!: AbortSignal;
+  global.fetch = jest.fn(async (...args) => {
+    signal = args[1]!.signal as AbortSignal;
+    await new Promise<void>(resolve => { finish = resolve; });
+    return reply(...args);
+  });
+  try {
+    const launch = expect(createPolicyQuery(legacy)).rejects.toThrow('Gateway model authorization timed out after 25 seconds');
+    await jest.advanceTimersByTimeAsync(25000);
+    await launch;
+    expect(signal.aborted).toBe(true);
+    finish();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(query).not.toHaveBeenCalled();
+  } finally { jest.useRealTimers(); }
+});
+
 it('bounds a hung credential provider and never launches after it eventually resolves', async () => {
   jest.useFakeTimers();
   let finish!: (value: any) => void;
   (workerAwsCredentialProvider as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   try {
-    const launch = expect(createPolicyQuery(legacy)).rejects.toBeInstanceOf(ModelPolicyRefused);
-    await jest.advanceTimersByTimeAsync(10000);
+    const launch = expect(createPolicyQuery(legacy)).rejects.toThrow('Gateway model authorization timed out after 25 seconds');
+    await jest.advanceTimersByTimeAsync(25000);
     await launch;
     finish(async () => ({ accessKeyId: 'test', secretAccessKey: 'test', sessionToken: 'test' }));
     await jest.advanceTimersByTimeAsync(1);

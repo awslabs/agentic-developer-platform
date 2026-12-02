@@ -784,6 +784,7 @@ class TestTheRouterCannotApproveAnything:
 
         paths = {(route.path, tuple(sorted(route.methods))) for route in router.routes}
         assert paths == {
+            ("/orchestration/intake/gitlab-repositories", ("GET",)),
             (SESSIONS, ("POST",)),
             (f"{SESSIONS}/{{session_id}}/turns", ("POST",)),
             (f"{SESSIONS}/{{session_id}}", ("GET",)),

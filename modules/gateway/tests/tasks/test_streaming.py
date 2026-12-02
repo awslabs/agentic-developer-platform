@@ -220,6 +220,39 @@ async def test_reconnect_and_replay_trace() -> None:
 # -- snapshot and handoff (T6-AC02) ----------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_board_is_in_the_authorized_opening_and_reconnect_snapshot():
+    from tests.tasks.test_board import initial
+
+    board = initial()
+    store = make_store(task_board=board)
+    emit(store)
+    for after in (0, 1):
+        frames, _, _ = await collect(make_request(store, after=after), store, max_frames=1)
+        snapshot = json.loads(parse(frames[0])["data"])
+        assert snapshot["task_board"] == board
+        assert snapshot["advances_last_event_id"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["running", "completed"])
+async def test_snapshot_exposes_supplied_artifacts_and_only_reported_citations(status):
+    ref = {"artifact_id": "artifact", "version": 1, "content_sha256": "a" * 64}
+    store = make_store(
+        status=status,
+        input_artifact_refs=(ref,),
+        result={"report": {"evidence_refs": [{"source": "artifact", "artifact_id": "artifact"}, {"source": "artifact", "artifact_id": "foreign"}]}},
+    )
+    frames, _, _ = await collect(make_request(store), store, max_frames=1)
+    body = json.loads(parse(frames[0])["data"])
+    assert body["input_artifact_refs"] == [ref]
+    if status == "running":
+        assert "consumed_artifact_refs" not in body
+    else:
+        assert body["consumed_artifact_refs"] == [ref]
+    assert body["advances_last_event_id"] is False
+
+
 async def test_stream_opens_with_a_snapshot_carrying_the_current_bounds() -> None:
     store = make_store()
     emit(store, 3)

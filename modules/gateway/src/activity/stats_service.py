@@ -31,6 +31,7 @@ from src.activity.liveness import (
     last_signal_at,
     within_staleness_window,
 )
+from src.activity.records import activity_record, current_activity_time, invocation_filter, invocation_topic
 from src.activity.stats_schemas import (
     ActiveRun,
     DailyEntry,
@@ -83,7 +84,7 @@ _TERMINAL_STATUSES = OBSERVED_TERMINAL_STATUSES
 _ACTIVE_STALENESS_HOURS = ACTIVE_STALENESS_HOURS
 
 # Statuses to exclude from stats (same as Issue #1658)
-_NON_TRIGGERING_STATUSES = {"no_op", "webhook_received"}
+_NON_TRIGGERING_STATUSES = {"no_op", "webhook_received", "tool_denied"}
 
 # Cache TTL in seconds
 _CACHE_TTL_SECONDS = 60
@@ -259,10 +260,10 @@ class StatsService:
         since = (now - timedelta(days=days - 1)).strftime("%Y-%m-%dT00:00:00Z")
 
         # Build KeyConditionExpression with date lower bound
-        key_condition = Key(partition_key_name).eq(partition_key_value) & Key("arrived_at").gte(since)
+        key_condition = Key(partition_key_name).eq(partition_key_value) & Key("arrived_at").between(since, current_activity_time())
 
         # Filter out non-triggering statuses
-        filter_expression = ~Attr("status").is_in(list(_NON_TRIGGERING_STATUSES))
+        filter_expression = invocation_filter() & ~Attr("status").is_in(list(_NON_TRIGGERING_STATUSES))
         if tenant_id is not None:
             filter_expression = filter_expression & Attr("tenant_id").eq(tenant_id)
 
@@ -275,10 +276,15 @@ class StatsService:
         }
 
         items: list[dict] = []
+        scanned = 0
+        pages = 0
         try:
-            while len(items) < _ITEM_BACKSTOP:
+            while scanned < _ITEM_BACKSTOP and pages < _ITEM_BACKSTOP // query_kwargs["Limit"]:
                 response = self._table.query(**query_kwargs)
-                items.extend(response.get("Items", []))
+                pages += 1
+                rows = response.get("Items", [])
+                scanned += response.get("ScannedCount", len(rows))
+                items.extend(item for item in rows if activity_record(item))
                 lek = response.get("LastEvaluatedKey")
                 if lek is None:
                     break
@@ -344,7 +350,7 @@ class StatsService:
                             invoked_at=arrived_at,
                             persona=persona,
                             repo=repo,
-                            topic=item.get("topic"),
+                            topic=invocation_topic(item),
                         )
                     )
                 else:
@@ -399,7 +405,7 @@ class StatsService:
                         invoked_at=arrived_at,
                         persona=persona,
                         repo=repo,
-                        topic=item.get("topic"),
+                        topic=invocation_topic(item),
                         error_message=item.get("error_message"),
                     )
                 )

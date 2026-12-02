@@ -225,7 +225,7 @@ async def test_qualified_wave_launch_and_bootstrap_use_control_repository(qualif
         assert execution["installation_id"] == {"N": str(installation_id)}
         assert execution["wave_key"] == {"S": wave_key(ctx.flow.id, "epic-4191", wave_ref)}
         child_grant = ctx.store._read("TENANT#tenant", f"GRANT#{invocation_id}#1")
-        assert child_grant["repo_scope"]["SS"] == [name]
+        assert set(child_grant["repo_scope"]["SS"]) == {"org/repo", "example/a", "example/b"}
         assert child_grant["flow_id"] == {"S": ctx.flow.id}
         assert (await ctx.client.post("/internal/v1/agent/dispatch", json=body, headers=ctx.headers)).json() == response.json()
         boot, _ = await bootstrap_child(ctx, invocation_id)
@@ -359,7 +359,7 @@ async def test_scn_04_cross_repository_wave_predecessor_gate_and_replay(cross_re
     assert child["repo"] == {"S": "example/b"}
     assert child["provider_repository_id"] == {"N": "1002"}
     grant = ctx.store._read("TENANT#tenant", f"GRANT#{invocation_id}#1")
-    assert grant["repo_scope"]["SS"] == ["example/b"]
+    assert set(grant["repo_scope"]["SS"]) == {"org/repo", "example/a", "example/b"}
     bootstrap, _ = await bootstrap_child(ctx, invocation_id)
     assert bootstrap.status_code == 200, bootstrap.text
     assert (

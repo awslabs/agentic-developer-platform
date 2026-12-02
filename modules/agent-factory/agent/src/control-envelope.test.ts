@@ -367,6 +367,14 @@ describe('human queued-grant admission', () => {
   function check(token: string, at = nowMs) {
     return verifyEnvelope(token, localKeys, { runId: 'run', generation: 1, action: 'steer', commandId: 'queued', body: request, nowMs: at });
   }
+  it('accepts flow-bound supervisor guidance without claiming human origin', () => {
+    const changes = { authority_kind: 'flow_supervisor', principal: 'system:flow-supervisor',
+      flow_id: 'flow', authority_reference_id: 'check' };
+    const result = check(proof(changes));
+    expect(result.ok).toBe(true);
+    expect(check(proof({ ...changes, action: 'abort' })).ok).toBe(false);
+    expect(check(proof({ ...changes, authority_reference_id: undefined })).ok).toBe(false);
+  });
   it('retains only a signature-verified queue reference while the admission proof is current', () => {
     const result = check(proof());
     expect(result).toMatchObject({ ok: true, envelope: { queuedGrantRef: 'a'.repeat(64), principal: 'human' } });

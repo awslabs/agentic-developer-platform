@@ -1,0 +1,3 @@
+plugins:
+  - class: nebius_backend.NebiusBackendPlugin
+  - class: aws_hybrid_backend.AWSHybridBackendPlugin

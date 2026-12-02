@@ -98,6 +98,11 @@ async def ingest_heartbeat(
             detail=f"Cluster {body.cluster_id} not found",
         )
 
+    from app.services.external_ownership import is_external_cluster
+
+    if is_external_cluster(cluster):
+        raise HTTPException(409, "Externally managed cluster cannot receive managed heartbeat")
+
     # Track previous state for transition detection
     previous_health_status = cluster.health_status
 

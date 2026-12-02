@@ -18,6 +18,20 @@ import sys
 
 PROTOCOL = "transform-credential-free-isolation-v1"
 
+# Kubernetes injects the default API Service discovery values even when
+# enableServiceLinks is false. These are addresses, not workload credentials.
+KUBERNETES_DISCOVERY = {
+    "KUBERNETES_PORT", "KUBERNETES_PORT_443_TCP", "KUBERNETES_PORT_443_TCP_ADDR",
+    "KUBERNETES_PORT_443_TCP_PORT", "KUBERNETES_PORT_443_TCP_PROTO",
+    "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT", "KUBERNETES_SERVICE_PORT_HTTPS",
+}
+
+
+def credential_environment(environment):
+    return any(key.upper() == "KUBECONFIG" or (
+        key.upper().startswith(("AWS_", "ADP_", "KUBERNETES_"))
+        and key not in KUBERNETES_DISCOVERY) for key in environment)
+
 
 def require(value, message):
     if not value:
@@ -79,8 +93,7 @@ def run(selection):
                     and not ipaddress.ip_address(value).is_loopback for value in addresses),
             "network control must use the independently observed private EKS endpoint")
     require(os.getuid() == os.getgid() == 10000, "probe identity differs")
-    require(not any(key.upper().startswith(("AWS_", "ADP_", "KUBERNETES_"))
-                    for key in os.environ), "probe inherited platform identity")
+    require(not credential_environment(os.environ), "probe inherited platform identity")
     for name in ("/var/run/secrets/kubernetes.io/serviceaccount/token", "/root/.aws/credentials",
                  "/home/10000/.aws/credentials", "/work/.aws/credentials"):
         try:

@@ -5,7 +5,7 @@ import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
 
 const controls: BindingAction[] = ['update', 'suspend', 'resume', 'unlink', 'cleanup'];
-const sourceRegistrationGuidance = 'The source bucket and execution role registration could not be verified. Ask an authorized AWS operator to verify or register one approved source bucket and one approved execution role on this binding’s existing Security space, then run check on this binding. Check, update and resume do not register these resources.';
+const sourceRegistrationGuidance = 'Source access is not verified. For a workspace created by ADP, an authorized AWS operator must install the Product source prerequisites first. Then approve workspace access and choose Verify workspace: ADP registers those resources on the empty workspace. For an existing AWS workspace, have its owner verify the registered source bucket and execution role before verifying it here. ADP preserves existing source selections.';
 
 export default function SecurityBindings({ productId, projectId, configuration, onAccessDenied }: Props) {
   const [bindings, setBindings] = useState<SecurityBinding[]>([]);

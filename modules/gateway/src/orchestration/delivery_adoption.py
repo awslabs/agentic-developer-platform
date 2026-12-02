@@ -30,6 +30,7 @@ from .pr_bindings import (
     hold_explanation,
     register_binding,
 )
+from .repository_connection import artifact_fields, node_provider_scope, resolution_options
 from .state import ActorKind, NodeState, transition
 from .tick import _predecessor_states, _unsatisfied
 
@@ -119,6 +120,11 @@ async def adopt_delivery(
                 issue=issue_number_for_dispatch(node.issue_ref),
                 operation="dispatch",
                 permitted_names=tuple(contract.repository_ids) if contract.repository_ids else None,
+                **resolution_options(
+                    contract.node.repository_connection,
+                    product_id=getattr(contract, "product_id", None),
+                    project_id=getattr(contract, "project_id", None),
+                ),
             )
         except RepositoryBindingError:
             raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The accepted story repository cannot be verified.") from None
@@ -141,6 +147,8 @@ async def adopt_delivery(
         select(OrchestrationWorkClaim.id)
         .where(
             OrchestrationWorkClaim.org_id == org_id,
+            OrchestrationWorkClaim.provider == pr.provider,
+            OrchestrationWorkClaim.provider_instance == pr.provider_instance,
             OrchestrationWorkClaim.provider_repository_id == pr.provider_repository_id,
             OrchestrationWorkClaim.issue_number == issue_number_for_dispatch(node.issue_ref),
             OrchestrationWorkClaim.state == "held",
@@ -168,6 +176,7 @@ async def adopt_delivery(
         provider_pr_node_id=pr.provider_pr_node_id,
         repo=pr.repo,
         pr_number=pr.pr_number,
+        **artifact_fields(pr),
     )
     _, refusal = evidence_for_binding(candidate, evidence)
     if refusal:
@@ -185,6 +194,7 @@ async def adopt_delivery(
             installation_id,
             scope,
             provider_repository_id=pr.provider_repository_id,
+            **artifact_fields(pr),
         ),
         pr=pr,
         actor_id=actor_id,
@@ -238,7 +248,7 @@ async def observe_historical_delivery(session: AsyncSession, *, node, source) ->
 
     observed_revision = binding.revision
     observed_scope = binding.accepted_scope
-    installation = await resolve_installation_id(session, org_id=node.org_id)
+    installation = None if node_provider_scope(node)[0] == "gitlab" else await resolve_installation_id(session, org_id=node.org_id)
     observation = {}
     url, hold = await _story_evidence(
         session,

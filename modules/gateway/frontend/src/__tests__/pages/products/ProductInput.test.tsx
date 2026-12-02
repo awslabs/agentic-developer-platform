@@ -9,6 +9,7 @@ import { productDraftKey, readProductDraft, writeProductDraft } from '@/pages/pr
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ superplane: false }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),

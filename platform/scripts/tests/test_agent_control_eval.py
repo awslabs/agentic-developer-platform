@@ -11035,6 +11035,30 @@ class TestTheDispatchInputIsValidatedAsAWholeValue:
         assert status == 0
         assert written == {"ref": sha, "expected": sha}
 
+    @pytest.mark.parametrize("event", ["workflow_dispatch", "pull_request"])
+    def test_umbrella_passes_its_exact_source_without_changing_direct_dispatch_guard(
+        self, tmp_path: Path, event: str
+    ):
+        import yaml
+
+        directory = REPO_ROOT / ".github" / "workflows"
+        caller = yaml.safe_load((directory / "adp-ci.yml").read_text())
+        callee = yaml.safe_load((directory / "agent-control-ci.yml").read_text())
+        trigger = callee.get("on", callee.get(True))
+        assert trigger["workflow_call"]["inputs"]["source_sha"]["type"] == "string"
+        assert trigger["workflow_dispatch"]["inputs"]["source_sha"]["required"] is True
+        call = caller["jobs"]["agent-control-ci"]
+        assert call["uses"] == "./.github/workflows/agent-control-ci.yml"
+        assert call["with"]["source_sha"] == "${{ github.sha }}"
+        assert call["permissions"] == {"contents": "read"}
+        # Reusable workflows retain the parent's event name. Execute the real
+        # guard with the exact SHA that the caller expression now supplies.
+        sha = "a" * 40
+        status, written = self._run(tmp_path, sha, event=event)
+        assert status == 0
+        expected = sha if event == "workflow_dispatch" else ""
+        assert written == {"ref": expected, "expected": expected}
+
     def test_root_s_injection_is_rejected(self, tmp_path: Path):
         """The exact input root executed: a valid SHA, a newline, then chosen outputs.
 

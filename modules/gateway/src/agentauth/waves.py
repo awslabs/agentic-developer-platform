@@ -46,6 +46,27 @@ def issue_key(repo, issue):
     return f"WAVEISSUE#{repo}#{issue}"
 
 
+def intent_repository_conflicts(flow, *, repo, repository_id, numbers):
+    """Bare intent numbers are candidates; qualified references prove ownership."""
+    from src.orchestration.proposal import PlanningIssueReference
+
+    references = [flow.origin_ref] if flow.origin_ref else []
+    references.extend(item.get("issue") for item in flow.tracker_refs or [] if isinstance(item, dict))
+    if not references:
+        return True  # Legacy unbound intents cannot safely be excluded.
+    qualified_intent = False
+    for raw in references:
+        try:
+            reference = PlanningIssueReference.model_validate(raw)
+        except ValueError:
+            return True
+        if str(reference.issue_number) in numbers:
+            qualified_intent = True
+            if reference.repository.casefold() == repo.casefold() or reference.repository_id == repository_id:
+                return True
+    return not qualified_intent
+
+
 async def verify_materialized_issues(*, tenant_id, installation_id, body):
     """Read native GitHub parent relationships with a tenant-scoped App token."""
     from src.knowledge.github_app_service import mint_installation_token_with_expiry, resolve_tenant_app_credentials
@@ -115,7 +136,7 @@ async def lock_wave(session, *, tenant_id, flow_id, epic_ref, wave_ref):
     return flow, nodes, evaluations[0]
 
 
-async def wave_repository(session, *, nodes, repo):
+async def wave_repository(session, *, nodes, repo, flow=None):
     from src.orchestration.accepted_node import accepted_node_contract
 
     if any(
@@ -142,6 +163,20 @@ async def wave_repository(session, *, nodes, repo):
         if len(bindings) != 1:
             raise BootstrapRefusedError("wave repository is ambiguous")
         return bindings.pop()
+    # A dedicated planning repository need not contain an implementation story.
+    # Its identity must come from the accepted origin, never body.repo alone.
+    if flow is not None:
+        from src.orchestration.proposal import PlanningIssueReference
+        from src.orchestration.repository import OrchestrationRepository
+
+        plan = await OrchestrationRepository(session).get_accepted_plan(org_id=flow.org_id, flow_id=flow.id)
+        if plan is not None and flow.origin_ref == plan.plan_document.get("origin_ref"):
+            try:
+                origin = PlanningIssueReference.model_validate(flow.origin_ref)
+            except ValueError:
+                origin = None
+            if origin is not None and origin.provider == "github" and origin.repository == repo:
+                return origin.repository_id, origin.installation_id
     raise BootstrapRefusedError("wave repository is outside the accepted graph")
 
 
@@ -241,7 +276,7 @@ async def register_wave(*, service, session_factory, body, credential_token, wor
                 raise BootstrapRefusedError("wave assignment is unavailable") from None
             repository_id = None
         else:
-            repository_id, installation_id = await wave_repository(session, nodes=nodes, repo=body.repo)
+            repository_id, installation_id = await wave_repository(session, nodes=nodes, repo=body.repo, flow=flow)
         from src.orchestration.policy_admission import load_in_force_policy
 
         inputs = await load_in_force_policy(session, org_id=caller.tenant_id, flow_id=grant.flow_id)
@@ -266,11 +301,10 @@ async def register_wave(*, service, session_factory, body, credential_token, wor
             or node.repository_identity is None
             and node.provider_repository_id is None
         ]
-        intent = (
-            await session.execute(
-                select(OrchestrationFlow.id).where(OrchestrationFlow.org_id == caller.tenant_id, OrchestrationFlow.intent_ref.in_(refs))
-            )
-        ).first()
+        intents = await session.scalars(
+            select(OrchestrationFlow).where(OrchestrationFlow.org_id == caller.tenant_id, OrchestrationFlow.intent_ref.in_(refs))
+        )
+        intent = any(intent_repository_conflicts(flow, repo=body.repo, repository_id=repository_id, numbers=numbers) for flow in intents)
         if intent or any(
             node.id != evaluation.id or node.issue_ref not in {str(body.evaluation_issue), f"#{body.evaluation_issue}"} for node in conflicts
         ):

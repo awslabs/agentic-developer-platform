@@ -67,3 +67,24 @@ run "reject_foreign_role" {
   }
   expect_failures = [var.selection]
 }
+
+run "dedicated_connection_permissions" {
+  command = plan
+  variables { install_connection_policy = true }
+  assert {
+    condition     = aws_iam_role_policy_attachment.connection[0].role == "connection-one"
+    error_message = "Attach only to the selected existing Product connection."
+  }
+  assert {
+    condition = toset(jsondecode(aws_iam_policy.connection[0].policy).Statement[0].Action) == toset([
+      "s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"
+    ]) && jsondecode(aws_iam_policy.connection[0].policy).Statement[0].Resource == "arn:aws:s3:::${output.review.source_bucket}/security-agent/source/*"
+    error_message = "Source-byte permissions must stay within this Product's versioned archive prefix."
+  }
+  assert {
+    condition = jsondecode(aws_iam_policy.connection[0].policy).Statement[1].Resource == output.review.execution_role_arn && (
+      jsondecode(aws_iam_policy.connection[0].policy).Statement[1].Condition.StringEquals["iam:PassedToService"] == "securityagent.amazonaws.com"
+    )
+    error_message = "PassRole must name this Product's source role and Security Agent only."
+  }
+}

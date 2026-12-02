@@ -49,6 +49,32 @@ def body(**updates):
     return {"repo": REPO, "pr_number": PR_NUMBER, "reason": "Verified historical story and pull request association", **updates}
 
 
+@pytest.mark.parametrize("repository", ["owner/repo", "tenant/product/repo", "tenant/group/product/repo"])
+def test_recovery_request_accepts_provider_repository_paths(repository):
+    from src.orchestration.routes import RecoverBindingRequest
+
+    assert RecoverBindingRequest(**body(repo=repository)).repo == repository
+
+
+@pytest.mark.parametrize("repository", ["repo", "/tenant/repo", "tenant//repo", "tenant/repo/", "https://gitlab.example/tenant/repo"])
+def test_recovery_request_rejects_malformed_repository_paths(repository):
+    from pydantic import ValidationError
+
+    from src.orchestration.routes import RecoverBindingRequest
+
+    with pytest.raises(ValidationError):
+        RecoverBindingRequest(**body(repo=repository))
+
+
+async def test_subgroup_path_still_requires_the_dispatched_repository(session, app_with_router, providers):
+    node, _ = await _story(session, binding_marker=False)
+    response = read.client_for(app_with_router).post(recovery_url(node), json=body(repo="tenant/product/other"))
+    assert response.status_code == 409
+    assert "repository does not match" in response.json()["detail"]
+    providers.assert_not_awaited()
+    assert await session.scalar(select(OrchestrationPullRequestBinding)) is None
+
+
 async def test_recovered_historical_story_shows_current_hold_then_completed_pr(session, app_with_router):
     node, dispatch = await _story(session, binding_marker=False)
     client = read.client_for(app_with_router)

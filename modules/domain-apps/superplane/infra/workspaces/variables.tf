@@ -113,6 +113,7 @@ locals {
   # SUPPORTED_REGIONS for why each is here and what adding one requires.
   supported_regions = [
     "us-east-1",
+    "us-east-2",
     "us-west-2",
     "eu-west-1",
     "eu-central-1",
@@ -141,23 +142,23 @@ variable "aws_region" {
     would make it silently for whoever did not set it.
 
     An allowlist rather than a pattern, per finding F6: `xx-fake-1` matches every regex for
-    an AWS region identifier, and `us-east-2` is entirely real while not being a region this
+    an AWS region identifier, and `us-west-1` is entirely real while not being a region this
     platform has reviewed. Both fail at apply, after the network exists.
   EOT
 
   validation {
     # The shape check is kept ahead of the membership check so a typo gets a message about
-    # its shape rather than a list of five regions to scan.
+    # its shape rather than a list of reviewed regions to scan.
     condition     = can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.aws_region))
     error_message = "aws_region must be an AWS region identifier such as us-east-1."
   }
 
   validation {
     condition = contains(
-      ["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-2"],
+      ["us-east-1", "us-east-2", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-2"],
       var.aws_region
     )
-    error_message = "aws_region must be one of the platform's reviewed regions: us-east-1, us-west-2, eu-west-1, eu-central-1, ap-southeast-2. A region identifier that merely LOOKS valid is not a region this platform supports — opt-in regions (ap-east-1, me-south-1) need account state this module cannot see, other partitions (cn-north-1, us-gov-west-1) change every ARN, and an unreviewed region has no price multiplier so its cost cannot be bounded. See scripts/region_version_policy.py; adding a region is a review, not a typo fix."
+    error_message = "aws_region must be one of the platform's reviewed regions: us-east-1, us-east-2, us-west-2, eu-west-1, eu-central-1, ap-southeast-2. A region identifier that merely LOOKS valid is not a region this platform supports — opt-in regions (ap-east-1, me-south-1) need account state this module cannot see, other partitions (cn-north-1, us-gov-west-1) change every ARN, and an unreviewed region has no price multiplier so its cost cannot be bounded. See scripts/region_version_policy.py; adding a region is a review, not a typo fix."
   }
 }
 

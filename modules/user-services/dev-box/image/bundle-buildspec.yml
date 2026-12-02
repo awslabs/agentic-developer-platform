@@ -30,6 +30,9 @@ phases:
         set -euo pipefail
         : "${ADP_SOURCE_SHA:?codebuild-run.sh sets ADP_SOURCE_SHA}"
         [[ "$ADP_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ADP_SOURCE_SHA must be a full commit" >&2; exit 2; }
+        GUEST_SOURCE_SHA256=$(python3 "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/scripts/image_source.py" fingerprint --root "$CODEBUILD_SRC_DIR")
+        [[ "$GUEST_SOURCE_SHA256" == "${ADP_DEV_BOX_GUEST_SOURCE_SHA256:?committed guest fingerprint required}" ]] \
+          || { echo "Bundle source differs from the committed guest inputs" >&2; exit 2; }
         [ -n "$BUNDLE_REVISION" ] || BUNDLE_REVISION="crew-$(date -u +%Y%m%d)-${ADP_SOURCE_SHA:0:12}"
         [[ "$BUNDLE_REVISION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "BUNDLE_REVISION is not a valid revision" >&2; exit 2; }
         [ -n "$SOURCE_DATE_EPOCH" ] || SOURCE_DATE_EPOCH=0

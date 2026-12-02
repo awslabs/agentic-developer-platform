@@ -229,6 +229,7 @@ class TestAwsLabelFatalStatus:
         envelope = json.loads(json.dumps(SAMPLE_ENVELOPE))
         envelope["persona"] = "operations"
         monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
+        monkeypatch.setattr("lib.repository_initialization.initialize_empty_github_repository", MagicMock(return_value=None))
         # Reach the role-selection boundary without real Git, CloudWatch or
         # GitHub traffic. The label-less case stops just after that boundary.
         monkeypatch.setattr(entrypoint, "BootstrapLogger", MagicMock())

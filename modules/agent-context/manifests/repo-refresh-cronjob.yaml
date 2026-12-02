@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/part-of: agent-context-platform
     app.kubernetes.io/component: ingestion
 spec:
-  schedule: ${INGESTION_REFRESH_SCHEDULE}
+  schedule: "${INGESTION_REFRESH_SCHEDULE}"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -22,6 +22,8 @@ spec:
         metadata:
           labels:
             app: ingestion-refresh
+          annotations:
+            karpenter.sh/do-not-disrupt: 'true'
         spec:
           serviceAccountName: ingestion-refresh
           securityContext:

@@ -3,6 +3,7 @@
 import asyncio
 import re
 
+from l5_services.adapters.transform.pod_isolation import AdmittedNode, TOPOLOGY_LABELS, validate_pod_labels
 from l5_services.workers.execution import AuthorityRevoked
 
 
@@ -19,11 +20,13 @@ def termination(pod, container, image):
     return statuses[0]["state"]["terminated"]
 
 
-async def snapshot_resources(api, namespace, pod, labels, authority):
+async def snapshot_resources(api, namespace, pod, labels, authority, *, node=None):
+    authority.assert_current()
     metadata = pod["metadata"]
     name = metadata["name"]
-    if metadata.get("namespace") != namespace or metadata.get("labels") != labels or not metadata.get("uid"):
+    if metadata.get("namespace") != namespace or not metadata.get("uid"):
         raise AuthorityRevoked("Transform cleanup owner changed")
+    pod_labels = validate_pod_labels(pod, labels, node=node)
     names = set()
     for volume in pod["spec"].get("volumes", []):
         for source in volume.get("projected", {}).get("sources", []):
@@ -45,26 +48,56 @@ async def snapshot_resources(api, namespace, pod, labels, authority):
                 or not resource["metadata"].get("uid")):
             raise AuthorityRevoked("Transform cleanup input identity changed")
         resources.append({"kind": kind, "name": resource_name, "uid": resource["metadata"]["uid"]})
-    return {"namespace": namespace, "name": name, "uid": metadata["uid"], "labels": labels,
-            "resources": resources}
+    snapshot = {"namespace": namespace, "name": name, "uid": metadata["uid"], "labels": dict(labels),
+                "resources": resources}
+    if pod_labels != labels:
+        # Keep auxiliary ownership separate. These Pod-only additions were
+        # checked against an independent admitted node, not inferred from a Pod.
+        snapshot.update(pod_labels=pod_labels,
+                        pod_node={"name": node.name, "uid": node.uid, "topology": dict(node.topology)})
+    return snapshot
 
 
-async def cleanup_resources(api, *, snapshot, namespace, name, labels, authority):
+async def cleanup_resources(api, *, snapshot, namespace, name, labels, authority, node_name=None, node_uid=None):
     if (snapshot.get("namespace") != namespace or snapshot.get("name") != name
             or snapshot.get("labels") != labels or not snapshot.get("uid")):
         raise AuthorityRevoked("Transform retained cleanup ownership changed")
+    # Old checkpoints have only exact ownership labels. They gain no topology
+    # exception by being replayed with a newer controller.
+    pod_labels = snapshot.get("pod_labels", labels)
+    pod_node = snapshot.get("pod_node")
+    if "pod_labels" in snapshot or "pod_node" in snapshot:
+        topology = pod_node.get("topology") if isinstance(pod_node, dict) else None
+        if (not isinstance(pod_labels, dict) or not isinstance(pod_node, dict)
+                or set(pod_node) != {"name", "uid", "topology"}
+                or not node_name or not node_uid
+                or pod_node.get("name") != node_name or pod_node.get("uid") != node_uid
+                or not isinstance(topology, dict) or not set(topology) <= TOPOLOGY_LABELS
+                or any(not isinstance(value, str) or not value for value in topology.values())
+                or not set(pod_labels) - set(labels)
+                or not set(pod_labels) - set(labels) <= set(topology)
+                or any(pod_labels.get(key) != value for key, value in labels.items())
+                or any(pod_labels[key] != topology[key] for key in set(pod_labels) - set(labels))):
+            raise AuthorityRevoked("Transform retained cleanup topology authority changed")
 
-    async def read(kind, resource_name, uid):
+    async def read(kind, resource_name, uid, expected_labels):
         authority.assert_current()
         path = f"/api/v1/namespaces/{namespace}/{kind}/{resource_name}"
         resource = await asyncio.to_thread(api.request, "GET", path, timeout_seconds=2)
         if resource is not None and (resource.get("metadata", {}).get("uid") != uid
-                                    or resource["metadata"].get("labels") != labels):
+                                    or resource["metadata"].get("labels") != expected_labels):
             raise AuthorityRevoked("Transform cleanup resource UID or owner changed")
         return resource, path
 
-    pod, path = await read("pods", name, snapshot["uid"])
+    pod, path = await read("pods", name, snapshot["uid"], pod_labels)
     if pod is not None:
+        if pod_node is not None:
+            # Like the retained Pod/resource UIDs, this authority comes from an
+            # immutable, hashed, scoped server-written completion checkpoint.
+            # The independently validated node can expire after termination;
+            # cleanup must not need it to exist while fencing this exact Pod.
+            node = AdmittedNode(node_name, node_uid, tuple(sorted(pod_node["topology"].items())))
+            validate_pod_labels(pod, labels, node=node)
         metadata = pod["metadata"]
         finalizers = metadata.get("finalizers", [])
         if FINALIZER in finalizers:
@@ -81,7 +114,7 @@ async def cleanup_resources(api, *, snapshot, namespace, name, labels, authority
         if not (kind == "secrets" and resource_name == name or kind == "configmaps"
                 and re.fullmatch(re.escape(name) + r"-part-[0-9]{4}", resource_name)):
             raise AuthorityRevoked("Transform cleanup resource is outside the owned job")
-        current, resource_path = await read(kind, resource_name, resource["uid"])
+        current, resource_path = await read(kind, resource_name, resource["uid"], labels)
         if current is not None:
             authority.assert_current()
             await asyncio.to_thread(api.request, "DELETE", resource_path, timeout_seconds=2,

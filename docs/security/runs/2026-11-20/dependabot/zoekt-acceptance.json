@@ -1,0 +1,11 @@
+{
+  "old_new_shard_cross_compatibility": true,
+  "authenticated_search": true,
+  "unauthenticated_search_rejected": true,
+  "binary_sha256": {
+    "zoekt": "cc4a670b05fba155f52e8e02b2f29b4f06a582ea8dbb5f93b77890b01dd8fb29",
+    "zoekt-auth-proxy": "2537e9bf6643669e70fdfc3b2266dca26034c365451ed4a359559c951a5d110a",
+    "zoekt-webserver": "8c9c97d3df41372e521186fd28814b69eb4127bc22e9dbebb9c3981cfa78e944",
+    "zoekt-git-index": "4405d0d4083123f62617019dcb59fb6c7ef5684a5f8d62e85b5d5e5ed9180629"
+  }
+}

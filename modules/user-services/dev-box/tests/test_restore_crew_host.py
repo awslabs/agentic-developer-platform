@@ -46,6 +46,9 @@ def host(tmp_path):
     authority["gateway_fingerprint"] = hashlib.sha256(RESTORE.ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
     (root / "crew-host.json").write_text(json.dumps(authority))
     (root / "crew-model.json").write_text(json.dumps({"run_id": scope["run_id"], "lease_generation": 2}))
+    (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": scope["run_id"], "lease_generation": 2, "enabled": True}))
+    for path in (trust / "client-ca.pem", root / "crew-host.json", root / "crew-model.json", root / "crew-checkpoints.json"):
+        path.chmod(0o600)
     archive_stream = io.BytesIO()
     with tarfile.open(fileobj=archive_stream, mode="w") as archive:
         content = b"verified Crew state"
@@ -102,6 +105,42 @@ def invoke(host, **options):
     return commands
 
 
+def test_disabled_checkpoint_setup_starts_only_crew_and_is_idempotent(host):
+    root, home, scope, _opener = _fresh(host)
+    config = root / "crew-checkpoints.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "enabled": False}))
+    expected = [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"]]
+    commands = []
+    assert RESTORE.ensure_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                               run=lambda command, **_kwargs: commands.append(command)) == "restored"
+    assert commands == expected
+    (home / "memory.db").write_bytes(b"owner state")
+    commands.clear()
+    assert RESTORE.ensure_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                               run=lambda command, **_kwargs: commands.append(command)) == "ready"
+    assert commands == expected
+    assert (root / "crew-ready").exists() and (home / "memory.db").read_bytes() == b"owner state"
+    resumed = _resume_receipts((root, home, scope, None, None))
+    config.write_text(json.dumps({**json.loads(config.read_text()), "enabled": False}))
+    commands.clear()
+    assert RESTORE.ensure_host(resumed, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                               run=lambda command, **_kwargs: commands.append(command)) == "resumed"
+    assert commands == expected and (home / "memory.db").read_bytes() == b"owner state"
+
+
+@pytest.mark.parametrize("change", [None, {"enabled": "false"}, {"run_id": "retired"}, {"lease_generation": 1}])
+def test_checkpoint_config_must_be_explicit_and_current_before_provisioning(host, change):
+    root, home, *_ = host
+    path = root / "crew-checkpoints.json"
+    if change is None:
+        path.unlink()
+    else:
+        path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+    with pytest.raises((RESTORE.InvalidCheckpoint, OSError)):
+        invoke(host)
+    assert not (root / "crew-ready").exists() and not (home / "memory.db").exists()
+
+
 def test_verified_exact_version_writes_root_owned_scope_and_starts_services(host):
     root, home, scope, _, _ = host
     assert invoke(host) == [["systemctl", "start", "adp-crew.service"],
@@ -115,9 +154,11 @@ def test_verified_exact_version_writes_root_owned_scope_and_starts_services(host
     assert (root / "crew-ready").stat().st_mode & 0o777 == 0o640
     profile = root / "profile.json"
     profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    profile.chmod(0o600)
     expected = {field: value for field, value in scope.items() if field != "run_id"}
     expected["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
-    active = lambda *_args, **_kwargs: SimpleNamespace(returncode=0)
+    def active(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0)
     assert VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=active)
     expected["run_id_sha256"] = hashlib.sha256(b"retired-run").hexdigest()
     assert not VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=active)
@@ -193,6 +234,7 @@ def test_fresh_first_host_starts_on_an_empty_owner_home_without_a_grant(host):
     assert ready["restore_manifest_version"] == 0 and ready["lease_generation"] == 2
     profile = root / "profile.json"
     profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    profile.chmod(0o600)
     expected = {field: value for field, value in scope.items() if field != "run_id"}
     expected["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
 
@@ -250,7 +292,77 @@ def _resume_receipts(host, new_run="resumed-run"):
     authority["run_id"] = new_run
     (root / "crew-host.json").write_text(json.dumps(authority))
     (root / "crew-model.json").write_text(json.dumps({"run_id": new_run, "lease_generation": scope["lease_generation"]}))
+    (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": new_run, "lease_generation": scope["lease_generation"], "enabled": True}))
     return scope
+
+
+def _owner_shell_only(host):
+    """Re-pin the scope to a well-formed checkpoint whose only entry is owner-shell state.
+
+    This is the owner's real 2026-11-10 restore pin: one file, ``.codex/owner-shell/config.toml``,
+    which the image re-renders on every boot. The default fixture — a single small ``memory.db`` —
+    is the contrast case: small but real user state, and it must still restore.
+    """
+    root, home, scope, grant, _opener = host
+    content = b'model = "adp-unavailable"\n'
+    name = ".codex/owner-shell/config.toml"
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        entry = tarfile.TarInfo(name)
+        entry.size = len(content)
+        archive.addfile(entry, io.BytesIO(content))
+    archived = stream.getvalue()
+    manifest = json.dumps({"format": 1, "crew_version": "0.11.2", "archive_sha256": hashlib.sha256(archived).hexdigest(),
+                           "files": {name: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}}}).encode()
+    scope = {**scope, "manifest_sha256": hashlib.sha256(manifest).hexdigest()}
+    grant = {**grant, "objects": {label: {**grant["objects"][label], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                                  for label, data in (("archive", archived), ("manifest", manifest))}}
+    fetched = []
+
+    class Responses:
+        def open(self, request, timeout):
+            label = request.full_url.split("?", 1)[0].split("/")[-1]
+            fetched.append(label)
+            return _Content(archived if label == "archive" else manifest)
+
+    return root, home, scope, grant, Responses(), fetched
+
+
+class _Content:
+    def __init__(self, content):
+        self.content = content
+        self.headers = {"x-amz-version-id": "version-1"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, length):
+        return self.content[:length]
+
+
+def test_an_owner_shell_only_pin_is_refused_by_name_and_the_empty_home_starts_fresh(host, capsys):
+    root, home, scope, grant, opener, fetched = _owner_shell_only(host)
+    commands = []
+    configured = []
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda command, *, check: commands.append(command), configure=configured.append,
+                         now=1_700_000_000)
+    # The archive is never fetched, let alone unpacked: the manifest's shape decides first.
+    assert fetched == ["manifest"]
+    assert [entry.name for entry in home.iterdir()] == [RESTORE.MARKER_DIRECTORY]
+    assert "CheckpointWithoutUserState" in capsys.readouterr().err
+    marker = RESTORE.read_marker(home, os.getuid())
+    assert marker["provisioned_from"] == {"checkpoint_id": None, "manifest_sha256": None,
+                                          "refused_checkpoint_id": "checkpoint",
+                                          "refusal": "CheckpointWithoutUserState"}
+    # Provisioning still completes (the home was empty anyway) and the receipts keep naming the
+    # pinned scope, which is what verify_crew_ready compares against.
+    assert configured == [home] and commands[0] == ["systemctl", "start", "adp-crew.service"]
+    assert json.loads((root / "crew-restore.json").read_text()) == {
+        "checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
 
 
 def test_restore_writes_a_root_only_marker_before_configuring(host):
@@ -296,6 +408,7 @@ def test_same_box_restart_resumes_the_provisioned_home_for_the_new_run(host):
     assert ready["run_id"] == "resumed-run" and ready["lease_generation"] == 2
     profile = root / "profile.json"
     profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    profile.chmod(0o600)
     expected = {field: value for field, value in resumed.items() if field != "run_id"}
     expected["run_id_sha256"] = hashlib.sha256(b"resumed-run").hexdigest()
     assert VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=lambda *_a, **_k: SimpleNamespace(returncode=0))
@@ -310,6 +423,7 @@ def test_replace_onto_the_retained_disk_resumes_across_generations(host):
     authority.update(lease_generation=3, instance_ref="i-22222222")
     (root / "crew-host.json").write_text(json.dumps(authority))
     (root / "crew-model.json").write_text(json.dumps({"run_id": "resumed-run", "lease_generation": 3}))
+    (root / "crew-checkpoints.json").write_text(json.dumps({"run_id": "resumed-run", "lease_generation": 3, "enabled": True}))
     marker = RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
                                  run=lambda *_a, **_k: None, configure=lambda _home: None)
     assert marker["lease_generation"] == 3 and marker["instance_ref"] == "i-22222222"
@@ -423,7 +537,7 @@ def test_ensure_is_one_idempotent_command_for_every_home_state(host):
     assert not any(home.iterdir()) and not (root / "crew-ready").exists()
     assert RESTORE.ensure_host(scope, grant, **common) == "restored"
     assert (home / "memory.db").read_bytes() == b"verified Crew state"
-    # Same run again within the boot: nothing to do.
+    # Same run again within the boot: receipts stay valid and service starts are idempotent.
     assert RESTORE.ensure_host(scope, None, **common) == "ready"
     # Receipts for another run while this run's receipt is published: refused by name.
     with pytest.raises(RESTORE.InvalidCheckpoint, match="another run"):
@@ -543,3 +657,98 @@ def test_main_resume_passes_the_edge_origin_to_configure_and_names_refusals(host
     # A refusal prints the class and its fixed message, not the class alone (dev 2026-10-20).
     RESTORE.report_refusal(RESTORE.InvalidCheckpoint("untrusted Crew host directory"))
     assert capsys.readouterr().err.strip() == "Crew host restore refused: InvalidCheckpoint: untrusted Crew host directory"
+
+
+@pytest.mark.parametrize("failed_unit", [
+    "adp-crew.service", "adp-crew-host.service",
+    "adp-crew-checkpoint-final.service", "adp-crew-checkpoint.timer",
+])
+def test_failed_activation_recovers_in_same_boot_without_replacing_workspace(host, failed_unit):
+    root, home, scope, grant, opener = host
+    calls = []
+
+    def fail_once(command, *, check):
+        calls.append(command)
+        if command == ["systemctl", "start", failed_unit]:
+            raise subprocess.CalledProcessError(1, command)
+
+    common = dict(root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(),
+                  agent_gid=os.getgid(), opener=opener)
+    with pytest.raises(subprocess.CalledProcessError):
+        RESTORE.ensure_host(scope, grant, run=fail_once, **common)
+    assert not (root / "crew-ready").exists()
+    assert not (root / "crew-restore.json").exists()
+    original = (home / "memory.db").read_bytes()
+    (home / "owner-note.txt").write_text("keep my work")
+    assert RESTORE.ensure_host(scope, None, run=lambda *a, **k: None, **common) == "resumed"
+    assert (home / "memory.db").read_bytes() == original
+    assert (home / "owner-note.txt").read_text() == "keep my work"
+
+
+@pytest.mark.parametrize("point", ["before_ready_receipt", "after_ready_receipt"])
+def test_process_death_during_activation_recovers_idempotently(host, monkeypatch, point):
+    root, home, scope, grant, opener = host
+    common = dict(root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(),
+                  agent_gid=os.getgid(), opener=opener)
+
+    class ProcessDeath(BaseException):
+        pass
+
+    publish = RESTORE._publish
+
+    def interrupted_publish(path, *args):
+        if path.name == "crew-ready" and point == "before_ready_receipt":
+            raise ProcessDeath
+        return publish(path, *args)
+
+    def interrupted_start(*args, **kwargs):
+        raise ProcessDeath
+
+    monkeypatch.setattr(RESTORE, "_publish", interrupted_publish)
+    with pytest.raises(ProcessDeath):
+        RESTORE.ensure_host(scope, grant, run=interrupted_start, **common)
+    monkeypatch.setattr(RESTORE, "_publish", publish)
+    original = (home / "memory.db").read_bytes()
+    started = []
+    verdict = RESTORE.ensure_host(scope, None, run=lambda command, **k: started.append(command), **common)
+    assert verdict == ("resumed" if point == "before_ready_receipt" else "ready")
+    assert len(started) == 4 and all(command[:2] == ["systemctl", "start"] for command in started)
+    assert (home / "memory.db").read_bytes() == original
+
+
+@pytest.mark.parametrize("foreign", ["checkpoint", "symlink", "writable"])
+def test_partial_activation_never_adopts_an_untrusted_restore_receipt(host, foreign):
+    root, home, scope, grant, opener = host
+    partial = root / "crew-restore.json"
+    value = {"checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
+    if foreign == "checkpoint":
+        value["checkpoint_id"] = "other-checkpoint"
+    if foreign == "symlink":
+        partial.symlink_to(root / "crew-host.json")
+    else:
+        partial.write_text(json.dumps(value))
+        partial.chmod(0o666 if foreign == "writable" else 0o600)
+    with pytest.raises((ValueError, OSError)):
+        RESTORE.ensure_host(scope, grant, root=root, home=home, uid=os.getuid(),
+                            agent_uid=os.getuid(), agent_gid=os.getgid(), opener=opener,
+                            run=lambda *a, **k: pytest.fail("untrusted receipt cannot start services"))
+    assert partial.exists() and not (root / "crew-ready").exists()
+
+
+def test_service_cleanup_failure_keeps_original_start_error_and_attempts_every_stop(host, capsys):
+    original = subprocess.CalledProcessError(7, ["systemctl", "start", "adp-crew-host.service"])
+    stopped = []
+
+    def service(command, **kwargs):
+        if command[:2] == ["systemctl", "start"]:
+            raise original
+        stopped.append(command[-1])
+        raise OSError("cleanup transport failed")
+
+    root, home, scope, grant, opener = host
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        RESTORE.ensure_host(scope, grant, root=root, home=home, uid=os.getuid(),
+                            agent_uid=os.getuid(), agent_gid=os.getgid(), opener=opener, run=service)
+    assert failure.value is original
+    assert len(stopped) == 4 and capsys.readouterr().err.count("service cleanup failed") == 4
+    assert not (root / "crew-ready").exists() and not (root / "crew-restore.json").exists()

@@ -106,6 +106,14 @@ def write_proposal(work_dir: Path, document: dict | str) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _schema_preview(monkeypatch):
+    # This module isolates registration transport/reporting. The real preview and
+    # bundled authoring path are exercised in test_flow_authoring.py and Gateway CI.
+    monkeypatch.setattr("lib.flow_authoring.preview_document", lambda *_args, **_kw: {"plan_hash": GATEWAY_OK["plan_hash"]})
+    monkeypatch.setattr("lib.engine_registration.time.sleep", lambda *_: None)
+
+
 def valid_document(*, org_id: str = "") -> dict:
     """A minimal `LoopProposal`-shaped document, with org_id blank as Step 7e requires."""
     return {
@@ -113,8 +121,18 @@ def valid_document(*, org_id: str = "") -> dict:
         "title": "Delivery loop",
         "org_id": org_id,
         "spec_revision": "issue-4528-r1",
-        "nodes": [{"address": "loop/epic-1/wave-1/story", "kind": "story", "title": "A story"}],
-        "edges": [],
+        "product_id": "example-product",
+        "nodes": [
+            {"address": "loop/epic-1/wave-1/story", "kind": "story", "title": "A story", "issue_ref": "101",
+             "repository_identity": "example/repository", "provider_repository_id": 12345,
+             "repository_connection": {"provider": "github", "installation_id": 67890}},
+            {"address": "loop/epic-1/wave-1/eval", "kind": "eval", "title": "Evaluation"},
+        ],
+        "edges": [{"from_address": "loop/epic-1/wave-1/story", "to_address": "loop/epic-1/wave-1/eval"}],
+        "proposed_execution_policy": {
+            "org_id": TENANT, "repository_ids": ["example/repository"],
+            "evaluation_acceptance": {"loop/epic-1/wave-1/eval": "human"},
+        },
     }
 
 

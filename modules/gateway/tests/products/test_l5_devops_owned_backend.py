@@ -33,6 +33,14 @@ __all__ = ["consent_fixture", "l5_owner"]
 async def devops_backend(test_client, db_session, consent_fixture, l5_owner, monkeypatch):
     fixture = consent_fixture
     config, version = fixture["configurations"]["devops"]
+    profile_path = f"/v1/products/{fixture['product_id']}/projects/{fixture['project_id']}"
+    selected = await test_client.patch(
+        profile_path + "/configuration",
+        json={"configuration": {"selected_capabilities": [{"capability": "devops", "ownership_mode": "managed"}]}},
+        headers={"Idempotency-Key": "devops-product-capability-0001", "If-Profile-Revision": "1"},
+    )
+    assert selected.status_code == 200, selected.text
+    profile = (await test_client.get(profile_path)).json()
     connection = fixture["reference"]
     mapping = ChannelTenantMap(
         id=str(uuid4()),
@@ -59,7 +67,7 @@ async def devops_backend(test_client, db_session, consent_fixture, l5_owner, mon
         "capabilities": ["release_readiness"],
         "source_refs": [base, head],
         "classification": "internal",
-        "profile_ref": {**connection, "record_type": "profile"},
+        "profile_ref": {**connection, "record_type": "product", "record_id": fixture["product_id"], "record_revision": str(profile["revision"])},
         "limits": {"max_cost": "5", "currency": "USD", "deadline_seconds": 300, "policy_ref": {**connection, "record_type": "policy"}},
         "devops": {**version.settings["devops"], "trigger_policies": [trigger]},
     }

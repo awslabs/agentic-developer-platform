@@ -7,8 +7,11 @@ on:
     paths:
       - 'contracts/**'
       - 'modules/gateway/src/**'
+      - 'modules/gateway/scripts/publish-aws-role-templates.sh'
+      - 'modules/domain-apps/superplane/infra/cluster-connectivity/aws_role_superplane_v1.yaml'
       - 'modules/L5-services/src/**'
       - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/setup.py'
       - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/cli/**'
@@ -23,8 +26,9 @@ on:
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/stage-common-wheel.sh'
       - 'libs/python/adp-common/**'
+      - 'libs/python/adp-provider-metadata/**'
       - 'modules/gateway/k8s/**'
-      - 'modules/gateway/alembic/versions/**'
+      - 'modules/gateway/alembic/**'
       - 'modules/gateway/lambda/budget-usage-tracker/**'
       - 'modules/gateway/lambda/pricing-refresh/**'
       - 'modules/gateway/lambda/shared/pricing_fallback.py'
@@ -34,9 +38,13 @@ on:
       - 'modules/gateway/scripts/sync-gateway-engine.py'
       - 'modules/gateway/scripts/sync-gateway-writers.py'
       - 'modules/gateway/scripts/apply-gateway-deployment.py'
+      - 'modules/gateway/scripts/l5-archive-config.py'
+      - 'modules/gateway/scripts/l5-transform-config.py'
+      - 'modules/gateway/scripts/prepare-gateway-control.sh'
       - 'modules/gateway/scripts/build-budget-lambda-archives.py'
       - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/live-explanation-config.py'
       - 'modules/gateway/lambda/shared/root_principal.py'
       # Issue #4969: shared pricing policy, vendored into both budget Lambda zips
       # AND baked into the gateway image. A change here must redeploy all three or
@@ -50,6 +58,7 @@ on:
       - 'modules/L5-services/scripts/build-package.sh'
       - 'modules/L5-services/scripts/stage-gateway.sh'
       - 'platform/scripts/publish-shared-image.sh'
+      - 'platform/scripts/load-profile-connector-settings.sh'
       # Prose-only changes do not start this workflow; L5 schema JSON does.
       - '!docs/**'
       - '!**/docs/**'
@@ -209,15 +218,15 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(libs/python/adp-common/|contracts/|modules/L5-services/(src/|pyproject\.toml$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/agent-factory/skills/|modules/gateway/scripts/build-skills-archive\.sh$|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm)\.py|modules/gateway/scripts/stage-(contracts|l5-wheel|common-wheel)\.sh$|platform/scripts/publish-shared-image\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(libs/python/(adp-common|adp-provider-metadata)/|contracts/|modules/L5-services/(src/|pyproject\.toml$|setup\.py$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/agent-factory/skills/|modules/gateway/scripts/build-skills-archive\.sh$|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm|l5-archive-config|l5-transform-config)\.py|modules/gateway/scripts/(stage-(contracts|l5-wheel|common-wheel)|prepare-gateway-control)\.sh$|platform/scripts/(publish-shared-image|load-profile-connector-settings)\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then
             FRONTEND=true
           fi
-          if echo "$CHANGED" | grep -qE '^(modules/gateway/alembic/versions/|modules/L5-services/src/l5_services/migrations/versions/)'; then
+          if echo "$CHANGED" | grep -qE '^(modules/gateway/alembic/|modules/L5-services/src/l5_services/migrations/)'; then
             MIGRATIONS=true
-            echo "::warning::New Alembic migration detected in this push"
+            echo "::warning::Alembic migration or migration runtime changed in this push"
             # Migration files are baked into the release image. Build it before
             # the pre-serving Job runs `alembic upgrade head` from that release.
             BACKEND=true
@@ -249,6 +258,11 @@ jobs:
       # Durable explicit bindings for operator-owned auxiliary application writers.
       # See sync-gateway-writers.py for the exact deployment/UID/container schema.
       ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
+      # Must match the archive in the independent L5 worker configuration.
+      ADP_L5_ARCHIVE_BUCKET: ${{ vars.ADP_L5_ARCHIVE_BUCKET }}
+      ADP_L5_TRANSFORM_ARTIFACT_BUCKET: ${{ vars.ADP_L5_TRANSFORM_ARTIFACT_BUCKET }}
+      ADP_L5_TRANSFORM_QUALIFICATION_REF: ${{ vars.ADP_L5_TRANSFORM_QUALIFICATION_REF }}
+      ADP_L5_TRANSFORM_OPERATOR_CANDIDATE_REF: ${{ vars.ADP_L5_TRANSFORM_OPERATOR_CANDIDATE_REF }}
     needs: changes
     if: github.ref == 'refs/heads/main' && (needs.changes.outputs.backend == 'true')
     # AWS authority comes from the protected deployment environment.
@@ -283,18 +297,8 @@ jobs:
           git fetch --no-tags origin "$ADP_WORKFLOW_REVISION"
           git merge-base --is-ancestor "$ADP_WORKFLOW_REVISION" "$GITHUB_SHA"
           mkdir -p "$RUNNER_TEMP/adp-gateway-control"
-          git show "$ADP_WORKFLOW_REVISION:scripts/check-assistant-deploy-boundary.sh" > "$RUNNER_TEMP/adp-gateway-control/assistant-guard.sh"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/gateway-deployment-receipt.py" > "$RUNNER_TEMP/adp-gateway-control/receipt.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/deployment-release-evidence.py" > "$RUNNER_TEMP/adp-gateway-control/release-evidence.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" > "$RUNNER_TEMP/adp-gateway-control/writers.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/batch-ssm.py" > "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/deploy-budget-lambda-code.py" > "$RUNNER_TEMP/adp-gateway-control/deploy-budget-lambda-code.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/apply-gateway-deployment.py" > "$RUNNER_TEMP/adp-gateway-control/apply-deployment.py"
-          git show "$ADP_WORKFLOW_REVISION:platform/scripts/render-gateway-capacity.py" > "$RUNNER_TEMP/adp-gateway-control/render-capacity.py"
-          git show "$ADP_WORKFLOW_REVISION:platform/scripts/gateway-capacity-lock.py" > "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/product-profile-recovery.py" > "$RUNNER_TEMP/adp-gateway-control/product-recovery.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/guard-foundation-release.py" > "$RUNNER_TEMP/adp-gateway-control/guard-foundation-release.py"
-          git show "$ADP_WORKFLOW_REVISION:modules/tools/adapters/guard_release.py" > "$RUNNER_TEMP/adp-gateway-control/guard_release.py"
+          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/prepare-gateway-control.sh" > "$RUNNER_TEMP/adp-gateway-control/prepare.sh"
+          bash "$RUNNER_TEMP/adp-gateway-control/prepare.sh"
 
       - name: Validate accepted foundation job and shared lease
         if: inputs.release_group == 'atlassian-foundation'
@@ -437,21 +441,7 @@ jobs:
 
 
       - name: Upload CFN templates to S3
-        # Issue #562: the AWS connect flow pre-signs a GET URL on these objects.
-        # They need to exist in S3 before the gateway pod can build valid Quick-Create
-        # URLs. Idempotent — copy-over on every deploy picks up template edits.
-        # Issue #4742: v2 is the routing-capable role (Bedrock invoke, no
-        # single-user trust pin); v1 stays for the read-only connect flow.
-        run: |
-          BUCKET=$(aws ssm get-parameter \
-            --name "/adp/${ENVIRONMENT}/gateway/frontend-bucket" \
-            --query "Parameter.Value" --output text)
-          for template in aws_role_v1 aws_role_v2 aws_role_deploy_v1; do
-            aws s3 cp \
-              "modules/gateway/src/auth/cfn_templates/${template}.yaml" \
-              "s3://${BUCKET}/cfn-templates/${template}.yaml" \
-              --content-type application/x-yaml
-          done
+        run: bash modules/gateway/scripts/publish-aws-role-templates.sh "${ENVIRONMENT}"
 
       - name: Acquire gateway capacity ownership
         id: capacity_lock
@@ -485,8 +475,7 @@ jobs:
           fi
 
           # --- Helper: read SSM param with fallback ---
-          # Snapshot exactly this step's configuration with <=10 names per API call.
-          # Missing parameters keep their existing defaults; read failures stop rendering.
+          # Batch SSM reads; missing values retain defaults, errors stop rendering.
           SSM_SNAPSHOT=$(mktemp)
           python3 "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py" "$0" "$ENVIRONMENT" "$SSM_SNAPSHOT"
           source "$SSM_SNAPSHOT"
@@ -665,8 +654,8 @@ jobs:
           MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST//\\/\\\\}
           MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//&/\\&}
           MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}
-          MODEL_PROBE_EVIDENCE_TTL_HOURS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "24")
-          [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"
+          MODEL_PROBE_EVIDENCE_TTL_HOURS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "48")
+          [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="48"
           # Dev Box (#7998, optional module): /adp/${ENVIRONMENT}/dev-box/* exists only
           # where modules/user-services/dev-box/scripts/deploy-dev-box.sh ran. Absent =>
           # "" / "0": admission disabled, bounds fail closed, no desktop option in the UI.
@@ -696,29 +685,26 @@ jobs:
           CHAT_MODEL_POLICY_POSTURE=$(get_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture" "advisory")
           case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac
 
-          # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
-          # This is the SSRF allowlist for the one outbound path that deliberately
-          # targets PRIVATE addresses, so it cannot be defaulted to something
-          # convenient — the default is EMPTY, which fails closed (every control
-          # request answers 409 "not configured"). An operator who forgets the SSM
-          # param gets a clear misconfiguration instead of a gateway willing to
-          # dial arbitrary private addresses.
-          #
-          # Not discovered from the cluster at deploy time on purpose: reading the
-          # live pod CIDR would silently re-widen the allowlist whenever the VPC
-          # changed, which is exactly the kind of change nobody reviews.
-          AGENT_CONTROL_CLUSTER_POD_CIDRS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/agent-control-cluster-pod-cidrs" "")
+          # Issue #3960: CIDRs for authenticated worker listeners.
+          # Use explicit listener CIDRs when configured, otherwise this account's
+          # verified EKS VPC ranges. Failed discovery never widens the allowlist.
+          AGENT_CONTROL_CLUSTER_POD_CIDRS=$(python3 "$RUNNER_TEMP/adp-gateway-control/live-explanation-config.py" cidrs \
+            --environment "$ENVIRONMENT" --region "$AWS_REGION" --account "$ACCOUNT_ID" --cluster "$EKS_CLUSTER")
           # The authority configuration parameters are encrypted at rest.
           get_authority_ssm() { printf '%s\n' "${ADP_SSM_VALUES[decrypted:$1]-${2:-}}"; }
           AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
           ADP_WORK_CLAIMS_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claims-enabled" "false")
           ADP_PRODUCT_STORY_DISPATCH_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-story-dispatch-enabled" "false")
+          ADP_GITLAB_FLOW_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/gitlab-flow-enabled" "false")
           ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
           AGENT_AUTHORITY_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/webhook-ingress/agent-authority-table" "adp-${ENVIRONMENT}-agent-authority")
           WEBHOOK_EVENTS_TABLE=$(get_ssm "/adp/${ENVIRONMENT}/webhook-ingress/webhook-events-table" "adp-${ENVIRONMENT}-webhook-events")
-          ADP_TOOLS_GATEWAY_ROLE_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/target-role-arn" "")
-          ADP_TOOLS_FACADE_ROLE_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/caller-role-arn" "")
-          ADP_TOOLS_ASSERTION_KEY_ARN=$(get_ssm "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn" "")
+          # Preserve an installed prepared runtime without claiming a qualified release.
+          if ! TOOLS_GATEWAY_VALUES=$(python3 modules/gateway/scripts/tools-gateway-config.py "$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID"); then
+            echo "::error::Cannot resolve Tools runtime bindings"
+            exit 1
+          fi
+          read -r ADP_TOOLS_GATEWAY_ROLE_ARN ADP_TOOLS_FACADE_ROLE_ARN ADP_TOOLS_ASSERTION_KEY_ARN ADP_TOOLS_RECONCILER_ROLE_ARN <<< "$TOOLS_GATEWAY_VALUES"
           ATLASSIAN_CONFIG_REF=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-config-ref" "")
           ATLASSIAN_CONTRACT_REVISION=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-contract-revision" "")
           ATLASSIAN_METADATA_SHA256=$(get_ssm "/adp/${ENVIRONMENT}/gateway/atlassian-mcp-metadata-sha256" "")
@@ -748,6 +734,10 @@ jobs:
           ADP_TASK_API_WORKER_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-worker-enabled" "false")
           ADP_TASK_API_RECOVERY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-recovery-enabled" "false")
           TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")
+          ADP_VALIDATION_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-validation-table-name" "")
+          if [[ -n "$ADP_VALIDATION_TABLE" && ! "$ADP_VALIDATION_TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]]; then
+            echo "::error::Invalid Task validation inventory table name"; exit 1
+          fi
           # Delegated chat memory/artifact stores (#8028): agent-factory publishes the table
           # names (chat-agent-infra.tf); the bucket is the task-api artifact bucket read above.
           # Validated as names, with the deterministic defaults so a fresh environment is
@@ -926,12 +916,14 @@ jobs:
               -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
               -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
               -e "s|__ADP_PRODUCT_STORY_DISPATCH_ENABLED__|${ADP_PRODUCT_STORY_DISPATCH_ENABLED}|g" \
+              -e "s|__ADP_GITLAB_FLOW_ENABLED__|${ADP_GITLAB_FLOW_ENABLED}|g" \
               -e "s|__ADP_WORK_CLAIM_PRODUCER_ROLES__|${ADP_WORK_CLAIM_PRODUCER_ROLES}|g" \
               -e "s|__AGENT_AUTHORITY_TABLE__|${AGENT_AUTHORITY_TABLE}|g" \
               -e "s|__WEBHOOK_EVENTS_TABLE__|${WEBHOOK_EVENTS_TABLE}|g" \
               -e "s|__ADP_TOOLS_GATEWAY_ROLE_ARN__|${ADP_TOOLS_GATEWAY_ROLE_ARN}|g" \
               -e "s|__ADP_TOOLS_FACADE_ROLE_ARN__|${ADP_TOOLS_FACADE_ROLE_ARN}|g" \
               -e "s|__ADP_TOOLS_ASSERTION_KEY_ARN__|${ADP_TOOLS_ASSERTION_KEY_ARN}|g" \
+              -e "s|__ADP_TOOLS_RECONCILER_ROLE_ARN__|${ADP_TOOLS_RECONCILER_ROLE_ARN}|g" \
               -e "s|__ADP_NATIVE_CREDENTIALS_ENABLED__|${ADP_NATIVE_CREDENTIALS_ENABLED}|g" \
               -e "s|__ADP_NATIVE_CREDENTIALS_ISSUER__|${ADP_NATIVE_CREDENTIALS_ISSUER}|g" \
               -e "s|__ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN__|${ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN}|g" \
@@ -942,6 +934,7 @@ jobs:
               -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
               -e "s|__ADP_TASK_API_RECOVERY_ENABLED__|${ADP_TASK_API_RECOVERY_ENABLED}|g" \
               -e "s|__TASK_ARTIFACT_BUCKET_NAME__|${TASK_ARTIFACT_BUCKET_NAME}|g" \
+              -e "s|__ADP_VALIDATION_TABLE__|${ADP_VALIDATION_TABLE}|g" \
               -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
               -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \
               -e "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" \
@@ -1075,10 +1068,10 @@ jobs:
             "${REGISTRY}/adp-gateway:${ADP_INPUT_3965067AD6}")
           echo "digest=${RELEASE_IMAGE##*@}" >> "$GITHUB_OUTPUT"
 
-          # Snapshot exactly this step's configuration with <=10 names per API call.
-          # Missing parameters keep their existing defaults; read failures stop rendering.
+          # Batch SSM reads; missing values retain defaults, errors stop rendering.
           SSM_SNAPSHOT=$(mktemp)
-          python3 "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py" "$0" "$ENVIRONMENT" "$SSM_SNAPSHOT"
+          python3 "$RUNNER_TEMP/adp-gateway-control/batch-ssm.py" "$0" "$ENVIRONMENT" "$SSM_SNAPSHOT" \
+            --include-source platform/scripts/load-profile-connector-settings.sh
           source "$SSM_SNAPSHOT"
           rm -f "$SSM_SNAPSHOT"
           get_ssm() { printf '%s\n' "${ADP_SSM_VALUES[plain:$1]-${2:-}}"; }
@@ -1094,16 +1087,14 @@ jobs:
           fi
           echo "orchestration graph UI for ${ENVIRONMENT}: ${FEATURE_ORCHESTRATION_ENGINE_ENABLED}"
 
-          # Issue #3960: same per-environment mechanism, and for a stronger reason —
-          # this flag opens an authenticated channel into a running agent pod. The
-          # rollout invariant is that ordinary workloads stay off; the one legitimate
-          # "true" is an operator-created isolated fixture (evaluation #3967), set
-          # with `aws ssm put-parameter` on that one environment.
-          #
-          # Absent parameter => "false", and `_is_enabled_strict` accepts only the
-          # literal "true", so a missing or malformed value leaves the control path
-          # closed rather than guessing.
-          FEATURE_AGENT_EXPLANATIONS_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-explanations" "false")
+          # Read-only explanations default on independently of mutation controls.
+          FEATURE_AGENT_EXPLANATIONS_ENABLED=$(python3 "$RUNNER_TEMP/adp-gateway-control/live-explanation-config.py" feature \
+            --environment "$ENVIRONMENT" --region "$AWS_REGION")
+
+          # Gateway Terraform owns live-control intent, default-on for normal
+          # installations. Retained opt-outs stay off. Rendering still fails
+          # closed until infrastructure has provisioned the parameter; worker
+          # listeners and signed owner/tenant capabilities remain independent.
           FEATURE_AGENT_CONTROL_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-control" "false")
           if [ -z "$FEATURE_AGENT_CONTROL_ENABLED" ] || [ "$FEATURE_AGENT_CONTROL_ENABLED" = "None" ]; then
             FEATURE_AGENT_CONTROL_ENABLED="false"
@@ -1132,20 +1123,21 @@ jobs:
             echo "::error::Invalid Insights results bucket setting"; exit 1
           fi
           L5_WORK_QUEUE_URL=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-work-queue-url" "")
+          L5_TRANSFORM_ARTIFACT_BUCKET=$(python3 "$RUNNER_TEMP/adp-gateway-control/l5-transform-config.py" validate --field L5_TRANSFORM_ARTIFACT_BUCKET)
+          L5_TRANSFORM_QUALIFICATION_REF=$(python3 "$RUNNER_TEMP/adp-gateway-control/l5-transform-config.py" validate --field L5_TRANSFORM_QUALIFICATION_REF)
+          L5_TRANSFORM_OPERATOR_CANDIDATE_REF=$(python3 "$RUNNER_TEMP/adp-gateway-control/l5-transform-config.py" validate --field L5_TRANSFORM_OPERATOR_CANDIDATE_REF)
           [[ "$L5_WORK_QUEUE_URL" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]{12}/adp-${ENVIRONMENT}-l5-work$ ]] || L5_WORK_QUEUE_URL=""
+          L5_ARCHIVE_BUCKET=$(python3 "$RUNNER_TEMP/adp-gateway-control/l5-archive-config.py" validate)
           L5_CONSUMER_TARGETS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-consumer-targets" "{}")
           L5_CONSUMER_TARGETS=$(printf '%s' "$L5_CONSUMER_TARGETS" | python3 "modules/gateway/src/l5_consumer_config.py")
           L5_FINOPS_ADMISSION_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
           [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
-          BG_PRODUCT_PROFILE_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
-          BG_PRODUCT_ONBOARDING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
-          [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
-          [[ "$BG_PRODUCT_ONBOARDING_ENABLED" == "true" ]] || BG_PRODUCT_ONBOARDING_ENABLED="false"
+          source platform/scripts/load-profile-connector-settings.sh
+          load_profile_connector_settings "get_ssm" "$ENVIRONMENT"
           echo "profile_enabled=$BG_PRODUCT_PROFILE_ENABLED" >> "$GITHUB_OUTPUT"
           echo "onboarding_enabled=$BG_PRODUCT_ONBOARDING_ENABLED" >> "$GITHUB_OUTPUT"
 
-          # Basic saved mappings ship enabled. An explicit environment UI
-          # override remains authoritative; protected worker activation is separate.
+          # Saved mappings default on; UI overrides and worker activation stay separate.
           PERSONA_MODEL_MAPPING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/persona-model-mapping-enabled" "true")
           FEATURE_AGENT_MODELS_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
           if [ -z "$FEATURE_AGENT_MODELS_ENABLED" ] || [ "$FEATURE_AGENT_MODELS_ENABLED" = "None" ]; then
@@ -1191,12 +1183,21 @@ jobs:
               -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
               -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
               -e "s|__L5_DEPLOYMENT_ENV__|${ENVIRONMENT}|g" \
+              -e "s|__L5_TRANSFORM_ARTIFACT_BUCKET__|${L5_TRANSFORM_ARTIFACT_BUCKET}|g" \
+              -e "s|__L5_TRANSFORM_QUALIFICATION_REF__|${L5_TRANSFORM_QUALIFICATION_REF}|g" \
+              -e "s|__L5_TRANSFORM_OPERATOR_CANDIDATE_REF__|${L5_TRANSFORM_OPERATOR_CANDIDATE_REF}|g" \
               -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
+              -e "s|__L5_ARCHIVE_BUCKET__|${L5_ARCHIVE_BUCKET}|g" \
               -e "s|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g" \
               -e "s|__L5_CONSUMER_TARGETS__|${L5_CONSUMER_TARGETS}|g" \
               -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
+              -e "s|__BG_CATALOG_ENABLED__|${BG_CATALOG_ENABLED}|g" \
               -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
               -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
+              -e "s|__FEATURE_DEVLAKE_CONNECTORS_ENABLED__|${FEATURE_DEVLAKE_CONNECTORS_ENABLED}|g" \
+              -e "s|__DEVLAKE_COLLECTION_ENABLED__|${DEVLAKE_COLLECTION_ENABLED}|g" \
+              -e "s|__CONNECTOR_PROFILE_DISCOVERY_URL__|${CONNECTOR_PROFILE_DISCOVERY_URL}|g" \
+              -e "s|__CONNECTOR_PROFILE_DISCOVERY_CONSUMER__|${CONNECTOR_PROFILE_DISCOVERY_CONSUMER}|g" \
               -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
               -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \
               -e "s|__FEATURE_ASSISTANT_UI_ENABLED__|${FEATURE_ASSISTANT_UI_ENABLED}|g" \
@@ -1461,6 +1462,11 @@ jobs:
             --verify-only --image "$ENGINE_IMAGE" --account "$ACCOUNT_ID" --region "$AWS_REGION" \
             --environment "$ENVIRONMENT" --namespace "$NAMESPACE"
 
+      - name: Verify serving Gateway L5 archive selection
+        run: python3 "$RUNNER_TEMP/adp-gateway-control/l5-archive-config.py" verify --namespace "$NAMESPACE"
+      - name: Verify serving Gateway Transform configuration
+        run: python3 "$RUNNER_TEMP/adp-gateway-control/l5-transform-config.py" verify --namespace "$NAMESPACE"
+
       - name: Verify every active gateway writer before release evidence
         env:
           WRITER_IMAGE: ${{ steps.vars.outputs.registry }}/adp-gateway@${{ steps.release.outputs.digest }}
@@ -1655,6 +1661,7 @@ jobs:
           VITE_COGNITO_DOMAIN: ${{ steps.vite_env.outputs.VITE_COGNITO_DOMAIN }}
           VITE_GITHUB_AUTH_BROKER_URL: ${{ steps.vite_env.outputs.VITE_GITHUB_AUTH_BROKER_URL }}
           VITE_AGENT_WS_URL: ${{ steps.vite_env.outputs.VITE_AGENT_WS_URL }}
+          VITE_INSIGHTS_STORY_TRACE_ENABLED: ${{ vars.ADP_INSIGHTS_STORY_TRACE_ENABLED || 'false' }}
         run: |
           cd modules/gateway/frontend
           npm ci
@@ -1987,16 +1994,9 @@ jobs:
       contents: read
       id-token: write
     name: Refresh Dev Box controller to the released gateway image
-    # The optional dev-box-controller runs the gateway image and imports gateway code
-    # from it, so it must follow every gateway release (dev 2026-10-18: it ran a
-    # six-hour-old image and code after the gateway had rolled twice). This job is
-    # deliberately OFF the gateway's critical path: it runs after deploy-backend in
-    # parallel with frontend/migrations/smoke, nothing depends on it, it is bounded
-    # to a short rollout wait, and continue-on-error keeps it from ever failing or
-    # delaying a gateway deploy. It is a no-op where Dev Box is not deployed. Code
-    # drift is handled by dev-box-controller-deploy.yml; both call the same script,
-    # and both take controller code from main so a deploy never rolls it back (#8223
-    # cause 54).
+    # The optional controller imports gateway code, so it follows this release's
+    # image. Its separate controller code follows main to prevent rollback (#8223).
+    # This bounded, optional job does not block gateway deployment.
     needs: [changes, deploy-backend]
     if: github.ref == 'refs/heads/main' && needs.deploy-backend.result == 'success'
     runs-on: arc-runner-deploy
@@ -2033,13 +2033,8 @@ jobs:
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
 
       - name: Refresh the controller to the digest this run released
-        # Controller CODE comes from origin/main, not from this run's checkout: a deploy
-        # started from an older commit (a queued push, a workflow_dispatch ref) must not
-        # replace a controller fix merged since (#8223 cause 54, dev 2026-10-22 07:03: a
-        # 06:20 workflow_dispatch run undid controller code merged at 06:55). The IMAGE is
-        # this run's release, which is the gateway deploy's legitimate job. The script
-        # itself also refuses to roll code back (see refresh-controller.sh), so a stale
-        # origin/main fetch cannot regress the controller either.
+        # refresh-controller.sh also checks source ancestry, protecting against a
+        # stale main fetch while retaining this run's released gateway image.
         env:
           RELEASE_DIGEST: ${{ needs.deploy-backend.outputs.release_digest }}
         run: |

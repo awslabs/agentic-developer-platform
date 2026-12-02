@@ -1,0 +1,85 @@
+name: L5 Well-Architected source prerequisites
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Plan or apply the fixed source-only prerequisite module
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+      reviewed_source_sha:
+        description: Reviewed source commit in main history
+        type: string
+        required: true
+      environment:
+        description: Existing protected deployment environment
+        type: choice
+        options: [dev, test, prod]
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: l5-well-architected-sources-${{ inputs.environment }}
+  cancel-in-progress: false
+jobs:
+  sources:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 15
+    environment: adp-gateway-deploy-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
+      TARGET_CONFIG: ${{ vars.ADP_L5_WELL_ARCHITECTED_SOURCE_CONFIG_JSON }}
+      OPERATOR_ROLE: ${{ vars.ADP_L5_SOURCE_DEPLOY_ROLE_ARN }}
+      OPERATION: ${{ inputs.operation }}
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.reviewed_source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reviewed source and protected operator selection
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          test -n "$OPERATOR_ROLE" || { echo 'Configure the scoped source-prerequisite operator role in this existing protected environment.'; exit 1; }
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          config = json.loads(os.environ['TARGET_CONFIG'])
+          if config['role_arn'] != os.environ['OPERATOR_ROLE'] or config['environment'] != os.environ['TARGET_ENVIRONMENT']:
+              raise SystemExit('Protected source selection and operator identity must match')
+          target = Path(os.environ['RUNNER_TEMP']) / 'wa-sources'
+          target.mkdir(mode=0o700, exist_ok=True)
+          (target / 'config.json').write_text(json.dumps(config))
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('SOURCE_REGION=' + config['region'] + '\n')
+          PY
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ env.OPERATOR_ROLE }}
+          region: ${{ env.SOURCE_REGION }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+          terraform_version: 1.14.0
+      - name: Plan and review fixed resources before any apply
+        run: |
+          set -euo pipefail
+          python3 modules/L5-services/scripts/deploy-well-architected-sources.py "$OPERATION" \
+            --config "$RUNNER_TEMP/wa-sources/config.json" \
+            --receipt-dir "$RUNNER_TEMP/wa-sources/receipts"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: well-architected-source-prerequisite-receipts
+          path: ${{ runner.temp }}/wa-sources/receipts/*receipt.json
+          if-no-files-found: warn
+          retention-days: 14

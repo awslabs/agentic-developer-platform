@@ -101,7 +101,7 @@ async def test_mounted_options_map_authorized_product_bindings(test_client, test
     db_session.add(credential)
     await db_session.commit()
 
-    async def connections(session, actor):
+    async def connections(session, actor, *, product_id=None):
         selected_credential = await session.get(UserCredential, credential.id)
         return [
             ({"connection_ref": {"kind": "github_installation", "id": "fixture-repository"}, "provider": "github"}, None),
@@ -204,7 +204,7 @@ async def test_project_verified_aws_reference_reaches_configuration_and_setup(db
     rights = {("selected-aws", "us-east-1")}
     backend.source_rights = AsyncMock(side_effect=lambda *_: rights.copy())
 
-    async def connections(*_):
+    async def connections(*_, product_id=None):
         return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "selected-aws"}}, credential)]
 
     monkeypatch.setattr(l5_integration, "authorized_connections", connections)
@@ -648,7 +648,7 @@ async def test_revoked_saved_source_hides_configuration(test_client, test_engine
     async def permitted(*args):
         return allowed
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"connection_ref": {"kind": "credential", "id": "fixture-connection"}}, None)]
 
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted)
@@ -706,7 +706,7 @@ async def test_transform_gateway_rejects_foreign_and_revoked_sources(test_client
     async def permitted(*args):
         return rights
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "example-connection"}, "record_ref": connection_ref}, None)]
 
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted)
@@ -814,7 +814,7 @@ async def test_transform_selected_role_and_revoked_reference_deny_before_effect(
     backend = l5_integration.GatewayConfigurationBackend(db_session, l5_owner)
     backend.source_rights = AsyncMock(return_value={("example-connection", "example/repository"), ("example-connection", "example-connection")})
 
-    async def connections(*args):
+    async def connections(*args, product_id=None):
         return [({"provider": "aws", "connection_ref": {"id": "example-connection"}, "record_ref": connection}, None)]
 
     monkeypatch.setattr(l5_integration, "authorized_connections", connections)
@@ -2401,7 +2401,7 @@ async def test_devops_policy_read_and_select_content_addressed_observation(
 @pytest.mark.parametrize(
     "mutation,code",
     [
-        ("expired", "access_policy_expired"),
+        ("expired", "resource_revalidation_failed"),
         ("partial", "access_policy_unverified"),
         ("tampered", "access_policy_unverified"),
         ("revoked", "not_found"),
@@ -2420,6 +2420,10 @@ async def test_devops_policy_rejects_invalid_current_authority(
 ):
     from src import l5_devops_access_policy
 
+    # Expiry now requires fresh AWS proof. A failed readback must still reject
+    # access; other invalid authority must reject before attempting that read.
+    readback = AsyncMock(side_effect=HTTPException(409, detail={"code": "resource_revalidation_failed"}))
+    monkeypatch.setattr("src.l5_devops_resource_revalidation.revalidate", readback)
     scope, operation_id = retained_devops_access_policy
     receipt = await db_session.get(DevopsSpaceIntent, (l5_owner.org_id, operation_id))
     observation = {**receipt.resource_observation}
@@ -2456,6 +2460,7 @@ async def test_devops_policy_rejects_invalid_current_authority(
     )
     assert response.status_code in {404, 409}, response.text
     assert response.json()["detail"]["code"] == code
+    assert readback.await_count == (1 if mutation == "expired" else 0)
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,8 @@
 # Dedicated webhook Lambda code deployment profile (S14 follow-up, #6057).
 # Grants exactly UpdateFunctionCode for inventoried functions and archive
-# read/write for one S3 prefix. No IAM, EKS, configuration, or invoke access.
+# read/write for one S3 prefix. Environment inspection can decrypt only bound
+# function contexts on inventoried keys. No IAM, EKS, configuration mutation,
+# or invoke access.
 # Empty targets produce no role; non-empty targets require every listed
 # function's actual execution role to appear in the admitted boundary map.
 
@@ -42,6 +44,19 @@ variable "webhook_code_archive_prefix" {
   }
 }
 
+variable "webhook_code_environment_keys" {
+  type        = map(string)
+  default     = {}
+  description = "Exact admitted Lambda function ARN => KMS key ARN needed to read its environment. Include the discovered aws/lambda key when AWS-managed encryption is used."
+  validation {
+    condition = alltrue([for function, key in var.webhook_code_environment_keys :
+      can(regex("^arn:aws:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+$", function)) &&
+      can(regex("^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]+$", key))
+    ])
+    error_message = "Environment reads require exact Lambda and KMS key ARNs."
+  }
+}
+
 locals {
   webhook_code_enabled       = length(var.webhook_code_lambda_targets) > 0 && var.webhook_code_archive_prefix != ""
   webhook_code_function_arns = keys(var.webhook_code_lambda_targets)
@@ -54,6 +69,10 @@ locals {
   ))
   webhook_code_role_arns    = values(var.webhook_code_lambda_targets)
   webhook_code_state_bucket = "arn:aws:s3:::adp-terraform-state-${data.aws_caller_identity.current.account_id}"
+  webhook_code_key_functions = {
+    for key in distinct(values(var.webhook_code_environment_keys)) : key =>
+    sort([for function, bound_key in var.webhook_code_environment_keys : function if bound_key == key])
+  }
 }
 
 resource "aws_iam_role" "webhook_code" {
@@ -75,6 +94,13 @@ resource "aws_iam_role" "webhook_code" {
 
   lifecycle {
     precondition {
+      condition = alltrue([for function, key in var.webhook_code_environment_keys :
+        contains(local.webhook_code_function_arns, function) &&
+        startswith(key, "arn:aws:kms:${var.aws_region}:${data.aws_caller_identity.current.account_id}:key/")
+      ])
+      error_message = "Environment keys must belong to this account/region and only admitted webhook functions."
+    }
+    precondition {
       condition     = data.external.webhook_code_admission[0].result.verified == "true"
       error_message = "Live Lambda execution-role and boundary admission must succeed before creating deployment trust."
     }
@@ -91,7 +117,7 @@ resource "aws_iam_role_policy" "webhook_code_lambda" {
   name  = "reviewed-webhook-code-lambda"
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "ReadAndUpdateAdmittedFunctions"
         Effect   = "Allow"
@@ -112,7 +138,16 @@ resource "aws_iam_role_policy" "webhook_code_lambda" {
         Condition = { StringLike = { "s3:prefix" = "${var.webhook_code_archive_prefix}/*" } }
       },
       { Sid = "Identity", Effect = "Allow", Action = ["sts:GetCallerIdentity"], Resource = "*" },
-    ]
+      ], [for index, key in sort(keys(local.webhook_code_key_functions)) : {
+        Sid      = "ReadLambdaEnvironment${index}"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = key
+        Condition = { StringEquals = {
+          "kms:CallerAccount"                            = data.aws_caller_identity.current.account_id
+          "kms:EncryptionContext:aws:lambda:FunctionArn" = local.webhook_code_key_functions[key]
+        } }
+    }])
   })
 }
 
@@ -122,11 +157,11 @@ resource "aws_iam_role_policy" "webhook_code_ceiling" {
   name  = "webhook-code-explicit-ceiling"
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "DenyOutsideCodeDeployment"
         Effect    = "Deny"
-        NotAction = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:ListBucket", "sts:GetCallerIdentity"]
+        NotAction = concat(["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:ListBucket", "sts:GetCallerIdentity"], length(local.webhook_code_key_functions) > 0 ? ["kms:Decrypt"] : [])
         Resource  = "*"
       },
       {
@@ -192,7 +227,20 @@ resource "aws_iam_role_policy" "webhook_code_ceiling" {
         Action   = ["s3:*"]
         Resource = "${local.webhook_code_state_bucket}/${var.environment}/trusted-automation/*"
       },
-    ]
+      ], length(local.webhook_code_key_functions) == 0 ? [] : [{
+        Sid         = "DenyOtherEnvironmentKeys"
+        Effect      = "Deny"
+        Action      = ["kms:Decrypt"]
+        NotResource = sort(keys(local.webhook_code_key_functions))
+        }], [for index, key in sort(keys(local.webhook_code_key_functions)) : {
+        Sid      = "DenyUnboundLambdaEnvironment${index}"
+        Effect   = "Deny"
+        Action   = ["kms:Decrypt"]
+        Resource = key
+        Condition = { StringNotEquals = {
+          "kms:EncryptionContext:aws:lambda:FunctionArn" = local.webhook_code_key_functions[key]
+        } }
+    }])
   })
 }
 

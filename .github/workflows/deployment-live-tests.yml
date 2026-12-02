@@ -1,0 +1,142 @@
+name: Deployment Live Tests
+run-name: Deployment acceptance (${{ inputs.environment }}, ${{ inputs.mode }})
+
+# Paid, manual qualification. No PR/push/schedule can start a guest or agent.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Protected environment containing the reviewed live fixture configuration
+        type: environment
+        required: true
+      release_sha:
+        description: Exact installed release commit (separate from this workflow's test-source commit)
+        required: true
+        type: string
+      test_source_sha:
+        description: Optional main-branch ancestor; use original test-source SHA for observe/continue/cleanup
+        required: false
+        type: string
+      suite:
+        type: choice
+        options: [all, devbox, tools, gitlab]
+        default: all
+      mode:
+        type: choice
+        options: [preflight, run, observe, continue, cleanup]
+        default: preflight
+      qualification:
+        description: Original live-RUN_ID for observe/continue/cleanup; empty for a new run
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deployment-live-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    if: github.ref == 'refs/heads/main'
+    environment: ${{ inputs.environment }}
+    runs-on: arc-runner-org
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [devbox, tools, gitlab]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate source and dispatch before credentials
+        id: inputs
+        env:
+          MODE: ${{ inputs.mode }}
+          QUALIFICATION: ${{ inputs.qualification }}
+          TEST_SOURCE: ${{ inputs.test_source_sha }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          REQUESTED_SUITE: ${{ inputs.suite }}
+          MATRIX_SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [[ -n "$TEST_SOURCE" ]]; then
+            [[ "$TEST_SOURCE" =~ ^[a-f0-9]{40}$ ]]
+            git merge-base --is-ancestor "$TEST_SOURCE" origin/main
+            git checkout --detach "$TEST_SOURCE"
+          fi
+          case "$MODE" in
+            run|preflight)
+              test -z "$QUALIFICATION"
+              test "$GITHUB_RUN_ATTEMPT" = 1
+              QUALIFICATION="live-$GITHUB_RUN_ID"
+              ;;
+            observe|continue|cleanup)
+              [[ "$QUALIFICATION" =~ ^live-[0-9]+$ ]]
+              test -n "$TEST_SOURCE"
+              ;;
+          esac
+          echo "qualification=$QUALIFICATION" >> "$GITHUB_OUTPUT"
+          if [[ "$REQUESTED_SUITE" = all || "$REQUESTED_SUITE" = "$MATRIX_SUITE" ]]; then
+            echo 'selected=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v7
+        if: steps.inputs.outputs.selected == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        if: steps.inputs.outputs.selected == 'true'
+        run: |
+          # Bundled Node needs libatomic before Playwright can install Chromium's libraries.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libatomic1
+          python -m pip install -r tests/e2e/deployment_live/requirements.txt
+          python -m playwright install chromium --with-deps
+      - name: Validate runner dependencies before target credentials
+        if: steps.inputs.outputs.selected == 'true'
+        env:
+          ADP_LIVE_TARGET_JSON: ${{ secrets.ADP_LIVE_TARGET_JSON }}
+          LIVE_SUITE: ${{ matrix.suite }}
+        run: |
+          python -c 'import json, os; from tests.e2e.deployment_live.common import config, validate_dependencies; validate_dependencies(config(json.loads(os.environ["ADP_LIVE_TARGET_JSON"])), os.environ["LIVE_SUITE"])'
+      - name: Preserve runner identity for private CI evidence
+        if: steps.inputs.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ROLE_ARN"
+          test -f "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          printf 'CI_EVIDENCE_RUNNER_ROLE_ARN=%s\n' "$AWS_ROLE_ARN" >> "$GITHUB_ENV"
+          printf 'CI_EVIDENCE_RUNNER_TOKEN_FILE=%s\n' "$AWS_WEB_IDENTITY_TOKEN_FILE" >> "$GITHUB_ENV"
+      - name: Assume protected target identity
+        if: steps.inputs.outputs.selected == 'true'
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_REGION }}
+          duration_seconds: '7200'
+      - name: Run selected acceptance suite
+        if: steps.inputs.outputs.selected == 'true'
+        env:
+          ADP_LIVE_TARGET_JSON: ${{ secrets.ADP_LIVE_TARGET_JSON }}
+          LIVE_MODE: ${{ inputs.mode }}
+          LIVE_QUALIFICATION: ${{ steps.inputs.outputs.qualification }}
+          LIVE_RELEASE_SHA: ${{ inputs.release_sha }}
+          LIVE_SUITE: ${{ matrix.suite }}
+        run: |
+          python -m tests.e2e.deployment_live.run \
+            --suite "$LIVE_SUITE" --mode "$LIVE_MODE" \
+            --qualification "$LIVE_QUALIFICATION" --release-sha "$LIVE_RELEASE_SHA" \
+            --directory "$RUNNER_TEMP/deployment-live/$LIVE_SUITE-evidence"
+      - name: Retain private checksummed evidence
+        if: always() && steps.inputs.outputs.selected == 'true'
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: deployment-live-${{ matrix.suite }}
+          path: ${{ runner.temp }}/deployment-live/${{ matrix.suite }}-evidence
+          if-no-files-found: warn
+          retention-days: '90'

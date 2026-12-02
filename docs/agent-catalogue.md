@@ -81,7 +81,7 @@ not grant permission to deploy, merge, change credentials or act outside the tas
 |---|---|---|
 | Codex Developer | Native Codex workspace; shell, file reads/edits, repository-wide search via shell, Git, `gh`, tests and network access. | Commits/pushes the assigned branch and opens a ready PR. Completion verifies the published PR matches the clean local commit. No automatic merge. |
 | Codex Architect | Same native workspace/tool access as Codex Developer, with architect rules and its own selected model. Can enumerate tracked files, run inventory/search scripts, inspect build/deployment dependencies and write design documents. | Publishes a ready design PR containing a Markdown artifact, plus the requested implementation backlog. The adapter verifies PR/commit/document delivery; exhaustive semantic coverage still requires review. Tool access alone does not authorize implementing or deploying the proposed system. |
-| Codex Reviewer | Native Codex workspace/shell and local file tools. SDK network access and built-in web search are disabled; the host performs authorized GitHub operations. | PR workflow can inspect, repair, test and merge under existing review/merge requirements. Issue-only review remains read-only. |
+| Codex Reviewer | Native Codex workspace/shell and local file tools. SDK network access and built-in web search are disabled; the host performs authorized repository-provider operations. | PR workflow can inspect, repair, test and merge under existing review/merge requirements. Issue-only review remains read-only. |
 | Codex Product, PM, Intent Refinement (GitHub) | Shared report adapter. Model tools are `repository_files` (directory pages) and `repository_file` (file ranges); no native shell, search, editing or general network tools. | Host publishes reports. PM can dispatch eligible work through its host contract. Capabilities are checked by the host; these are not general-purpose workspace agents. |
 | Claude Developer, Architect, Product, PM, Operations, Reviewer, AI-DLC and automatic Intent Refinement | Shared Claude worker: Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch and Skill. Git/`gh` and other installed CLIs are available through Bash. | Persona/task rules define permitted actions. Knowledge tools are conditional on knowledge-layer configuration; the Task tool is conditional on AI-DLC configuration. Credential mode and policy can restrict actual operations. |
 | Malware Analysis, Superplane Operator, Superplane Researcher | Same shared Claude worker tools, plus installed domain skills/CLIs and configured integrations. | Domain capabilities depend on the installation and credentials; a persona name does not guarantee cloud or service access. |
@@ -97,6 +97,16 @@ and [Claude worker tools](../modules/agent-factory/agent/src/agent-worker.ts).
 Native Architect uses the same reporting/control integration as Developer, including
 command activity and explanations. A tool-rich runtime makes comprehensive audits
 possible; it does not by itself prove that an audit is complete.
+
+Native Codex Developer receives the existing flow recovery context, including the
+previous attempt and failure evidence reference. When a recovered run reports a
+blocker, it can reconsider ownership once in the same SDK session, within the
+remaining time and turn allowance. Related component changes needed by the
+accepted story should be implemented when in scope; external prerequisites need
+a concrete failed check, evidence, owner and next action. This is a continuation
+of the existing developer, with no separate Task API investigation or new approval
+gate. It does not classify failures as permanent or change the engine's retry
+eligibility. Malformed recovery context is ignored so it cannot prevent startup.
 
 ## Progress and transcript coverage
 
@@ -187,6 +197,51 @@ happens when you type a mention.
 - **Mention strings are matched as complete tokens**, including inside a code block or
   quoted line. Avoid pasting trigger strings into issue bodies you don't want to
   dispatch.
+
+## GitLab Product personas
+
+The shared worker supports these native Codex personas for registered GitLab
+Product repositories. Each persona must be enabled in that project's protected
+registration. A global catalogue entry alone does not enable GitLab execution.
+
+| Mention | Result |
+|---------|--------|
+| `@agent-codex-developer` (or `@agent`) | Implementation, tests and a ready merge request. |
+| `@agent-codex-architect` | Design documents in a ready merge request; explicitly requested stories linked to the originating issue. |
+| `@agent-codex-product` | Requirements and acceptance criteria published on the issue. |
+| `@agent-codex-intent-refinement` | A structured intent draft with assumptions and clarification questions. |
+| `@agent-codex-reviewer` | Reviews an assigned agent MR, repairs concrete defects, tests and pushes the fixes, waits for CI, and merges when native GitLab requirements permit. |
+
+Mention one persona in a newly opened issue description or a new issue comment.
+Edits, bot echoes and merge request events do not trigger this issue workflow.
+All runs retain Product, Project and human attribution in Agent Activity, with
+progress comments, transcripts and a terminal result appropriate to the persona.
+Planning reports complete without creating an implementation merge request.
+Reviewer supports human issue/MR mentions. Assigned agent branches use the same
+review, repair, test and merge controller as GitHub: it inspects the changes,
+repairs defects, independently reviews the repair, pushes the verified commit,
+waits for that commit's CI and merges through GitLab's API. GitLab branch
+permissions, approvals and other merge requirements remain enforced. Review
+findings are published as notes; those notes do not substitute for a required
+native approval. Issue-only reviews and other same-project branches receive
+read-only reviews. Cross-project MRs are refused.
+
+PM can schedule open linked child issues through protected dispatch. The gateway rechecks Product membership, native dependencies and existing MRs; children retain human attribution, budget and expiry. The root PM may start at most four children, two concurrently; child workers cannot delegate further. Delivery-flow-owned work retains its graph approval path.
+
+Operations uses the shared Codex report harness with GitLab CI recovery tools.
+It requires a deployment-owned registration naming the issue, target ref and
+commit, exact repair files, acceptance jobs, permitted failed-job retry IDs and
+an expiry. It can publish a repair MR, merge only when the registration and
+native GitLab requirements permit it, and verify CI on the resulting target
+commit. It cannot create arbitrary pipelines, supply deployment variables,
+retry environment jobs or bypass approvals. A successful CI job is reported as
+CI evidence; it is not an independent cloud deployment check.
+
+Use `modules/source-control/gitlab/developer/personas.py` after deploying the
+selected source to update an existing Product registration. Operations scope
+expires within 24 hours; ordinary persona updates preserve credentials and
+other Product registrations. Each persona still requires live qualification
+in its target deployment.
 
 ## Label triggers
 

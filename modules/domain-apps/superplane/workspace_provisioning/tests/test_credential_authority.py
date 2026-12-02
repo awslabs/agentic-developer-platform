@@ -104,3 +104,60 @@ def test_installed_authority_refuses_unbound_references(changed):
         doc["bootstrap_run_credential"] = "must-not-be-retained"
     with pytest.raises(BootstrapRefused):
         Authority.read(str(uuid4()), json.dumps(doc))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("management_flag", [False, True])
+async def test_management_install_preserves_existing_external_authorities(
+    monkeypatch, management_flag
+):
+    import asyncpg
+    from workspace_provisioning.credential_controller import __main__ as controller
+
+    external = {"authority_id": str(uuid4()), "document": authority_document()}
+    management = {
+        "authority_id": str(uuid4()),
+        "document": authority_document(management_cluster="shared"),
+    }
+    calls = []
+
+    class Pool:
+        closed = False
+
+        async def close(self):
+            self.closed = True
+
+    pool = Pool()
+
+    async def create_pool(*args, **kwargs):
+        return pool
+
+    async def register(pool, authority, *, prepare_management=False):
+        calls.append((authority.authority_id, prepare_management))
+
+    monkeypatch.setattr(
+        controller.sys,
+        "argv",
+        [
+            "credential-controller",
+            "--register-management" if management_flag else "--register",
+        ],
+    )
+    monkeypatch.setattr(
+        controller,
+        "read_file",
+        lambda key: json.dumps([external, management])
+        if key == "SUPERPLANE_CREDENTIAL_CONTROLLER_CONFIG"
+        else "postgresql://offline.invalid/test",
+    )
+    monkeypatch.setattr(controller.ssl, "create_default_context", lambda **kwargs: None)
+    monkeypatch.setattr(asyncpg, "create_pool", create_pool)
+    monkeypatch.setattr(controller, "register", register)
+    monkeypatch.setenv("SUPERPLANE_DOMAIN_SCHEMA", "superplane")
+    monkeypatch.setenv("SUPERPLANE_DATABASE_CA_FILE", "/offline-ca")
+    await controller.main()
+    assert calls == [
+        (external["authority_id"], False),
+        (management["authority_id"], management_flag),
+    ]
+    assert pool.closed

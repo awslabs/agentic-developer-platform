@@ -27,6 +27,9 @@ dependencies = [
     "httpcore==1.0.9",
     "urllib3==2.8.0",
     "redis==5.2.1",
+    # Long-running flow meters contain tens of thousands of fields. Use redis-py's
+    # native RESP parser so repeated admission reads fit the tick's I/O deadline.
+    "hiredis==3.3.0",
     "prometheus-client==0.22.0",
     "passlib[bcrypt]==1.7.4",
     "PyJWT[crypto]==2.14.0",
@@ -34,6 +37,8 @@ dependencies = [
     "cryptography==50.0.0",
     "python-json-logger==2.0.7",
     "email-validator==2.1.1",
+    # Keep email-validator's DNS parser patched in both uv and pip image builds.
+    "dnspython>=2.9.2,<3",
     "python-multipart>=0.0.9",
     "rfc8785==0.1.4",
     # Issue #143: Chat logging uses boto3 with asyncio.to_thread for async S3/Comprehend
@@ -57,6 +62,7 @@ dev = [
     "pytest==9.0.3",
     "pytest-asyncio==1.4.0",
     "pytest-cov==7.1.0",
+    "jsonschema==4.25.1",
     "fakeredis==2.26.2",
     # Issue #4287: fakeredis only evaluates Lua via this optional extra. Without
     # it register_script/EVAL raise ResponseError, which is why five

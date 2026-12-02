@@ -9,13 +9,16 @@ from datetime import UTC
 import boto3
 import botocore.session
 import httpx
+from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from l5_services import runtime_support
+from l5_services.adapters.well_architected.binding import ProfileIdentitySelection, created_profile_name
 from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
 from l5_services.models.binding import Binding
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
+from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.sts_assume_service import assume_role
 from src.shared.config import get_settings
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -30,7 +33,10 @@ def source_bucket(settings):
     return bucket
 
 
-def setup_policy(settings, account, expires_at):
+def setup_policy(settings, intent, verified, expires_at):
+    account = verified["account_id"]
+    if settings["region"] != verified["region"] or intent.scope != verified["scope"]:
+        raise HTTPException(409, detail={"code": "provider_unqualified"})
     role = settings["well_architected"]["execution_role_ref"]["record_id"]
     if not re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+", role):
         raise HTTPException(409, detail={"code": "provider_unqualified"})
@@ -63,6 +69,31 @@ def setup_policy(settings, account, expires_at):
         {"Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": f"arn:aws:s3:::{source_bucket(settings)}", "Condition": conditions},
         {"Effect": "Allow", "Action": "support:DescribeServices", "Resource": "*", "Condition": conditions},
     ]
+    if intent.request["action"] == "create":
+        selection = ProfileIdentitySelection(
+            intent.scope["tenant_id"],
+            intent.scope["product_id"],
+            intent.scope["project_id"],
+            account,
+            verified["region"],
+            verified["role_arn"],
+            role,
+            tuple(settings["well_architected"]["pillars"]),
+        )
+        fingerprint = selection.scope_fingerprint()
+        name = created_profile_name(fingerprint, intent.operation_id)
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": "wellarchitected:TagResource",
+                "Resource": f"arn:aws:wellarchitected:{settings['region']}:{account}:agent-profile/{name}",
+                "Condition": {
+                    **conditions,
+                    "StringEquals": {"aws:RequestedRegion": settings["region"], "aws:RequestTag/adp:scope": fingerprint},
+                    "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]},
+                },
+            }
+        )
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
 
 
@@ -181,7 +212,7 @@ class WellArchitectedService:
         if (
             (actor.account_type != "human" and service_grant is None)
             or credential.org_id != tenant_id
-            or credential.user_id != owner_id
+            or not await credential_owner_access(self.backend.db, credential, owner_id, connection.get("project_id"))
             or credential.id != connection.get("record_id")
             or credential.id != connection.get("source_connection_id")
             or credential.aws_verified_version_id != connection.get("record_revision")
@@ -224,6 +255,7 @@ class WellArchitectedService:
                 user_id=owner_id,
                 agent_id="l5-well-architected-admission",
                 task_id=audit_run_id or self.backend.admission_key or "profile-readback",
+                **product_session_tags(credential, connection.get("project_id"), audit_run_id),
                 label=credential.label,
                 session_policy=json.dumps(session_policy if session_policy is not None else policy, separators=(",", ":")),
             )
@@ -258,6 +290,16 @@ class WellArchitectedService:
         provider, identity = await self.selected_provider(credential, settings)
         try:
             return await run_in_threadpool(qualify_source_role, provider, settings, identity)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "SubscriptionRequiredException":
+                raise HTTPException(
+                    409,
+                    detail={
+                        "code": "provider_subscription_required",
+                        "message": "The selected AWS account requires an eligible AWS Support subscription for Well-Architected Agent.",
+                    },
+                ) from error
+            raise HTTPException(409, detail={"code": "provider_unqualified"}) from error
         except Exception as error:
             raise HTTPException(409, detail={"code": "provider_unqualified"}) from error
 

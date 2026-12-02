@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import time
+import traceback
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -21,6 +24,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.engine import get_engine_authority_writer, validate_engine_authority
 from src.agentauth.grants import AgentAction, DelegatedGrant, TargetRelationship
 from src.agentauth.launch_configuration import resolve_launch_configuration
+from src.orchestration.repository_connection import provider_options
 from src.shared.identity.resolver import resolve_root_user_entity_id, resolve_user_entity_id
 
 from .dispatch import graph_address
@@ -33,6 +37,7 @@ from .genesis import resolve_engine_genesis
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .policy_admission import SpendObservation, authorize_node_dispatch, load_in_force_policy, resolve_authorization_context
 from .pr_bindings import active_binding_for_node, binding_scope_matches, continuation_binding_hold
+from .repository_connection import artifact_scope
 from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation, block
 from .run_store import EngineRunStore
 from .stage_attempts import stage_attempts
@@ -41,13 +46,14 @@ from .startup_recovery import attested_review_startup, is_retryable_bootstrap_fa
 ACTOR = "system:review-cycle"
 
 
-def failed_review(raw):
+def failed_review(raw, *, owner_recovery=False):
     """A terminal failed reviewer continuation may retry within its remaining stage allowance.
 
     This covers the review itself and the reviewer-owned repair the engine hands
     an open defect to (#7482): a reviewer that pushed its repair and then could
     not publish the verdict has exited failed on the same lane, and the bounded
-    retry is the recovery, not a human.
+    retry is the recovery, not a human. Operator-aborted runs qualify only for
+    an explicit owner recovery, verified before dispatch and claim transfer.
     """
     return bool(
         raw
@@ -55,7 +61,10 @@ def failed_review(raw):
         and raw.get("orchestration_continuation_action") in ({"S": "review"}, {"S": "repair"})
         and raw.get("orchestration_continuation_receipt")
         and raw.get("status") == {"S": "completed"}
-        and raw.get("terminal_outcome") in ({"S": "failed"}, {"S": "budget_stopped"})
+        and (
+            raw.get("terminal_outcome") in ({"S": "failed"}, {"S": "budget_stopped"})
+            or (owner_recovery and raw.get("terminal_outcome") == {"S": "aborted"})
+        )
     )
 
 
@@ -272,7 +281,15 @@ class ReviewCycleServices:
         if (
             not raw
             or raw.get("repo") != {"S": binding.repo}
-            or raw.get("installation_id") != {"N": str(binding.installation_id)}
+            or (artifact_scope(binding)[0] == "github" and raw.get("installation_id") != {"N": str(binding.installation_id)})
+            or (
+                artifact_scope(binding)[0] == "gitlab"
+                and (
+                    raw.get("provider") != {"S": "gitlab"}
+                    or raw.get("provider_instance") != {"S": binding.provider_instance}
+                    or raw.get("installation_id") is not None
+                )
+            )
             or raw.get("provider_repository_id") != {"N": str(binding.provider_repository_id)}
         ):
             raise CycleBlockedError("protected_execution_missing", BlockCode.AUTHORITY_UNVERIFIABLE)
@@ -391,7 +408,11 @@ class ReviewCycleServices:
 
         try:
             pr = await resolve_pr_identity(
-                org_id=binding.org_id, installation_id=binding.installation_id, repo=binding.repo, pr_number=binding.pr_number
+                org_id=binding.org_id,
+                installation_id=binding.installation_id,
+                repo=binding.repo,
+                pr_number=binding.pr_number,
+                **provider_options(binding),
             )
         except PrIdentityError:
             raise CycleBlockedError("pr_head_unavailable", BlockCode.PROVIDER_UNAVAILABLE) from None
@@ -424,7 +445,7 @@ class ReviewCycleServices:
 
         return await recovery_snapshot(session, context, node, binding, self, dispatches)
 
-    async def facts(self, session, context, node, binding, dispatches, *, budget_recovery_verified=False):
+    async def facts(self, session, context, node, binding, dispatches, *, owner_recovery_verified=False):
         active = continuation_run_id(dispatches[-1].operation_key) if dispatches else attempt_run_id(node.id, node.attempts)
         raw, grant, inputs, _, meter = await self.authorize(session, context, node, binding, active, Action.REVIEW)
         status = raw.get("status", {}).get("S")
@@ -469,8 +490,8 @@ class ReviewCycleServices:
                 await session.commit()
         current_classification = (dispatches[-1].detail or {}).get("startup_classification") if bootstrap_failed and history else None
         bootstrap_failures = prior_failures + 1 if current_classification is not None else 0
-        review_failed = bool(dispatches) and failed_review(raw)
-        if review_failed and not budget_recovery_verified:
+        review_failed = bool(dispatches) and failed_review(raw, owner_recovery=owner_recovery_verified)
+        if review_failed and not owner_recovery_verified:
             await require_budget_recovery(session, node=node, active_run_id=active, raw=raw, policy=inputs.policy)
         if (status in {"cancelled", "revoked"} and not bootstrap_failed) or (
             status == "completed" and raw.get("terminal_outcome") != {"S": "complete"} and not bootstrap_failed and not review_failed
@@ -594,12 +615,16 @@ class ReviewCycleServices:
         return CycleObservation(ObservationKind.READY, operation_key=action.operation_key, snapshot={"replay": dict(action.detail)})
 
     async def dispatch(self, context, effect):
+        started = time.monotonic()
+        stage = "prepare"
         try:
             finite_receipt = None
             envelope, grant, metadata = await self.prepare(context, effect)
+            stage = "provision"
             await asyncio.to_thread(self.provision, envelope, grant, metadata)
             # Recheck SQL assignment and current grant after provisioning, before
             # publication. An old durable intent cannot outlive revoked authority.
+            stage = "recheck"
             async with self.factory() as session:
                 node = await session.get(OrchestrationNode, context.identity.node_id)
                 raw = await self.protected(context.identity.org_id, envelope["message_id"])
@@ -678,8 +703,25 @@ class ReviewCycleServices:
                     MessageDeduplicationId=envelope["message_id"],
                 )
 
+            stage = "publish"
             await asyncio.to_thread(publish)
             return EffectResult(EffectOutcome.SUCCEEDED, receipt_ref=f"dispatch:{envelope['message_id']}")
+        except asyncio.CancelledError as error:
+            # The runner's deadline cancels this coroutine. Preserve the wait site
+            # before unwinding; the durable action remains uncertain for replay.
+            # Log code locations only, never locals, exception text or credentials.
+            path = " > ".join(
+                f"{os.path.basename(frame.filename)}:{frame.name}:{frame.lineno}" for frame in traceback.extract_tb(error.__traceback__)
+            )
+            logging.getLogger(__name__).warning(
+                "Review dispatch cancelled node=%s execution=%s stage=%s elapsed_seconds=%.3f wait_path=%s",
+                context.identity.node_id,
+                context.execution.id,
+                stage,
+                time.monotonic() - started,
+                path,
+            )
+            raise
         except CycleBlockedError as error:
             # A replay can refuse on every tick without observe seeing the refusal.
             # Persist the budget hold while retaining this same recoverable intent.
@@ -834,7 +876,9 @@ class ReviewCycleServices:
                     raise CycleBlockedError("reviewer_model_override_unsupported")
                 recovered_configuration = await verify_reviewer_configuration(session, recovered, org_id=node.org_id, user_id=principal)
             bootstrap_retry = detail.get("bootstrap_retry_of") == detail["active_run_id"] and is_retryable_bootstrap_failure(raw)
-            review_retry = detail.get("review_retry_of") == detail["active_run_id"] and failed_review(raw)
+            review_retry = detail.get("review_retry_of") == detail["active_run_id"] and failed_review(
+                raw, owner_recovery=bool(detail.get("protected_recovery_decision_id"))
+            )
             retained_recovery = False
             released_review_retry = False
             if recovery_id:
@@ -847,7 +891,14 @@ class ReviewCycleServices:
                 released_review_retry = (
                     recovery_kind == RELEASED_REVIEWER_KIND
                     and detail.get("released_review_retry_of") == raw.get("invocation_id", {}).get("S")
-                    and failed_review(raw)
+                    and (
+                        failed_review(raw)
+                        or (
+                            detail.get("completed_replacement") is True
+                            and raw.get("status") == {"S": "completed"}
+                            and raw.get("terminal_outcome") == {"S": "complete"}
+                        )
+                    )
                 )
             if (
                 not bootstrap_retry
@@ -928,6 +979,31 @@ class ReviewCycleServices:
                     "provider_repository_id": binding.provider_repository_id,
                     "provider_pr_node_id": binding.provider_pr_node_id,
                 }
+            gitlab_context = None
+            if artifact_scope(binding)[0] == "gitlab":
+                from .accepted_node import accepted_node_contract
+                from .gitlab_flow import prepare_context
+
+                envelope["source_ref"] = {
+                    "provider": "gitlab",
+                    "instance": binding.provider_instance,
+                    "project_id": binding.provider_repository_id,
+                    "provider_repository_id": binding.provider_repository_id,
+                    "repo": binding.repo,
+                    "issue": int(str(node.issue_ref).lstrip("#")),
+                    "pr": binding.pr_number,
+                }
+                envelope["payload"] = {"provider": "gitlab"}
+                gitlab_context = await prepare_context(
+                    session,
+                    node=node,
+                    contract=await accepted_node_contract(session, node),
+                    user_id=principal,
+                    authority_human_id=parent.authority.human_id,
+                    envelope=envelope,
+                )
+                if allow_review_evidence:
+                    envelope["review_expect"].update(provider="gitlab", provider_instance=binding.provider_instance)
             metadata = {
                 "issue_number": {"N": str(envelope["source_ref"]["issue"])},
                 "installation_id": {"N": str(binding.installation_id)},
@@ -940,6 +1016,13 @@ class ReviewCycleServices:
                 "parent_grant_id": {"S": delegation_parent.grant_id},
                 "parent_grant_epoch": {"N": str(delegation_parent.revocation_epoch)},
             }
+            if gitlab_context is not None:
+                metadata.pop("installation_id", None)
+                metadata.update(
+                    provider={"S": "gitlab"},
+                    provider_instance={"S": binding.provider_instance},
+                    gitlab_binding={"S": json.dumps(gitlab_context, sort_keys=True)},
+                )
             if effect.action is Action.REVIEW and allow_story_repairs:
                 # The credential broker reads trusted execution metadata, never
                 # the worker's envelope, when granting branch-write access.

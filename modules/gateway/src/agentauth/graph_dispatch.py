@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
 from src.agentauth.dispatch import GraphAssignment
 from src.agentauth.engine import validate_engine_authority
+from src.agentauth.grants import AgentAction
 from src.agentauth.policy import PolicyError
 from src.agentauth.waves import load_issue_wave, successor_ready, validate_wave_coordinator, wave_key
 from src.orchestration.dispatch import dispatch_node, graph_address
@@ -252,6 +253,11 @@ async def dispatch_graph(*, service, session_factory, body, credential_token, wo
     grant = await run_in_threadpool(
         service.store.live_grant, invocation_id=caller.invocation_id, tenant_id=caller.tenant_id, attempt=caller.attempt, now=service.now()
     )
+    # Handoff workers may only monitor. Refuse their direct reviewer request
+    # before graph/provider reads; prepare() still performs full authorization,
+    # exact-intent replay checks and budget enforcement before any reservation.
+    if AgentAction.DISPATCH not in grant.allowed_actions:
+        raise PolicyError(404, "not found")
     if body.target.repo not in grant.repo_scope:
         raise BootstrapRefusedError("workflow repository is outside delegated scope")
     parent = await run_in_threadpool(service.store._read, f"TENANT#{caller.tenant_id}", f"EXEC#{caller.invocation_id}")

@@ -191,6 +191,23 @@ class TestUsageServiceQueryLogs:
         timestamps = [log["timestamp"] for log in logs]
         assert timestamps == sorted(timestamps, reverse=True)
 
+    @pytest.mark.asyncio
+    async def test_query_logs_with_date_range_excludes_rows_outside_the_window(self, usage_service: UsageService, sample_usage_logs):
+        """start_date/end_date were accepted by the route but silently dropped by _build_filter_conditions (#9713)."""
+        now = datetime.now(UTC)
+        logs = await usage_service.query_logs("org-001", filters={"start_date": now - timedelta(hours=3, minutes=30), "end_date": now})
+
+        assert {log["id"] for log in logs} == {"usage-001", "usage-002", "usage-003"}
+
+    @pytest.mark.asyncio
+    async def test_query_logs_with_date_range_excludes_the_old_log_fixture_designed_for_this(self, usage_service: UsageService, sample_usage_logs):
+        """usage-007 ("Old log for time range testing") must drop out of a recent-only window."""
+        now = datetime.now(UTC)
+        logs = await usage_service.query_logs("org-001", filters={"start_date": now - timedelta(hours=6)})
+
+        assert "usage-007" not in {log["id"] for log in logs}
+        assert {log["id"] for log in logs} == {"usage-001", "usage-002", "usage-003", "usage-004", "usage-006"}
+
 
 class TestUsageServiceGetUsageSummary:
     """Tests for get_usage_summary method."""

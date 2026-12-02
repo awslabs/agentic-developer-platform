@@ -1,14 +1,20 @@
 """Local S13 access scenarios; deployed authority evidence is collected separately."""
 
+import base64
 import copy
+import hashlib
 import importlib.util
 import json
+import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+import pytest
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -16,6 +22,428 @@ SPEC = importlib.util.spec_from_file_location(
 )
 fixture = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fixture)
+
+
+def foreign_reader(token):
+    claims = {"username": "foreign-viewer", "sub": "foreign-viewer", "org_id": "another-tenant"}
+    encoded = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return ".".join((token.split(".")[0], encoded, "sig"))
+
+
+def test_protected_current_policy_producer_reads_live_shape_for_both_consumers(monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "poc" / "devlake"))
+    try:
+        import result_criterion_source
+        import verify_campaign
+
+        shared, _, _, _ = fixture.fixed_snapshot()
+        policy = fixture.qualified_shared_policy(shared)
+        restricted = copy.deepcopy(shared)
+        private = copy.deepcopy(shared["facts"][1])
+        private["subject_ref"]["record_id"] = "example-private-cost"
+        private["amount"] = "900.00"
+        restricted["facts"].append(private)
+        restricted_policy = fixture.qualified_shared_policy(restricted)
+        restricted_policy["envelopes"][0]["required_policies"][1]["visibility"] = "private"
+        state = {"snapshot": shared, "policy": policy, "granted": True,
+                 "source_granted": True, "evidence_granted": True}
+        revision = "a" * 40
+        manifest = {"source_revision": revision, "definition_revision": "selected-definition",
+                    "run_id": "123", "run_attempt": "1",
+                    "component_digests": {name: "a" * 64 for name in verify_campaign.COMPONENTS}}
+        mapping = Path(__file__).resolve().parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+        rows = {row["criterion_id"]: row for row in json.loads(mapping.read_text())["criteria"]}
+
+        def stage(name, *, project="example-project"):
+            return {"stage": name, "tenant_id": fixture.registry.TENANT, "cell_id": "example-cell",
+                    "project_id": project, "product_id": "example-product",
+                    "as_of": fixture.registry.EVENT_TIME,
+                    "url": f"https://example.invalid/engineering-insights/v1/projects/{project}/results",
+                    "authorization": "Bearer example-token", "allowed_hosts": ["example.invalid"], "cli_home": "/tmp"}
+
+        selections = {"source_revision": revision, "authorized": stage("authorized"),
+                      "restored": stage("restored"), "source": stage("source"),
+                      "evidence": stage("evidence"), "private": stage("private"),
+                      "revoked": stage("revoked"), "revoked_cursor": stage("revoked_cursor"),
+                      "foreign_project": stage("foreign_project", project="another-project"),
+                      "foreign_tenant": {**stage("foreign_tenant"), "tenant_id": "another-tenant"},
+                      "stale_policy": stage("stale_policy"), "revoked_cell": stage("revoked_cell")}
+        selections["revocation"] = {"binding_id": "example-binding", "source_connection_id": "native.source",
+                                    "unlink_key": "example-unlink-key", "create_key": "example-create-key",
+                                    "verify_key": "example-verify-key"}
+        calls = []
+        ineffective_denials = set()
+        transition_active = [False]
+
+        with fixture.installed_gateway(shared, state) as (binary, environment, token, gateway_url):
+            foreign_token = foreign_reader(token)
+            authenticated = fixture.LocalGateway.app.authenticate
+            fixture.LocalGateway.app.authenticate = lambda environ: (
+                ("another-tenant", "foreign-viewer") if environ.get("HTTP_AUTHORIZATION") == f"Bearer {foreign_token}"
+                else authenticated(environ))
+            for binding in selections.values():
+                if isinstance(binding, dict) and "authorization" in binding:
+                    binding["authorization"] = f"Bearer {token}"
+            selections["foreign_tenant"]["authorization"] = f"Bearer {foreign_token}"
+
+            def activate(binding):
+                label = binding["stage"]
+                denied = label not in ineffective_denials
+                calls.append(label)
+                state.update(snapshot=restricted if label == "private" else shared,
+                             policy=restricted_policy if label == "private" else
+                             {**policy, "policy_epoch": 2} if label == "stale_policy" and denied else policy,
+                             evidence_granted=label != "evidence")
+                if not transition_active[0] or label not in ("revoked", "revoked_cursor", "restored"):
+                    state["source_granted"] = not (denied and label in ("source", "revoked", "revoked_cursor"))
+                state["policy_authority"] = (
+                    (lambda descriptor: descriptor.get("policy_epoch") == 1)
+                    if label == "stale_policy" and denied else
+                    (lambda descriptor: False) if label == "revoked_cell" else (lambda descriptor: True))
+
+            def api(binding, *, cursor=None, limit=100):
+                activate(binding)
+                query = [("view", "business_context"), ("product_id", binding["product_id"]),
+                         ("as_of", binding["as_of"]), ("limit", limit)]
+                if cursor is not None:
+                    query.append(("cursor", cursor))
+                request = Request(f"{gateway_url}/engineering-insights/v1/projects/"
+                                  f"{binding['project_id']}/results?{urlencode(query)}",
+                                  headers={"Authorization": binding["authorization"]})
+                try:
+                    with urlopen(request, timeout=5) as response:
+                        return response.status, json.load(response)
+                except HTTPError as error:
+                    with error:
+                        return error.code, json.load(error)
+
+            def cli(binding, *, cursor=None):
+                activate(binding)
+                command = [str(binary / "adp"), "insights", "context", "show", "--project",
+                           binding["project_id"], "--product", binding["product_id"],
+                           "--as-of", binding["as_of"], "--json"]
+                if cursor is not None:
+                    command.extend(("--cursor", cursor))
+                result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
+                return result.returncode, json.loads(result.stdout)
+
+            desired = {"kind": "repository", "provider": "github", "namespace": "example",
+                       "native_id": "0035", "connection_ref": {"kind": "github_installation", "id": "native.source"}}
+            source_state = {"revision": 1, "binding_id": "example-binding", "unlinked": False,
+                            "verified": False, "verify_attempt": 0}
+            monkeypatch.setattr(result_criterion_source.time, "sleep", lambda seconds: None)
+
+            class Response:
+                def __init__(self, document, status):
+                    self.status = status
+                    self.headers = {"Profile-Revision": str(source_state["revision"])}
+                    self.document = document
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self, count):
+                    return json.dumps(self.document).encode()
+
+            class Opener:
+                def open(self, request, timeout):
+                    assert request.full_url.startswith("https://example.invalid/v1/products/example-product/projects/example-project")
+                    assert request.get_header("Authorization") == f"Bearer {token}"
+                    path = request.full_url.split("/projects/example-project", 1)[1].lstrip("/")
+                    method = request.get_method()
+                    if method != "GET":
+                        assert request.get_header("If-profile-revision") == str(source_state["revision"])
+                        assert request.get_header("Idempotency-key") in selections["revocation"].values()
+                    if path == "bindings/example-binding" and method == "DELETE":
+                        assert request.get_header("Idempotency-key") == selections["revocation"]["unlink_key"]
+                        source_state["revision"] += 1
+                        source_state["unlinked"] = True
+                        state["source_granted"] = "revoked" in ineffective_denials
+                        return Response({"id": "example-binding", "status": "unlinked"}, 200)
+                    if path == "bindings" and method == "POST":
+                        assert json.loads(request.data) == desired
+                        assert request.get_header("Idempotency-key") == selections["revocation"]["create_key"]
+                        source_state["revision"] += 1
+                        source_state["binding_id"] = "restored-binding"
+                        return Response({"id": "restored-binding", "selection": desired, "status": "unverified"},
+                                        200 if source_state.get("create_replay") else 201)
+                    if path == "bindings/restored-binding/verify" and method == "POST":
+                        assert request.get_header("Idempotency-key") == selections["revocation"]["verify_key"]
+                        source_state["verify_attempt"] += 1
+                        source_state["verified"] = source_state["verify_attempt"] > 1
+                        state["source_granted"] = source_state["verified"]
+                        return Response({"operation_id": "example-verify", "status": "succeeded" if source_state["verified"] else "pending",
+                                         "coverage": "complete" if source_state["verified"] else None}, 202)
+                    if path == "operations/example-verify" and method == "GET":
+                        return Response({"id": "example-verify", "tenant_id": fixture.registry.TENANT,
+                                         "project_id": "example-project", "product_id": "example-product",
+                                         "kind": "verifyBinding", "state": "succeeded" if source_state["verified"] else "pending",
+                                         **({"coverage": "complete"} if source_state["verified"] else {})}, 200)
+                    if path == "" and method == "GET":
+                        return Response({"tenant_id": fixture.registry.TENANT, "project_id": "example-project",
+                                         "product_id": "example-product",
+                                         "delivery_home_repository": source_state.get("home")}, 200)
+                    if path == "bindings?limit=100" and method == "GET":
+                        if source_state["unlinked"] and source_state.pop("fail_revoked_listing", False):
+                            raise URLError("controlled missing readback")
+                        items = [{"id": "example-binding", "project_id": "example-project", "generation": 1,
+                                  "revision": 1, "status": "unlinked" if source_state["unlinked"] else "healthy"}]
+                        if not source_state["unlinked"]:
+                            items[0]["selection"] = desired
+                        if source_state["binding_id"] == "restored-binding":
+                            items.append({"id": "restored-binding", "project_id": "example-project", "generation": 1,
+                                          "revision": source_state["revision"], "status": "healthy" if source_state["verified"] else "pending",
+                                          "selection": desired})
+                        return Response({"items": items, "next_cursor": None}, 200)
+                    raise AssertionError((path, method))
+
+            monkeypatch.setattr(result_criterion_source.native_source, "build_opener", lambda *args: Opener())
+
+            for criterion_id in ("S13-AC-01", "S13-AC-02", "S13-AC-03"):
+                source_state.update(revision=1, binding_id="example-binding", unlinked=False, verified=False,
+                                    verify_attempt=0, create_replay=False)
+                transition_active[0] = criterion_id == "S13-AC-02"
+                receipt = result_criterion_source.observe_policy(manifest, rows[criterion_id], selections,
+                                                                  api=api, cli=cli)
+                assert receipt["outcome"] == "pass"
+                raw = json.dumps(receipt).encode()
+                manifest["criteria"] = {criterion_id: {"ref": "protected-policy",
+                                                        "sha256": hashlib.sha256(raw).hexdigest()}}
+                for phase in ("pilot", "closure"):
+                    assert verify_campaign._criterion_document(manifest, {criterion_id: rows[criterion_id]},
+                                                               lambda ref: raw, phase)["required_passed"] == 1
+                if criterion_id == "S13-AC-02":
+                    assert source_state["revision"] == 3 and source_state["verified"]
+                    assert source_state["verify_attempt"] == 2
+                    assert source_state["unlinked"] and source_state["binding_id"] == "restored-binding"
+                if criterion_id == "S13-AC-03":
+                    assert source_state["revision"] == 1
+                    assert state["source_granted"] and state["evidence_granted"]
+                transition_active[0] = False
+            assert {"source", "evidence", "private", "revoked", "revoked_cursor", "stale_policy",
+                    "revoked_cell", "foreign_project", "foreign_tenant"} <= set(calls)
+            for invalid in ({**selections["foreign_tenant"], "tenant_id": fixture.registry.TENANT},
+                            {**selections["foreign_tenant"], "authorization": f"Bearer {token}"}):
+                wrong = {**selections, "foreign_tenant": invalid}
+                observed_foreign = calls.count("foreign_tenant")
+                with pytest.raises(ValueError, match="foreign tenant reader lacks a separate identity"):
+                    result_criterion_source.observe_policy(manifest, rows["S13-AC-03"], wrong,
+                                                           api=api, cli=cli)
+                assert calls.count("foreign_tenant") == observed_foreign
+            for stage_name in ("revoked", "revoked_cursor", "restored"):
+                wrong = {**selections, stage_name: {**selections[stage_name], "authorization": f"Bearer {foreign_token}"}}
+                source_state.update(revision=1, binding_id="example-binding", unlinked=False)
+                with pytest.raises(ValueError, match="revoked source reader or selected operation differs"):
+                    result_criterion_source.observe_policy(manifest, rows["S13-AC-02"], wrong,
+                                                           api=api, cli=cli)
+                assert not source_state["unlinked"]
+            for stage_name, criterion_id in (("stale_policy", "S13-AC-03"),
+                                             ("revoked", "S13-AC-02")):
+                ineffective_denials.add(stage_name)
+                source_state.update(revision=1, binding_id="example-binding", unlinked=False, verified=False,
+                                    verify_attempt=0, create_replay=stage_name == "revoked")
+                state["source_granted"] = True
+                transition_active[0] = criterion_id == "S13-AC-02"
+                receipt = result_criterion_source.observe_policy(manifest, rows[criterion_id], selections,
+                                                                  api=api, cli=cli)
+                assert receipt["outcome"] == "not-run", stage_name
+                receipt["outcome"] = "pass"
+                raw = json.dumps(receipt).encode()
+                manifest["criteria"] = {criterion_id: {"ref": "ineffective-" + stage_name,
+                                                        "sha256": hashlib.sha256(raw).hexdigest()}}
+                for phase in ("pilot", "closure"):
+                    try:
+                        verify_campaign._criterion_document(manifest, {criterion_id: rows[criterion_id]},
+                                                            lambda ref: raw, phase)
+                    except ValueError as error:
+                        assert "current source policy readback" in str(error)
+                    else:
+                        raise AssertionError(f"{stage_name} earned a {phase} pass")
+                ineffective_denials.clear()
+                transition_active[0] = False
+            source_state.update(revision=1, binding_id="example-binding", unlinked=False, verified=False,
+                                verify_attempt=0, home={"repository_id": 35})
+            try:
+                result_criterion_source.observe_policy(manifest, rows["S13-AC-02"], selections, api=api, cli=cli)
+            except ValueError as error:
+                assert "delivery-home" in str(error)
+            else:
+                raise AssertionError("delivery-home source was unlinked")
+            assert not source_state["unlinked"]
+            source_state.update(revision=1, binding_id="example-binding", unlinked=False, verified=False,
+                                verify_attempt=0, home=None, fail_revoked_listing=True)
+            state["source_granted"] = True
+            transition_active[0] = True
+            try:
+                result_criterion_source.observe_policy(manifest, rows["S13-AC-02"], selections, api=api, cli=cli)
+            except ValueError as error:
+                assert "readback" in str(error)
+            else:
+                raise AssertionError("missing unlink readback earned a pass")
+            assert source_state["unlinked"] and source_state["verified"] and state["source_granted"]
+    finally:
+        sys.path.remove(str(Path(__file__).resolve().parents[2] / "poc" / "devlake"))
+
+
+def test_campaign_current_policy_proves_original_s13_scenarios():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "poc" / "devlake"))
+    try:
+        import verify_campaign
+
+        shared, _, _, _ = fixture.fixed_snapshot()
+        policy = fixture.qualified_shared_policy(shared)
+        state = {"snapshot": shared, "policy": policy, "granted": True,
+                 "source_granted": True, "evidence_granted": True}
+        with fixture.installed_gateway(shared, state) as (binary, environment, token, gateway_url):
+            foreign_token = foreign_reader(token)
+            authenticated = fixture.LocalGateway.app.authenticate
+            fixture.LocalGateway.app.authenticate = lambda environ: (
+                ("another-tenant", "foreign-viewer") if environ.get("HTTP_AUTHORIZATION") == f"Bearer {foreign_token}"
+                else authenticated(environ))
+            authorized = fixture.read_result(binary, environment, token, gateway_url,
+                                             fixture.registry.EVENT_TIME)
+
+            def request(*, cursor=None, limit=100, project=None, bearer=None):
+                query = [("view", "business_context"), ("product_id", "example-product"),
+                         ("as_of", fixture.registry.EVENT_TIME), ("limit", limit)]
+                if cursor is not None:
+                    query.append(("cursor", cursor))
+                endpoint = (f"{gateway_url}/engineering-insights/v1/projects/"
+                            f"{project or fixture.registry.PROJECT}/results?{urlencode(query)}")
+                call = Request(endpoint, headers={"Authorization": f"Bearer {bearer or token}"})
+                try:
+                    with urlopen(call, timeout=5) as response:
+                        return response.status, json.load(response)
+                except HTTPError as error:
+                    with error:
+                        return error.code, json.load(error)
+
+            def denied(project=None):
+                cli_status, cli = fixture.error_command(binary, environment, token,
+                                                        project_id=project or fixture.registry.PROJECT)
+                api_status, api = fixture.error_readback(gateway_url, token,
+                                                         project_id=project or fixture.registry.PROJECT)
+                return {"api_status": api_status, "api": api, "cli_status": cli_status, "cli": cli}
+
+            first_status, first_page = request(limit=1)
+            assert first_status == 200
+            cursor = first_page["next_cursor"]
+            state["source_granted"] = False
+            source_denial = denied()
+            cursor_status, cursor_body = request(cursor=cursor, limit=1)
+            state["source_granted"] = True
+            assert cursor_status == 404
+            state["evidence_granted"] = False
+            evidence_denial = denied()
+            state["evidence_granted"] = True
+            restricted = copy.deepcopy(shared)
+            private_cost = copy.deepcopy(shared["facts"][1])
+            private_cost["subject_ref"]["record_id"] = "example-private-cost"
+            private_cost["amount"] = "900.00"
+            restricted["facts"].append(private_cost)
+            private_policy = fixture.qualified_shared_policy(restricted)
+            private_policy["envelopes"][0]["required_policies"][1]["visibility"] = "private"
+            state.update(snapshot=restricted, policy=private_policy)
+            private_denial = denied()
+            state.update(snapshot=shared, policy=policy)
+            restored = fixture.read_result(binary, environment, token, gateway_url,
+                                           fixture.registry.EVENT_TIME)
+            second_status, second_page = request(cursor=cursor, limit=1)
+            assert second_status == 200
+
+            foreign_project = denied("another-project")
+            tenant_status, tenant_body = request(bearer=foreign_token)
+            assert tenant_status == 404
+            state["policy_authority"] = lambda descriptor: descriptor["policy_epoch"] == 1
+            state["policy"] = {**policy, "policy_epoch": 2}
+            stale_policy = denied()
+            state["policy"] = policy
+            state["policy_authority"] = lambda descriptor: False
+            revoked_cell = denied()
+            state["policy_authority"] = lambda descriptor: True
+            assert fixture.read_result(binary, environment, token, gateway_url,
+                                       fixture.registry.EVENT_TIME) == authorized
+
+        pins = {"source_revision": "a" * 40, "definition_revision": "selected-definition",
+                "run_id": "123", "run_attempt": "1",
+                "component_digests": {name: "b" * 64 for name in verify_campaign.COMPONENTS}}
+        mapping = Path(__file__).resolve().parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"
+        rows = {row["criterion_id"]: row for row in json.loads(mapping.read_text())["criteria"]}
+
+        def consume(criterion_id, proof, outcome="pass"):
+            row = rows[criterion_id]
+            receipt = {**verify_campaign._pilot_pins(pins), "criterion_id": criterion_id,
+                       "scenario_id": row["scenario_id"], "evidence_ref": row["scenario_reference"],
+                       "observer": "independent-current-policy-source", "outcome": outcome,
+                       "observations": {"current_policy": proof}}
+            raw = json.dumps(receipt).encode()
+            manifest = {**pins, "criteria": {criterion_id: {"ref": "protected-policy-source",
+                                                          "sha256": hashlib.sha256(raw).hexdigest()}}}
+            for phase in ("pilot", "closure"):
+                assert verify_campaign._criterion_document(manifest, {criterion_id: row},
+                                                           lambda reference: raw, phase)["required_passed"] == 1
+
+        base = {"source_revision": pins["source_revision"], "authorized": authorized}
+        desired = {"kind": "repository", "provider": "github", "namespace": "example", "native_id": "0035",
+                   "connection_ref": {"kind": "github_installation", "id": "native.source"}}
+        transition = {"selection": {"tenant_id": fixture.registry.TENANT, "project_id": fixture.registry.PROJECT,
+                                    "product_id": "example-product", "cell_id": "example-cell",
+                                    "binding_id": "example-binding", "source_connection_id": "native.source",
+                                    "unlink_key": "example-unlink-key", "create_key": "example-create-key",
+                                    "verify_key": "example-verify-key"},
+                      "before": {"binding": {"id": "example-binding", "project_id": fixture.registry.PROJECT,
+                                             "generation": 1, "revision": 1, "status": "healthy",
+                                             "selection": desired}, "profile_revision": 1},
+                      "revoked": {"binding": {"id": "example-binding", "project_id": fixture.registry.PROJECT,
+                                              "generation": 2, "revision": 1, "status": "unlinked"},
+                                  "profile_revision": 2, "unlink": {"id": "example-binding", "status": "unlinked"},
+                                  "desired": desired},
+                      "restored": {"binding": {"id": "restored-binding", "project_id": fixture.registry.PROJECT,
+                                               "generation": 1, "revision": 3, "status": "healthy", "selection": desired},
+                                   "profile_revision": 3, "created": {"id": "restored-binding", "selection": desired},
+                                   "verification": {"operation_id": "example-verify", "status": "succeeded",
+                                                    "coverage": "complete"},
+                                   "operation": {"id": "example-verify", "tenant_id": fixture.registry.TENANT,
+                                                 "project_id": fixture.registry.PROJECT, "product_id": "example-product",
+                                                 "kind": "verifyBinding", "state": "succeeded", "coverage": "complete"}}}
+        cases = (
+            ("S13-AC-01", {**base, "restored": restored, "refused": {"source": source_denial,
+                                "evidence": evidence_denial, "private": private_denial}}),
+            ("S13-AC-02", {**base, "source_transition": transition, "cursor": cursor, "first_page": first_page,
+                                "revoked": source_denial,
+                                "revoked_cursor": {"api_status": cursor_status, "api": cursor_body},
+                                "restored": second_page}),
+            ("S13-AC-03", {**base, "restored": restored, "refused": {
+                                "foreign_project": foreign_project,
+                                "foreign_tenant": {"api_status": tenant_status, "api": tenant_body,
+                                                   "tenant_id": "another-tenant"},
+                                "stale_policy": stale_policy, "revoked_cell": revoked_cell}}),
+        )
+        for criterion_id, proof in cases:
+            consume(criterion_id, proof)
+            if criterion_id == "S13-AC-03":
+                for foreign in ({**proof["refused"]["foreign_tenant"],
+                                 "tenant_id": fixture.registry.TENANT},
+                                {**proof["refused"]["foreign_tenant"], "api_status": 401,
+                                 "api": {"error": {"code": "unauthenticated",
+                                                    "message": "Result unavailable"}}}):
+                    changed = copy.deepcopy(proof)
+                    changed["refused"]["foreign_tenant"] = foreign
+                    with pytest.raises(ValueError, match="current source policy readback"):
+                        consume(criterion_id, changed)
+            stale = copy.deepcopy(proof)
+            stale["source_revision"] = "f" * 40
+            try:
+                consume(criterion_id, stale)
+            except ValueError as error:
+                assert "current source policy readback" in str(error)
+            else:
+                raise AssertionError("stale source policy earned a pass")
+    finally:
+        sys.path.remove(str(Path(__file__).resolve().parents[2] / "poc" / "devlake"))
 
 
 def test_source_policy_reads():

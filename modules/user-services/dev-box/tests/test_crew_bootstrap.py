@@ -15,7 +15,7 @@ TEMPLATE = MODULE_DIR / "infra" / "crew-bootstrap.sh.tftpl"
 TERRAFORM = MODULE_DIR / "infra" / "crew_bootstrap.tf"
 PACKER = MODULE_DIR / "image" / "crew.pkr.hcl"
 HELPERS = ("install_crew.py", "write_enrollment.py", "write_host_certificate.py", "verify_crew_ready.py",
-           "restore_crew_host.py", "checkpoint_crew_host.py", "crew_checkpoint.py")
+           "restore_crew_host.py", "checkpoint_crew_host.py", "crew_checkpoint.py", "renew_crew_lease.py")
 
 VALUES = {
     "bundle_s3_uri": "s3://adp-terraform-state-000000000000/dev-box/image-inputs/" + "c" * 64 + "/crew.tar.gz",
@@ -79,15 +79,16 @@ def test_bootstrap_uses_the_single_installer_with_both_expected_revisions(script
 def test_bootstrap_installs_the_same_root_only_helpers_as_the_crew_image(script):
     packer = PACKER.read_text()
     installs = re.findall(r'"sudo install -m (0[0-7]{3}) -o root -g root /tmp/adp-[a-z-]+\.py (/opt/adp/crew/([a-z_]+\.py))"', packer)
-    assert len(installs) == 6, installs
+    assert len(installs) == len(HELPERS) - 1, installs
+    assert {name for _, _, name in installs} == set(HELPERS) - {"install_crew.py"}
     for mode, destination, name in installs:
         assert f'install -m {mode} -o root -g root "$WORK/adp/{name}" {destination}' in script, name
     assert "openssl version >/dev/null" in script
     helper_lines = re.findall(r'^install -m 0[0-7]{3} -o root -g root "\$WORK/adp/[a-z_]+\.py" /opt/adp/crew/[a-z_]+\.py$', script, re.M)
-    assert len(helper_lines) == 6
+    assert len(helper_lines) == len(HELPERS) - 1
 
 
-def test_terraform_pins_exactly_the_helpers_the_crew_image_ships():
+def test_terraform_pins_exactly_the_helpers_the_crew_bootstrap_uses():
     terraform = TERRAFORM.read_text()
     pinned = dict(re.findall(r'"([a-z_]+\.py)"\s+= filesha256\("\$\{path\.module\}/(\S+)"\)', terraform))
     assert set(pinned) == set(HELPERS)
@@ -95,7 +96,9 @@ def test_terraform_pins_exactly_the_helpers_the_crew_image_ships():
         assert (MODULE_DIR / "infra" / relative).resolve().is_file(), relative
         assert relative.endswith("/" + name)
     packer_sources = set(re.findall(r'source\s+= "\$\{path\.root\}/(?:\.\./)*[^"]*?([a-z_]+\.py)"', PACKER.read_text()))
-    assert packer_sources == set(HELPERS)
+    # The installer and installed helpers are shared with first-boot bootstrap.
+    # Packer also uploads its build-only sealer, which must never become a bootstrap pin.
+    assert packer_sources == set(HELPERS) | {"seal_image.py"}
     assert 'user_data = local.crew_bootstrap_user_data' in (MODULE_DIR / "infra" / "main.tf").read_text()
     assert 'crew_user_data_bootstrap ? base64encode(templatefile("${path.module}/crew-bootstrap.sh.tftpl"' in terraform
     assert '"arn:aws:s3:::${local.crew_bootstrap_bucket}/dev-box/image-inputs/*"' in terraform
@@ -105,7 +108,7 @@ def test_terraform_pins_exactly_the_helpers_the_crew_image_ships():
 def test_bootstrap_runs_the_readiness_preflight_and_records_a_receipt(script):
     assert "STEP=preflight" in script
     assert "python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null" in script
-    assert "python3 -I -c 'import sys; sys.path.insert(0, \"/opt/adp/crew\"); import checkpoint_crew_host, restore_crew_host, write_enrollment, write_host_certificate'" in script
+    assert "python3 -I -c 'import sys; sys.path.insert(0, \"/opt/adp/crew\"); import checkpoint_crew_host, restore_crew_host, write_enrollment, write_host_certificate, renew_crew_lease'" in script
     assert ("systemctl cat adp-crew.service adp-crew-host.service adp-crew-checkpoint.service adp-crew-checkpoint.timer "
             "adp-crew-checkpoint-final.service >/dev/null") in script
     for required in ("/etc/systemd/system/adp-crew.service", "/opt/adp/crew/current/venv/bin/kirocrew",
@@ -164,9 +167,18 @@ def test_packer_crew_image_makes_the_same_interpreter_choice():
         "GUEST_PYTHON=python3; if sudo test -x /var/tmp/adp-crew-inputs/python-stage/python/bin/python3; then GUEST_PYTHON=/var/tmp/adp-crew-inputs/python-stage/python/bin/python3; fi",
         'sudo \\"$GUEST_PYTHON\\" /tmp/adp-install-crew.py --manifest /tmp/adp-crew-profile.json --bundle /var/tmp/adp-crew-inputs/crew.tar.gz --expected-source-revision ${var.source_revision} --expected-profile-revision ${var.profile_revision}',
         '"sudo python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null"',
-        "import checkpoint_crew_host, restore_crew_host, write_enrollment, write_host_certificate",
+        "import checkpoint_crew_host, restore_crew_host, write_enrollment, write_host_certificate, renew_crew_lease",
     ):
         assert required in source, required
     assert "sudo python3 /tmp/adp-install-crew.py" not in source
     assert source.index("sha256sum -c --quiet -") < source.index("python-stage") < source.index("/tmp/adp-install-crew.py --manifest")
     assert source.index("verify_crew_ready.py --help") < source.index('"sudo rm -rf /var/tmp/adp-crew-inputs"')
+
+
+def test_lease_helper_is_published_installed_and_loadable_in_every_guest_path(script):
+    deploy = (MODULE_DIR / "scripts/deploy-dev-box.sh").read_text()
+    helpers = re.search(r"CREW_HELPERS=\(([^)]+)\)", deploy).group(1).split()
+    assert "image/renew_crew_lease.py" in helpers
+    assert 'install -m 0700 -o root -g root "$WORK/adp/renew_crew_lease.py" /opt/adp/crew/renew_crew_lease.py' in script
+    assert 'sudo install -m 0700 -o root -g root /tmp/adp-renew-crew-lease.py /opt/adp/crew/renew_crew_lease.py' in PACKER.read_text()
+    assert "write_host_certificate, renew_crew_lease" in script and "write_host_certificate, renew_crew_lease" in PACKER.read_text()

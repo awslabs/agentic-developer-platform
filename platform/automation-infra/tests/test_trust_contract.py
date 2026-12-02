@@ -160,6 +160,49 @@ def assert_gateway_reviewed_source(workflow, job, authority_index):
             assert step["name"] == "Summary"
 
 
+def assert_gitlab_selected_environment(workflow, job, authority_index):
+    """Dynamic GitLab environments require the maintained read-only preflight."""
+    assert job["environment"] == "${{ needs.target.outputs.environment }}"
+    assert job["needs"] == "target"
+    target = workflow["jobs"]["target"]
+    assert "environment" not in target and "continue-on-error" not in target
+    assert target["if"] == job["if"]
+    assert target["permissions"] == {"contents": "read", "actions": "read"}
+    assert target["outputs"] == {
+        name: "${{ steps.target.outputs." + name + " }}"
+        for name in ("environment", "deployment_scope", "role_arn", "region", "upper_scope_rc_present")
+    }
+    inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
+    assert {key: inputs["deployment_scope"][key] for key in ("required", "default", "type", "options")} == {
+        "required": False, "default": "legacy", "type": "choice", "options": ["legacy", "account"],
+    }
+    assert len(target["steps"]) == 2
+    checkout, preflight = target["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"ref": "${{ github.workflow_sha }}", "persist-credentials": False}
+    assert "if" not in checkout and "continue-on-error" not in checkout
+    assert preflight["id"] == "target"
+    assert "if" not in preflight and "continue-on-error" not in preflight
+    assert preflight["run"] == "python3 -I .github/scripts/gitlab-reviewed-source.py --target-preflight"
+    for key, value in {
+        "GH_TOKEN": "${{ github.token }}", "WORKFLOW_REVISION": "${{ github.workflow_sha }}",
+        "REQUESTED_ACCOUNT": "${{ inputs.account_id }}", "REQUESTED_REGION": "${{ inputs.region }}",
+        "REQUESTED_ENVIRONMENT": "${{ inputs.environment || 'dev' }}",
+        "DEPLOYMENT_SCOPE": "${{ inputs.deployment_scope || 'legacy' }}",
+        "UPPER_SCOPE_APPROVED_RC_JSON": "${{ vars.GITLAB_APPROVED_RC_JSON }}",
+    }.items():
+        assert preflight["env"][key] == value
+    if "customer_account_id" in inputs:
+        assert preflight["env"]["REQUESTED_CUSTOMER_ACCOUNT"] == "${{ inputs.customer_account_id }}"
+    for key, output in {
+        "DEPLOYMENT_SCOPE": "deployment_scope", "SELECTED_GITHUB_ENVIRONMENT": "environment",
+        "SELECTED_ROLE_ARN": "role_arn", "SELECTED_REGION": "region",
+        "UPPER_SCOPE_RC_PRESENT": "upper_scope_rc_present",
+    }.items():
+        assert job["env"][key] == "${{ needs.target.outputs." + output + " }}"
+    assert job["steps"][authority_index]["with"]["role_arn"] == "${{ needs.target.outputs.role_arn }}"
+
+
 # Workflows using a dedicated (non-deployment/build) trusted action are tested
 # individually below rather than in this parametrized loop.
 DEDICATED_ACTION_WORKFLOWS = {"webhook-code-deploy.yml"}
@@ -178,12 +221,18 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
         found = 0
         for job_name, job in workflow["jobs"].items():
             steps = job.get("steps", [])
-            matching = [i for i, s in enumerate(steps) if s.get("uses") == f"./.github/actions/trusted-{kind}"]
+            matching = [i for i, s in enumerate(steps) if (s.get("uses") == f"./.github/actions/trusted-{kind}" or (
+                s.get("uses") == "./.github/actions/aws-workflow-config" and
+                s.get("with", {}).get("profile") in ({"superplane-build"} if kind == "build" else {"superplane-deploy", "superplane-infra"})
+            ))]
             if not matching:
                 continue
             found += 1
             assert len(matching) == 1, name
-            assert "github.ref == 'refs/heads/main'" in job["if"], name
+            if name == "insights-deploy.yml":
+                assert "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in job["if"]
+            else:
+                assert "github.ref == 'refs/heads/main'" in job["if"], name
             deploy_pool = name in DEPLOY_POOL_WORKFLOWS or job_name in DEPLOY_POOL_JOBS.get(name, [])
             assert job["runs-on"] == ("arc-runner-deploy" if deploy_pool else "arc-runner-org"), name
             if kind == "deployment" and name == "gateway-deploy.yml" and job_name == "deploy-frontend":
@@ -191,17 +240,32 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert steps[matching[0]]["with"]["role_arn"] == "${{ vars.ADP_FRONTEND_DEPLOY_ROLE_ARN }}"
             elif kind == "deployment" and name == "superplane-k8s-deploy.yml":
                 assert job["environment"].startswith("adp-skypilot-deploy-"), name
+            elif kind == "deployment" and name == "agent-context-declaration-recovery.yml":
+                expected = "adp-context-deploy-" if job_name == "reserve" else "adp-gateway-deploy-"
+                assert job["environment"].startswith(expected), name
+                assert "github.run_attempt == 1" in job["if"]
+            elif kind == "deployment" and name == "agent-context-dns-repair.yml":
+                assert job["environment"] == "adp-context-deploy-dev", name
+                assert "github.run_attempt == 1" in job["if"]
             elif kind == "deployment" and name == "agent-context-deploy.yml":
-                assert job["environment"].startswith("adp-context-deploy-"), name
+                expected = "adp-gateway-deploy-" if job_name in {"activate-gateway-engines", "verify-ingestion-gateway"} else "adp-context-deploy-"
+                assert job["environment"].startswith(expected), name
             elif kind == "deployment" and name in {"gitlab-infra-apply.yml", "gitlab-runners-apply.yml", "gitlab-runners-qualify.yml"}:
-                assert job["environment"].startswith("adp-gitlab-deploy-"), name
+                assert_gitlab_selected_environment(workflow, job, matching[0])
+            elif kind == "deployment" and name == "gitlab-flow-configuration.yml":
+                assert job["environment"].startswith("adp-gitlab-flow-deploy-"), name
+            elif kind == "deployment" and name == "insights-deploy.yml":
+                assert job["environment"] == "adp-insights-deploy-${{ inputs.environment || 'dev' }}"
+                assert steps[matching[0]]["with"]["role_arn"] == "${{ vars.ADP_INSIGHTS_DEPLOY_ROLE_ARN }}"
             elif kind == "deployment" and name == "cyber-windows-image-build.yml":
                 assert job["environment"] == "adp-windows-build-dev", name
             elif kind == "deployment" and name == "agent-worker-image.yml":
                 assert job["environment"].startswith("adp-worker-deploy-"), name
             elif kind == "deployment" and name == "chat-agent-deploy.yml":
                 assert job["environment"] == "adp-chat-deploy-dev", name
-            elif kind == "deployment" and name in {"gateway-deploy.yml", "run-gateway-migrations.yml", "pricing-finalize.yml"}:
+            elif kind == "deployment" and name == "smart-endpoint.yml":
+                assert job["environment"].startswith("adp-smart-endpoint-deploy-"), name
+            elif kind == "deployment" and name in {"gateway-deploy.yml", "run-gateway-migrations.yml", "pricing-finalize.yml", "gateway-pricing-recovery.yml"}:
                 assert job["environment"].startswith("adp-gateway-deploy-"), name
             elif kind == "deployment" and name == "dev-box-controller-deploy.yml":
                 # The dev-box-controller is a gateway-namespace workload running the gateway
@@ -215,7 +279,7 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert "adp-tools-deploy-" in job["environment"], name
             else:
                 assert job["environment"].startswith("adp-deploy-" if kind == "deployment" else "adp-build-"), name
-            assert job["permissions"]["id-token"] == "write", name
+            assert job.get("permissions", workflow.get("permissions", {}))["id-token"] == "write", name
             if name == "gateway-infra-apply.yml":
                 assert kind == "deployment"
                 assert_gateway_reviewed_source(workflow, job, matching[0])
@@ -226,12 +290,22 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert checkout[0]["with"] == {
                     "ref": "${{ inputs.adp_source_revision }}", "fetch-depth": 0, "persist-credentials": False,
                 }
-                guard = next(s for s in before_auth if s.get("name") == "Verify source belongs to reviewed main history")
+                guard = next(s for s in before_auth if s.get("id") == "source")
                 assert guard["env"]["ACCEPTED_REVISION"] == "${{ inputs.adp_source_revision }}"
                 assert 'test "$(git rev-parse HEAD)" = "$ACCEPTED_REVISION"' in guard["run"]
-                assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert 'git merge-base --is-ancestor "$WORKFLOW_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert guard["env"]["GITLAB_APPROVED_RC_JSON"] == "${{ vars.GITLAB_APPROVED_RC_JSON }}"
+                assert guard["env"]["REVIEWED_WORKFLOW"] == "gitlab-infra-apply.yml"
+                assert 'git show "${WORKFLOW_REVISION}:.github/scripts/gitlab-reviewed-source.py" > "$source_guard"' in guard["run"]
+                assert 'python3 -I "$source_guard"' in guard["run"]
+                assert "if" not in guard and "continue-on-error" not in guard
                 assert 'test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"' in guard["run"]
                 assert 'test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"' in guard["run"]
+            elif name == "insights-deploy.yml":
+                guard = next(s for s in steps[:matching[0]] if s.get("name") == "Verify reviewed source and workflow definition")
+                assert 'git merge-base --is-ancestor "$ADP_SOURCE_REVISION" "origin/$REPOSITORY_DEFAULT_BRANCH"' in guard["run"]
+                assert 'git show "$ADP_WORKFLOW_REVISION:.github/workflows/insights-deploy.yml" | cmp' in guard["run"]
+                assert '"$EXPECTED_DEFINITION" == "$ADP_WORKFLOW_REVISION"' in guard["run"]
             elif name == "tools-interceptor-deploy.yml":
                 assert any(s.get("name") == "Verify reviewed immutable source" and
                            'git merge-base --is-ancestor "$ADP_SOURCE" "refs/remotes/origin/$DEFAULT_BRANCH"' in s.get("run", "") and
@@ -261,6 +335,29 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                     assert (step["uses"].startswith("actions/checkout@") or
                             (name == "tools-interceptor-deploy.yml" and step["uses"].startswith("actions/setup-python@"))), name
         assert found, name
+
+
+def test_insights_aws_configuration_follows_oidc_and_precedes_deployment():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/insights-deploy.yml").read_text())
+    job = workflow["jobs"]["insights"]
+    steps = job["steps"]
+    identity = next(i for i, step in enumerate(steps)
+                    if step.get("uses") == "./.github/actions/trusted-deployment")
+    account = next(i for i, step in enumerate(steps)
+                   if step.get("name") == "Confirm target account from configuration")
+    loader = next(i for i, step in enumerate(steps)
+                  if step.get("run") == "python3 modules/insights/scripts/read_deployment_config.py")
+    preflight = next(i for i, step in enumerate(steps)
+                     if step.get("name") == "Check continuous release bindings before target mutation")
+    deploy = next(i for i, step in enumerate(steps)
+                  if step.get("name") == "Run owning module stage")
+    assert identity < account < loader < preflight < deploy
+    assert "if" not in steps[loader] and not steps[loader].get("continue-on-error", False)
+    assert not any("vars.ADP_INSIGHTS_" in value for value in job["env"].values())
+    assert steps[identity]["with"]["role_arn"] == "${{ vars.ADP_INSIGHTS_DEPLOY_ROLE_ARN }}"
+    receipt = next(step for step in steps if step.get("name") == "Retain AWS configuration version receipt")
+    assert receipt["if"] == "always() && steps.deployment-config.outcome == 'success'"
+    assert receipt["with"]["if-no-files-found"] == "error"
 
 
 def test_native_input_runner_delivery_is_exact_and_deployment_setup_follows_oidc():
@@ -565,7 +662,7 @@ def test_post_deploy_and_scheduled_checks_have_independent_credentials():
     for job in (smoke, live):
         assert job['if'] == "github.ref == 'refs/heads/main'"
         assert job['permissions']['id-token'] == 'write'
-        index = next(i for i, step in enumerate(job['steps']) if step.get('uses') == checks_action)
+        index = next(i for i, step in enumerate(job['steps']) if step.get('uses') == checks_action or (step.get('uses') == './.github/actions/aws-workflow-config' and step.get('with', {}).get('profile') == 'checks'))
         assert not any(re.search(r'\baws\s', step.get('run', '')) for step in job['steps'][:index])
     assert smoke['environment'].startswith('adp-checks-')
     selected = "inputs.product_cases != '' && inputs.product_cases != 'none'"
@@ -581,7 +678,7 @@ def test_post_deploy_and_scheduled_checks_have_independent_credentials():
     assert live['steps'].index(product_guard) < next(
         i for i, step in enumerate(live['steps']) if step.get('name') == 'Assume scoped Product evaluator identity'
     )
-    checks_step = next(step for step in live['steps'] if step.get('uses') == checks_action)
+    checks_step = next(step for step in live['steps'] if step.get('uses') == checks_action or (step.get('uses') == './.github/actions/aws-workflow-config' and step.get('with', {}).get('profile') == 'checks'))
     evaluator = next(step for step in live['steps'] if step.get('name') == 'Assume scoped Product evaluator identity')
     assert checks_step['if'] == ordinary
     assert evaluator['if'] == selected
@@ -741,6 +838,27 @@ def test_tools_smoke_build_preserves_nonpublishing_gateway_pr_boundary():
         'service_role_arn': 'arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr',
         'buildspec': 'codebuild/bs-tools-facade-smoke.yml',
     }
+
+
+def test_task_board_acceptance_preserves_nonpublishing_gateway_pr_boundary():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/codex-harness-tests.yml').read_text())
+    job = workflow['jobs']['board-acceptance']
+    assert job.get('permissions', workflow['permissions']) == {'contents': 'read'}
+    assert 'environment' not in job
+    build = next(step for step in job['steps'] if step.get('uses') == './.github/actions/codebuild-run')
+    assert build['with'] == {
+        'project_name': 'adp-dev-gateway-build',
+        'region': 'us-east-1',
+        'state_bucket': 'adp-terraform-state-${{ steps.identity.outputs.id }}',
+        'source_namespace': 'adp-dev-gateway-build-pr',
+        'service_role_arn': 'arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr',
+        'buildspec': 'codebuild/bs-task-board-acceptance.yml',
+    }
+    spec = yaml.safe_load((ROOT / build['with']['buildspec']).read_text())
+    command = spec['phases']['build']['commands'][0]
+    assert 'test/run-isolated.py -- env ADP_CODEX_DETACHED_IMAGE=' in command
+    assert 'test_real_gateway_worker_sdk_completion[tools_developer_board]' in command
+    assert 'docker push' not in command and 'continue-on-error' not in job
 
 
 def test_generated_workflow_job_uses_org_pool():

@@ -1,8 +1,11 @@
 name: Tools platform Terraform CI
 on:
   pull_request:
-    branches: [main]
     paths:
+      - 'modules/tools/installer.py'
+      - 'modules/tools/FIRST-INSTALL.md'
+      - 'modules/tools/facade/deploy.sh'
+      - 'modules/tools/agentcore/infra/build-image.sh'
       - 'modules/tools/platform/infra/**'
       - 'modules/tools/platform/schemas/**'
       - 'modules/tools/platform/bootstrap/**'
@@ -113,6 +116,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
       - name: Test PR planning boundaries
         run: |
           python -m pip install pytest==9.0.3 PyYAML==6.0.3 botocore==1.43.111 boto3==1.43.111 httpx==0.28.1 ruff==0.9.6 cryptography==50.0.0
@@ -132,6 +139,7 @@ jobs:
           PY
           python -m unittest discover -s modules/tools/platform/tests -p 'test_*.py'
           python -m pytest -q modules/tools/platform/tests
+          ruff check modules/tools/installer.py modules/tools/platform/scripts/install_plan.py modules/tools/platform/scripts/prepared_runtime.py
           python -m pytest -q tests/e2e/tools/test_release_observer.py tests/e2e/tools/test_release_window.py tests/e2e/tools/test_release_8068.py tests/e2e/tools/test_atlassian_integration.py tests/e2e/tools/test_atlassian_client_matrix.py tests/e2e/tools/test_atlassian_authority.py tests/e2e/tools/test_atlassian_probe_qualification.py tests/e2e/tools/test_atlassian_setup_live.py tests/e2e/tools/test_atlassian_setup_binding.py tests/e2e/tools/test_atlassian_setup_oidc.py tests/e2e/tools/test_atlassian_setup_recovery.py tests/e2e/tools/test_atlassian_setup_observer.py
           python -m pytest -q tests/e2e/tools/test_atlassian_policy_observation.py tests/e2e/tools/test_atlassian_setup_policy.py tests/e2e/tools/test_atlassian_fixture_cleanup.py
           python -m pytest -q tests/e2e/tools/test_atlassian_flow_summary.py tests/e2e/tools/test_atlassian_mutation_observer.py tests/e2e/tools/test_atlassian_evidence_reader.py
@@ -148,10 +156,6 @@ jobs:
           python -m pytest -q tests/e2e/tools/test_atlassian_adapter_binding.py modules/tools/adapters/tests/test_observation_configuration.py
           ruff check tests/e2e/tools/atlassian_flow_summary.py tests/e2e/tools/test_atlassian_flow_summary.py tests/e2e/tools/atlassian_mutation_observer.py tests/e2e/tools/test_atlassian_mutation_observer.py tests/e2e/tools/test_atlassian_evidence_reader.py
           ruff check tests/e2e/tools/atlassian_setup_live.py tests/e2e/tools/atlassian_setup_binding.py tests/e2e/tools/atlassian_setup_oidc.py tests/e2e/tools/atlassian_setup_recovery.py tests/e2e/tools/atlassian_setup_observer.py tests/e2e/tools/test_atlassian_setup_live.py tests/e2e/tools/test_atlassian_setup_binding.py tests/e2e/tools/test_atlassian_setup_oidc.py tests/e2e/tools/test_atlassian_setup_recovery.py tests/e2e/tools/test_atlassian_setup_observer.py
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: '1.14.6'
-          terraform_wrapper: false
       - uses: terraform-linters/setup-tflint@v4
       - name: Check Terraform formatting and lint
         working-directory: modules/tools/platform/infra

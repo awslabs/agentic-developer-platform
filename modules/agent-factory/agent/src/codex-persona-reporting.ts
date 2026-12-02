@@ -1,6 +1,7 @@
 /** Existing GitHub/Activity reporting, with a report completion contract. */
 import type { ProgressDetail } from './explanation-events';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { gitlabCommentTransport } from './gitlab-comments';
 import { LiveStatusComment, createWorkerStages } from './github-comments';
 import { CheckRunStreamer } from './components/checkRunStreamer';
 import { createWorkerActivityLog } from './worker-activity-log';
@@ -14,7 +15,7 @@ function metadata(fields: Record<string, unknown>) {
   writeFileSync(path, JSON.stringify({ ...previous, ...fields }), { mode: 0o600 });
 }
 
-export async function createCodexPersonaReporter(context: { repository: string; issue: number; persona: string; model: string }) {
+export async function createCodexPersonaReporter(context: { provider?: "github" | "gitlab"; repository: string; issue: number; persona: string; model: string }) {
   if (!process.env.ADP_MESSAGE_ID) throw new Error('Missing invocation');
   const token = () => process.env.GH_APP_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
   const activity = createWorkerActivityLog(context.persona, String(context.issue));
@@ -24,9 +25,10 @@ export async function createCodexPersonaReporter(context: { repository: string; 
   timer.unref();
   const [owner, repo] = context.repository.split('/');
   const live = new LiveStatusComment(createWorkerStages(context.persona.replace(/^agent-codex-/, '')), {
-    owner, repo, issueNumber: context.issue, token: token(), log,
+    owner, repo, issueNumber: context.issue, token: token(), log, bestEffort: true,
+    ...(context.provider === "gitlab" ? { transport: gitlabCommentTransport(context.repository, context.issue) } : {}),
   });
-  const check = new CheckRunStreamer({ checkRunId: Number(process.env.CHECK_RUN_ID || 0), repo: context.repository,
+  const check = new CheckRunStreamer({ checkRunId: context.provider === "gitlab" ? 0 : Number(process.env.CHECK_RUN_ID || 0), repo: context.repository,
     tokenProvider: token, persona: context.persona, issueNumber: context.issue, model: context.model,
     costLabel: 'See Agent Activity for metered usage', log: text => log('WARN', text) });
   let turns = 0;

@@ -18,6 +18,8 @@ run "shared_build_uses_only_selected_repositories" {
   command = apply
   assert {
     condition = (
+      length(aws_ecr_repository.shared_tools) == 0 &&
+      length(output.shared_tools_repository_urls) == 0 &&
       aws_codebuild_project.shared_build[0].name == "adp-dev-shared-tools-build" &&
       toset(jsondecode(aws_iam_role_policy.shared_build[0].policy).Statement[2].Resource) == toset([
         "arn:aws:ecr:us-east-1:123456789012:repository/example/shared-lambda",
@@ -27,6 +29,27 @@ run "shared_build_uses_only_selected_repositories" {
     )
     error_message = "Only the selected repositories and pinned project may publish shared images."
   }
+}
+
+run "first_install_owns_only_the_two_selected_immutable_repositories" {
+  command = apply
+  variables { create_shared_tools_repositories = true }
+  assert {
+    condition = (
+      toset(keys(aws_ecr_repository.shared_tools)) == toset(["example/shared-lambda", "example/shared-browser"]) &&
+      alltrue([for repository in aws_ecr_repository.shared_tools : repository.image_tag_mutability == "IMMUTABLE" && !repository.force_delete && repository.image_scanning_configuration[0].scan_on_push])
+    )
+    error_message = "First installation may own only the selected immutable image repositories without forced deletion."
+  }
+}
+
+run "repository_creation_requires_build_selection" {
+  command = plan
+  variables {
+    enable_shared_tools_build        = false
+    create_shared_tools_repositories = true
+  }
+  expect_failures = [var.create_shared_tools_repositories]
 }
 
 run "missing_private_repository_prevents_bootstrap" {

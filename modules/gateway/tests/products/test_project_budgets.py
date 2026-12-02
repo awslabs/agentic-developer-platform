@@ -147,6 +147,10 @@ async def test_owned_chat_defaults_to_base_and_revoked_member_cannot_continue(db
         "owned-session", work_scope_routes.SessionProject(product_id=product["product_id"]), db_session, source_member, None
     )
     assert result == {"product_id": product["product_id"], "project_id": product["project_id"]}
+    assert await work_scope_routes.read_session_project("owned-session", db_session, source_member, None) == result
+    with pytest.raises(HTTPException) as missing:
+        await work_scope_routes.read_session_project("unbound-session", db_session, source_member, None)
+    assert missing.value.status_code == 404
     child = await attach_session_run(db_session, tenant_id=source_member.org_id, user_id=owner.id, session_id="owned-session", run_id="paid-run")
     assert child.project_id == product["project_id"] and child.run_id == "paid-run"
     owned.return_value = {"messages": [{"role": "user", "content": "started"}]}
@@ -159,8 +163,57 @@ async def test_owned_chat_defaults_to_base_and_revoked_member_cannot_continue(db
     for membership in memberships:
         await db_session.delete(membership)
     await db_session.commit()
+    with pytest.raises(HTTPException) as denied:
+        await work_scope_routes.read_session_project("owned-session", db_session, source_member, None)
+    assert denied.value.status_code == 404
     with pytest.raises(ProjectScopeError):
         await attach_session_run(db_session, tenant_id=source_member.org_id, user_id=owner.id, session_id="owned-session", run_id="paid-run")
+
+
+async def test_chat_login_subject_binds_project_through_current_member(db_session, product, source_member, monkeypatch):
+    import time
+    from unittest.mock import Mock
+
+    from fastapi import HTTPException
+
+    from src.orchestration import chat_history
+    from src.products import work_scope_routes
+
+    monkeypatch.setenv("FEATURE_CHAT_ENABLED", "true")
+    member = await db_session.get(User, source_member.user_id)
+    member.cognito_sub = "broker-subject"
+    await db_session.commit()
+    actor = source_member.model_copy(update={"user_id": "broker-subject"})
+    row = {
+        "session_id": "owned-login-session",
+        "owner_principal": chat_history.owner(actor),
+        "owner_user_id": actor.user_id,
+        "user_workspace": actor.user_id + "#webchat",
+        "tenant_id": actor.org_id,
+        "org_id": actor.org_id,
+        "channel": "webchat",
+        "expires_at": int(time.time()) + 3600,
+        "messages": [],
+    }
+    table = Mock()
+    table.get_item.return_value = {"Item": row}
+    result = await work_scope_routes.select_session_project(
+        row["session_id"], work_scope_routes.SessionProject(product_id=product["product_id"]), db_session, actor, table
+    )
+    assert result["project_id"] == product["project_id"]
+    assert await work_scope_routes.read_session_project(row["session_id"], db_session, actor, table) == result
+    # A valid membership never substitutes for exact ownership of the session.
+    row["owner_user_id"] = "someone-else"
+    with pytest.raises(HTTPException) as foreign:
+        await work_scope_routes.read_session_project(row["session_id"], db_session, actor, table)
+    assert foreign.value.status_code == 404
+    row["owner_user_id"] = actor.user_id
+    for membership in (await db_session.scalars(select(TeamMembership).where(TeamMembership.user_id == member.id))).all():
+        await db_session.delete(membership)
+    await db_session.commit()
+    with pytest.raises(HTTPException) as revoked:
+        await work_scope_routes.read_session_project(row["session_id"], db_session, actor, table)
+    assert revoked.value.status_code == 404
 
 
 async def test_flow_defaults_and_started_flow_cannot_move_budget(db_session, product, source_member):
@@ -289,6 +342,14 @@ async def test_disabled_enforcement_observation_is_not_forgotten(db_session, pro
     target = await prepare_project_budget(db_session, meter, scope, enforce=False)
     await db_session.commit()
     assert await meter.observe("off-mode", [target])
+    # A second call may be observed while the first has no usage receipt.
+    # Turning enforcement off must not accidentally gate this preparation.
+    previous = await meter._client.hgetall(target.key())
+    next_target = await prepare_project_budget(db_session, meter, scope, enforce=False)
+    assert await meter._client.hgetall(target.key()) == previous
+    assert await meter.observe("off-mode-next", [next_target])
+    with pytest.raises(ValueError, match="Project spend cannot be confirmed"):
+        await prepare_project_budget(db_session, meter, scope)
     assert not (await meter.reserve("after-enable", Decimal(".1"), [target])).admitted
     await settle_usage(
         db_session,
@@ -302,7 +363,22 @@ async def test_disabled_enforcement_observation_is_not_forgotten(db_session, pro
     )
     await db_session.commit()
     await reconcile_project_budget(db_session, meter, target)
-    assert (await meter.snapshot(target)).total_usd == Decimal(".25")
+    assert await meter.snapshot(target) is None
+    with pytest.raises(ValueError, match="Project spend cannot be confirmed"):
+        await prepare_project_budget(db_session, meter, scope)
+    await settle_usage(
+        db_session,
+        org_id=source_member.org_id,
+        request_id="off-mode-next",
+        user_id=source_member.user_id,
+        cost=Decimal(".10"),
+        total_tokens=2,
+        entities=[("project", scope.project_id)],
+        reservation_scope_keys=[target.key()],
+    )
+    await db_session.commit()
+    target = await prepare_project_budget(db_session, meter, scope)
+    assert (await meter.snapshot(target)).total_usd == Decimal(".35")
     assert (await meter.reserve("after-receipt", Decimal(".1"), [target])).admitted
 
 

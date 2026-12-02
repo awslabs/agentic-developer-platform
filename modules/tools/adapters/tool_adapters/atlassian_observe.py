@@ -26,6 +26,11 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+def canonical_arguments(value):
+    """Match the façade's UTF-8 argument bytes without changing schema pins."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
 class ProviderResponseError(ValueError):
     def __init__(self, code, retry_after=None):
         super().__init__(code)
@@ -70,6 +75,28 @@ def _observation_value(result, normalize):
             raise ValueError("provider observation unavailable")
         value = _decode_json(text)
         values.append(normalize(value))
+    # Display metadata can be absent from one MCP representation. Compare the
+    # authority independently and discard conflicting labels; a display-only
+    # difference must not fail consent or choose another site.
+    if normalize is _sites and values:
+        authority = [
+            {key: item for key, item in site.items() if key not in {"display_name", "display_url"}}
+            for site in values[0]
+        ]
+        for value in values[1:]:
+            if authority != [
+                {key: item for key, item in site.items() if key not in {"display_name", "display_url"}}
+                for site in value
+            ]:
+                raise ValueError("ambiguous provider observation")
+        for index, site in enumerate(values[0]):
+            for key in ("display_name", "display_url"):
+                labels = {value[index][key] for value in values if value[index].get(key)}
+                if len(labels) == 1:
+                    site[key] = labels.pop()
+                else:
+                    site.pop(key, None)
+        return values[0]
     if not values or any(canonical(value) != canonical(values[0]) for value in values[1:]):
         raise ValueError("ambiguous provider observation")
     return values[0]
@@ -95,6 +122,34 @@ def _subject(value):
     ):
         raise ValueError("provider subject changed")
     return identifiers[0]
+
+
+def _site_display(site):
+    """Bounded presentation metadata; never used for grants, routing or requests."""
+    display = {}
+    name = site.get("name")
+    if isinstance(name, str) and 0 < len(name.strip()) <= 200 and all(character.isprintable() for character in name):
+        display["display_name"] = name.strip()
+    url = site.get("url")
+    if isinstance(url, str) and len(url) <= 2048:
+        from urllib.parse import urlsplit
+
+        try:
+            parsed = urlsplit(url)
+            if (
+                parsed.scheme == "https"
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+                and parsed.port in (None, 443)
+                and not parsed.query
+                and not parsed.fragment
+                and parsed.path in ("", "/")
+            ):
+                display["display_url"] = "https://" + parsed.hostname
+        except ValueError:
+            pass
+    return display
 
 
 def _sites(value):
@@ -125,7 +180,7 @@ def _sites(value):
                     raise ValueError("provider sites changed")
                 access[product["id"]] = product["access"]
             observed = ObservedSite(site_id=site["cloudId"], scopes=())
-            sites.append({"id": observed.site_id, "products": access})
+            sites.append({"id": observed.site_id, "products": access, **_site_display(site)})
             continue
         if (
             type(site) is not dict
@@ -137,8 +192,7 @@ def _sites(value):
         observed = ObservedSite(site_id=site["id"], scopes=tuple(site["scopes"]))
         if len(set(observed.scopes)) != len(observed.scopes):
             raise ValueError("provider sites changed")
-        # Site display metadata and URLs are not authority and are not retained.
-        sites.append({"id": observed.site_id, "scopes": sorted(observed.scopes)})
+        sites.append({"id": observed.site_id, "scopes": sorted(observed.scopes), **_site_display(site)})
     if len({site["id"] for site in sites}) != len(sites):
         raise ValueError("provider sites changed")
     return sorted(sites, key=lambda site: site["id"])
@@ -202,7 +256,17 @@ def _verified_site_scopes(sites, resources):
             access = site["products"].get(parts[1])
             if access and (parts[0] in ("read", "search") or parts[0] == "write" and access == "read-write"):
                 scopes.append(scope)
-        verified.append({"id": site["id"], "scopes": scopes})
+        verified.append(
+            {
+                "id": site["id"],
+                "scopes": scopes,
+                **{
+                    key: site.get(key) or grant.get(key)
+                    for key in ("display_name", "display_url")
+                    if site.get(key) or grant.get(key)
+                },
+            }
+        )
     return verified
 
 
@@ -362,7 +426,15 @@ def collect_observation(token, settings, *, transport_factory=ObservationMCPTran
         site_report = _verified_site_scopes(site_report, scope_fetcher(token, deadline=deadline))
     if time.monotonic() >= deadline:
         raise ValueError("provider deadline exceeded")
-    sites = tuple(ObservedSite(site_id=site["id"], scopes=tuple(site["scopes"])) for site in site_report)
+    sites = tuple(
+        ObservedSite(
+            site_id=site["id"],
+            scopes=tuple(site["scopes"]),
+            display_name=site.get("display_name"),
+            display_url=site.get("display_url"),
+        )
+        for site in site_report
+    )
     scopes = tuple(sorted({"read:me", "read:account"} | {scope for site in sites for scope in site.scopes}))
     return subject, sites, scopes
 

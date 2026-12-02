@@ -28,6 +28,7 @@ from src.orchestration.handoff import commit_handoff
 from src.orchestration.models import (
     OrchestrationAcceptedPlan,
     OrchestrationAction,
+    OrchestrationCompletionIntent,
     OrchestrationDecision,
     OrchestrationExecution,
     OrchestrationFlow,
@@ -39,6 +40,7 @@ from src.orchestration.pr_bindings import PullRequestIdentity
 from src.orchestration.review_cycle import PHASES, ReviewCycleHandler
 from src.orchestration.review_cycle_dispatch import ReviewCycleServices, continuation_run_id, current_author_run, validate_continuation_assignment
 from src.orchestration.run_reports import OrchestrationRunReport
+from src.orchestration.supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 from src.shared.models.base import Base
 from tests.agentauth.test_human_dispatch import store  # noqa: F401
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
@@ -62,8 +64,12 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         OrchestrationWorkClaim,
         OrchestrationExecution,
         OrchestrationAction,
+        OrchestrationCompletionIntent,
         OrchestrationPullRequestBinding,
         OrchestrationRunReport,
+        FlowSupervisor,
+        SupervisorCheck,
+        SupervisorGuidance,
     ]
     async with engine.connect() as connection:
         await connection.run_sync(lambda conn: Base.metadata.create_all(conn, tables=[model.__table__ for model in models]))
@@ -635,7 +641,12 @@ async def test_unstarted_retirement_does_not_reset_stage_attempt_ceiling(cycle):
         await db.commit()
     result = await tick(cycle)
     assert result.blocked == 1 and not cycle.calls
-    assert len((await state(cycle))[3]) == 1
+    execution, _, _, actions = await state(cycle)
+    assert len(actions) == 1
+    # #9694: the block detail narrates the attempts instead of repeating the reason code.
+    assert execution.block_code == "attempts_exhausted"
+    assert execution.block_detail.startswith("1 attempt on ")
+    assert execution.block_detail.endswith("No review verdict was recorded for any attempt. The allowed attempts are used up.")
 
 
 async def test_preparation_race_rolls_back_unstarted_retirement(cycle, monkeypatch):
@@ -908,6 +919,37 @@ async def test_paused_reviewer_waits_and_resume_dispatches_once(cycle):
     report = await tick(cycle)
     assert report.effects_succeeded == 1
     assert len(cycle.calls) == 1
+
+
+async def test_failed_reviewer_waiting_on_flow_pause_is_visible_and_resumes_the_same_lane(cycle):
+    assert (await tick(cycle)).effects_succeeded == 1
+    failed_run = cycle.calls[-1]["message_id"]
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{failed_run}")
+    raw.update(status={"S": "completed"}, terminal_outcome={"S": "failed"})
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    async with cycle.factory() as db:
+        flow = await db.get(OrchestrationFlow, cycle.node.flow_id)
+        flow.execution_paused = True
+        execution = await db.get(OrchestrationExecution, cycle.execution.id)
+        execution.progress_note = "Waiting for the current protected worker to finish."
+        await db.commit()
+    for _ in range(2):
+        result = await tick(cycle)
+        assert result.effects_attempted == 0 and result.errors == 0
+    execution, claim, node, actions = await state(cycle)
+    assert execution.progress_note == "Flow is paused; the next action is ready to dispatch."
+    assert execution.attempts == 1 and len(actions) == 1
+    assert claim.active_run_id == failed_run and claim.generation == 5 and node.attempts == 1
+    async with cycle.factory() as db:
+        flow = await db.get(OrchestrationFlow, cycle.node.flow_id)
+        flow.execution_paused = False
+        await db.commit()
+    assert (await tick(cycle)).effects_succeeded == 1
+    execution, claim, node, actions = await state(cycle)
+    assert len(actions) == 2 and actions[-1].detail["review_retry_of"] == failed_run
+    assert not actions[-1].detail.get("recovery_decision_id")
+    assert claim.generation == 5 and node.attempts == 1
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{failed_run}")["terminal_outcome"] == {"S": "failed"}
 
 
 async def test_final_developer_attempt_still_admits_first_review(cycle):

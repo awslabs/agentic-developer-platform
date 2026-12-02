@@ -205,6 +205,7 @@ jobs:
           VITE_COGNITO_DOMAIN: ${{ steps.config.outputs.VITE_COGNITO_DOMAIN }}
           VITE_GITHUB_AUTH_BROKER_URL: ${{ steps.config.outputs.VITE_GITHUB_AUTH_BROKER_URL }}
           VITE_AGENT_WS_URL: ${{ steps.config.outputs.VITE_AGENT_WS_URL }}
+          VITE_INSIGHTS_STORY_TRACE_ENABLED: ${{ vars.ADP_INSIGHTS_STORY_TRACE_ENABLED || 'false' }}
         run: |
           npm ci
           npm run build

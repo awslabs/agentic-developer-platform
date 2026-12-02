@@ -25,6 +25,10 @@ def observation_digest(binding):
 
 
 async def verified_connection(db, *, credential, binding, config_revision):
+    return await verified_connection_attempt(db, credential=credential, binding=binding, config_revision=config_revision) is not None
+
+
+async def verified_connection_attempt(db, *, credential, binding, config_revision):
     if (
         credential is None
         or binding is None
@@ -41,7 +45,7 @@ async def verified_connection(db, *, credential, binding, config_revision):
         or binding.credential_digest != credential_digest(credential)
         or credential.agent_consent is not True
     ):
-        return False
+        return None
     proof = await db.scalar(
         select(OAuthConnectionAttempt.state_digest)
         .where(
@@ -58,4 +62,4 @@ async def verified_connection(db, *, credential, binding, config_revision):
         )
         .limit(1)
     )
-    return proof is not None
+    return proof

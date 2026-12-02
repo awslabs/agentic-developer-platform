@@ -26,8 +26,19 @@ store = t1_fixtures.store
 
 
 @pytest.fixture
-def api(store, monkeypatch):
-    req = _request()
+def api(store, monkeypatch, request):
+    persona = getattr(request, "param", "agent-task-investigator")
+    req = _request(persona=persona)
+    if persona != "agent-task-investigator":
+        from src.tasks.records import task_authority_partition, task_policy_sort_key
+        from src.tasks.store import _serialize
+
+        store._client.update_item(
+            TableName=store.authority_table_name,
+            Key=_serialize({"pk": task_authority_partition(req.tenant), "sk": task_policy_sort_key(req.canonical_principal)}),
+            UpdateExpression="SET personas = :personas",
+            ExpressionAttributeValues=_serialize({":personas": {persona}}),
+        )
     store.accept(req)
     identity = running(store, req)
     monkeypatch.setenv("ADP_TASK_API_READ_ENABLED", "true")
@@ -66,6 +77,40 @@ def test_http_message_duplicate_and_cancel_preserve_receipts(api, store):
     assert response.status_code == 202, response.text
     assert store.read_task(req.task_id)["state"] == "cancel_requested"
     assert web.post(url, json=body | {"command_id": str(uuid.uuid4())}).status_code == 409
+
+
+@pytest.mark.parametrize("api", ["agent-task-gpt-developer"], indirect=True)
+def test_release_task_cancel_uses_existing_owner_command(api, store):
+    web, req, _, _ = api
+    response = web.post(f"/v1/tasks/{req.task_id}/cancel", json={"schema_version": "1.0", "command_id": str(uuid.uuid4())})
+    assert response.status_code == 202, response.text
+    assert store.read_task(req.task_id)["state"] == "cancel_requested"
+
+
+@pytest.mark.parametrize("api", ["agent-task-gpt-developer"], indirect=True)
+def test_gpt_developer_message_is_refused_before_persistence(api, store):
+    web, req, *_ = api
+    before = store.read_task(req.task_id)
+    response = web.post(
+        f"/v1/tasks/{req.task_id}/messages",
+        json={
+            "schema_version": "1.0",
+            "command_id": str(uuid.uuid4()),
+            "text": "Preserve partial evidence.",
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert "renewed acceptance checks" in response.json()["message"]
+    assert TaskCommands(store).commands(req.task_id) == []
+    assert store.read_task(req.task_id) == before
+    cancelled = web.post(
+        f"/v1/tasks/{req.task_id}/cancel",
+        json={
+            "schema_version": "1.0",
+            "command_id": str(uuid.uuid4()),
+        },
+    )
+    assert cancelled.status_code == 202, cancelled.text
 
 
 def test_authority_fields_and_duplicate_json_keys_are_rejected(api, store):

@@ -74,6 +74,18 @@ a new reviewer persona, approval gate or workflow job.
    files/contracts and integration order; do not dispatch overlapping owners.
    Use the current dispatch mechanism in core-workflow; filing does not dispatch.
 
+For implementation agents that persist a task board, distinguish the allowed
+product code, tests and documentation from controller-owned delivery metadata.
+The controller commits `.adp/tasks/<issue-number>.json` on the story branch, so
+it also appears in the PR/MR. A strict changed-file criterion must permit that
+exact board path alongside the named product paths. For example: “Product
+changes are limited to these four paths; the controller's task board for this
+issue is also retained.” Use the actual issue number once assigned. Do not grant
+a blanket `.adp/**` exception, permit arbitrary model-written metadata, or ask
+the developer to delete the board to satisfy a file count. Resolve an explicit
+whole-diff restriction that excludes required metadata before implementation;
+this guidance does not amend an already accepted issue or delivery plan.
+
 Record readiness for the next step accurately: e.g. "implementation can start;
 live run waits for destination access, owned by coordinator." Do not describe
 the whole issue as unambiguously execution-ready while hiding a required

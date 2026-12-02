@@ -101,6 +101,15 @@ def test_retry_cannot_discard_attempts_or_change_fixture(attempt):
         )
 
 
+def test_retry_cannot_change_the_signed_onboarding_admission_mode(attempt):
+    binding, report, store, candidate, baseline = attempt
+    binding.retain(report)
+    candidate["product_onboarding_enabled"] = True
+    baseline["product_onboarding_enabled"] = True
+    with pytest.raises(StateStoreError, match="another release"):
+        RetainedQualification(store, candidate, baseline).load()
+
+
 def test_held_evaluator_has_separate_original_run_binding(attempt):
     from tests.e2e.product_onboarding.product_qualification_state import held_evaluation
 

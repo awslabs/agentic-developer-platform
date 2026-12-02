@@ -65,8 +65,6 @@ async def list_product_sources(
                     ProductProjectBinding.product_id == product_id,
                     ProductProjectBinding.valid_to.is_(None),
                     ProductSourceBinding.unlinked_at.is_(None),
-                    ProductSourceBinding.provider == "github",
-                    ProductSourceBinding.kind == "repository",
                 )
             )
         ).all()
@@ -74,12 +72,18 @@ async def list_product_sources(
     assets = (
         await db.execute(
             text("""SELECT id, product_id, product_source, source_ref, status, registered_by,
-        refresh_enabled, refresh_error, last_refreshed_at, last_error
+        refresh_enabled, refresh_error, last_refreshed_at, last_error, updated_at, metadata
         FROM knowledge_assets WHERE tenant_id=:tenant AND product_id=:product AND status!='removed'
         AND product_source IS NOT NULL"""),
             {"tenant": actor.org_id, "product": product_id},
         )
     ).all()
+    from src.knowledge.capability_configuration import Configuration, load
+
+    policy = Configuration().profile_sources
+    if await db.scalar(text("SELECT to_regclass('product_context_configurations') IS NOT NULL")):
+        _, configuration = await load(db, actor.org_id, product_id)
+        policy = configuration.profile_sources
     included = {row.product_source["binding_id"]: row for row in assets}
     candidates.update(included)
     ids = sorted(key for key in candidates if after is None or key > after)[:51]
@@ -100,10 +104,25 @@ async def list_product_sources(
             except HTTPException as exc:
                 item["error"] = exc.detail.get("message", "Source unavailable") if isinstance(exc.detail, dict) else str(exc.detail)
 
-    # Session operations are sequential; only independent GitHub reads overlap.
+    # Session operations are sequential; only independent provider reads overlap.
     for binding_id in ids[:50]:
         asset = included.get(binding_id)
-        item = {"binding_id": binding_id, "eligible": False, "included": bool(asset), "can_manage": False}
+        binding = await gateway_db.get(ProductSourceBinding, (actor.org_id, binding_id))
+        item = {
+            "binding_id": binding_id,
+            "eligible": False,
+            "included": bool(asset),
+            "can_manage": False,
+            "profile_policy": "off" if not policy.enabled else "excluded" if binding_id in policy.excluded_binding_ids else "enabled",
+            "provider": binding.provider if binding else None,
+            "kind": binding.kind if binding else None,
+            "name": (binding.desired or {}).get("display_name") or binding.native_id if binding else "Disconnected source",
+        }
+        if binding and (binding.kind != "repository" or binding.provider not in {"github", "gitlab"}):
+            item["error"] = "This profile source type does not yet support Knowledge ingestion."
+            item["status"] = "unsupported"
+            results.append(item)
+            continue
         if asset:
             grant = asset.product_source
             item.update(
@@ -117,6 +136,9 @@ async def list_product_sources(
                 keep_updated=asset.refresh_enabled,
                 revision=grant["configuration_revision"],
                 last_refreshed_at=asset.last_refreshed_at,
+                last_attempt_at=asset.updated_at,
+                ingested_revision=(asset.metadata or {}).get("last_ingested_revision"),
+                profile_managed=asset.product_source.get("profile_managed", False),
                 error=asset.refresh_error or asset.last_error,
                 can_manage=_can_manage(asset, actor, access),
             )
@@ -124,7 +146,7 @@ async def list_product_sources(
             source = await (
                 current_grant(gateway_db, actor.org_id, product_id, asset.product_source, lock=False)
                 if asset
-                else resolve_source(gateway_db, actor.org_id, product_id, binding_id)
+                else resolve_source(gateway_db, actor.org_id, product_id, binding_id, actor=actor)
             )
             item.update(project_id=source.project.id, project_name=source.project.name, connection_id=source.connection.id)
             pending.append(describe(source, item))
@@ -132,7 +154,7 @@ async def list_product_sources(
             item["error"] = exc.detail.get("message", "Source unavailable") if isinstance(exc.detail, dict) else str(exc.detail)
             if asset:
                 try:
-                    replacement = await resolve_source(gateway_db, actor.org_id, product_id, binding_id)
+                    replacement = await resolve_source(gateway_db, actor.org_id, product_id, binding_id, actor=actor)
                     pending.append(describe(replacement, item, reconnect=True))
                 except HTTPException:
                     pass  # Revoked/deleted connections cannot be reauthorized.
@@ -199,6 +221,8 @@ async def update_refresh(
     access = await _authorize_read(row, actor, gateway_db)
     if not _can_manage(row, actor, access):
         raise HTTPException(403, "Only the contributor or Product owner can configure refresh")
+    if row.product_source.get("profile_managed"):
+        raise HTTPException(409, "Manage this source using the Product profile ingestion switch and exclusions")
     if body.enabled:
         _require_scoped_imports()
         await current_grant(gateway_db, row.tenant_id, row.product_id, row.product_source)

@@ -10,6 +10,7 @@ from importlib import metadata
 from pathlib import Path
 
 from install_python import install as install_python
+from install_dependencies import install_ray
 
 
 def sha(path):
@@ -38,13 +39,17 @@ def main():
     assert sys.prefix == "/usr/local" and sys.version_info[:2] == (3, 10)
     assert before["skypilot"] == "0.12.3"
     allowed = {
-        "gitpython": {"3.1.59", "3.1.60", "3.1.62"},
+        "gitpython": {"3.1.59", "3.1.60", "3.1.62", "3.2.1"},
+        "aiohttp": {"3.14.3", "3.14.5"},
+        "msgpack": {"1.2.1", "1.2.3"},
+        "pyasn1": {"0.6.4", "0.6.5"},
+        "yarl": {"1.24.2", "1.24.5", "1.25.1"},
         "urllib3": {"2.7.0", "2.8.0"},
-        "virtualenv": {"21.3.3", "21.7.13", "21.7.13+adp1"},
+        "virtualenv": {"21.3.3", "21.7.13", "21.7.13+adp1", "21.7.13+adp2"},
         "python-discovery": {"1.3.1", "1.6.0"},
         "certifi": {"2026.5.20", "2026.7.22", "2026.10.19"},
         "uv": {uv["previous_version"], uv["version"]},
-        "pip": {"23.0.1", "26.2.2"},
+        "pip": {"23.0.1", "26.2.2", "26.3"},
         "brotli": {"1.2.0", "1.2.1"},
         "pillow": {"12.2.0", "12.3.0", "12.2.0+adp1", "12.3.0+adp1"},
     }
@@ -90,6 +95,7 @@ def main():
         ],
         check=True,
     )
+    install_ray(root, wheel_lock)
     after = versions()
     assert {k: v for k, v in before.items() if k not in allowed} == {
         k: v for k, v in after.items() if k not in allowed

@@ -14,7 +14,7 @@ vi.mock('@/services/l5Services', async original => ({ ...await original<typeof i
   getWellArchitectedRun: vi.fn(), getWellArchitectedResult: vi.fn(), getWellArchitectedPublicationStatus: vi.fn(), compareWellArchitectedResults: vi.fn(),
 }));
 
-const scope = { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '1' };
+const scope = { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '1', owner_id: 'owner-one' };
 const connection = { tenant_id: scope.tenant_id, project_id: scope.project_id, source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '1' };
 const source = { ...connection, record_type: 'document', record_id: 'design-one' };
 const configuration = { value: { scope, configuration_id: 'config-one', revision: 1, state: 'needs_input',
@@ -37,7 +37,7 @@ async function checkReadiness() {
 
 describe('Well-Architected current readiness', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [binding] });
     vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [] });
     vi.mocked(listWellArchitectedResults).mockResolvedValue({ items: [] });
@@ -51,8 +51,52 @@ describe('Well-Architected current readiness', () => {
     expect(screen.getByRole('button', { name: 'Start source-only review' })).toBeDisabled();
     await checkReadiness();
     await userEvent.click(screen.getByRole('button', { name: 'Start source-only review' }));
-    await waitFor(() => expect(submitWellArchitectedRun).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 1, [source]));
+    await waitFor(() => expect(submitWellArchitectedRun).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 1, [source], expect.any(String)));
     expect(screen.getByRole('button', { name: 'Start source-only review' })).toBeDisabled();
+  });
+
+  it('recovers a lost admission response after remount using the same request and key', async () => {
+    vi.mocked(submitWellArchitectedRun).mockRejectedValueOnce(new Error('response lost'));
+    const view = render(<WellArchitectedRunsResults {...props} />);
+    await selectBinding(); await checkReadiness();
+    await userEvent.click(screen.getByRole('button', { name: 'Start source-only review' }));
+    await screen.findByText(/original admission is unconfirmed/);
+    const original = vi.mocked(submitWellArchitectedRun).mock.calls[0];
+    expect(original[5]).toMatch(/^[A-Za-z0-9_-]{16,128}$/);
+    view.unmount(); render(<WellArchitectedRunsResults {...props} />);
+    await selectBinding(); await checkReadiness();
+    expect(screen.getByRole('button', { name: 'Start source-only review' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Replay original review request' })).toBeDisabled();
+    await userEvent.click(screen.getByLabelText('I reviewed the original review request'));
+    await userEvent.click(screen.getByRole('button', { name: 'Replay original review request' }));
+    await screen.findByRole('button', { name: 'Read original review run' });
+    expect(vi.mocked(submitWellArchitectedRun).mock.calls[1]).toEqual(original);
+  });
+
+  it('keeps an uncertain older request after configuration changes without submitting a replacement', async () => {
+    vi.mocked(submitWellArchitectedRun).mockRejectedValueOnce(new Error('response lost'));
+    const view = render(<WellArchitectedRunsResults {...props} />);
+    await selectBinding(); await checkReadiness();
+    await userEvent.click(screen.getByRole('button', { name: 'Start source-only review' }));
+    await screen.findByText(/original admission is unconfirmed/);
+    view.rerender(<WellArchitectedRunsResults {...props} configuration={{ ...configuration,
+      value: { ...configuration.value, revision: 2 } }} />);
+    await selectBinding(); await checkReadiness();
+    await userEvent.click(screen.getByLabelText('I reviewed the original review request'));
+    expect(screen.getByRole('button', { name: 'Replay original review request' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start source-only review' })).toBeDisabled();
+    expect(submitWellArchitectedRun).toHaveBeenCalledOnce();
+  });
+
+  it('sends no admission when the original request cannot be retained locally', async () => {
+    render(<WellArchitectedRunsResults {...props} />);
+    await selectBinding(); await checkReadiness();
+    const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('storage full'); });
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'Start source-only review' }));
+      await screen.findByRole('alert');
+      expect(submitWellArchitectedRun).not.toHaveBeenCalled();
+    } finally { storage.mockRestore(); }
   });
 
   it.each([
@@ -99,7 +143,7 @@ describe('Well-Architected current readiness', () => {
     expect(screen.getByRole('button', { name: 'Start source-only review' })).toBeDisabled();
     await checkReadiness();
     await userEvent.click(screen.getByRole('button', { name: 'Start source-only review' }));
-    await waitFor(() => expect(submitWellArchitectedRun).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 2, [source]));
+    await waitFor(() => expect(submitWellArchitectedRun).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 2, [source], expect.any(String)));
   });
 
   it('does not reuse a passed check when a refresh reports the binding is blocked', async () => {

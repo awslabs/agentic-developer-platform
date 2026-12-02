@@ -1,0 +1,123 @@
+{
+  "status": "registered_inert_not_accepted",
+  "source_revision": "768d7adc6203c6e9228448114c12a72d3b73d0c4",
+  "stories": 7,
+  "new_stories": 6,
+  "reused_stories": [
+    9910
+  ],
+  "evaluations": 3,
+  "readiness_gates": 3,
+  "max_issue_body_bytes": 8160,
+  "acyclic": true,
+  "story_sections_and_acceptance_mappings": "canonical draft checker passes after authoring-audit corrections; ready status incomplete",
+  "public_document_findings": 0,
+  "published": true,
+  "registered": true,
+  "implementation_tests_run": false,
+  "authorization_recorded_at": "2026-11-17",
+  "rechecked_source_revision": "34b2786dd0e436eceaec6fe4d4d517b58a4bb416",
+  "native_parent_links_verified": 10,
+  "issue_body_readback": "all match publication snapshot",
+  "local_proposal_validation": "passed: 13 nodes, 19 edges",
+  "gateway_preview": {
+    "would_register": true,
+    "execution_is_unbounded": false,
+    "violations": []
+  },
+  "code_only_story_aliases": [
+    "credential-revocation",
+    "managed-gitlab-collection",
+    "product-pipeline-view"
+  ],
+  "accepted": false,
+  "plan_version": 1,
+  "plan_hash": "6ed394abfaed61514b96674bc76064d6d4e8a565c0d2a7d0107f2e9a85bc27e2",
+  "registered_node_count": 14,
+  "registered_edge_count": 20,
+  "public_plan_files_checked": 21,
+  "local_link_targets_checked": 22,
+  "execution_readback": {
+    "state": "pending",
+    "executions": 0,
+    "dispatched_actions": 0,
+    "budget_blocked": []
+  },
+  "authoring_audit": {
+    "original_canonical_draft_result": "7 of 7 failed; previous validation used a weaker custom check",
+    "after_corrections": [
+      {
+        "story": "pipeline-history-api",
+        "bytes": 8160,
+        "draft": "pass",
+        "ready": "incomplete",
+        "remaining_format_findings": [
+          "lineage Module IDs remains unresolved",
+          "lineage Feature IDs remains unresolved"
+        ]
+      },
+      {
+        "story": "credential-revocation",
+        "bytes": 6338,
+        "draft": "pass",
+        "ready": "incomplete",
+        "remaining_format_findings": [
+          "lineage Module IDs remains unresolved",
+          "lineage Feature IDs remains unresolved"
+        ]
+      },
+      {
+        "story": "optional-collection-runtime",
+        "bytes": 8144,
+        "draft": "pass",
+        "ready": "incomplete",
+        "remaining_format_findings": [
+          "lineage Module IDs remains unresolved",
+          "lineage Feature IDs remains unresolved"
+        ]
+      },
+      {
+        "story": "product-pipeline-view",
+        "bytes": 7308,
+        "draft": "pass",
+        "ready": "incomplete",
+        "remaining_format_findings": [
+          "lineage Module IDs remains unresolved",
+          "lineage Feature IDs remains unresolved"
+        ]
+      },
+      {
+        "story": "managed-gitlab-collection",
+        "bytes": 7131,
+        "draft": "pass",
+        "ready": "incomplete",
+        "remaining_format_findings": [
+          "lineage Module IDs remains unresolved",
+          "lineage Feature IDs remains unresolved"
+        ]
+      },
+      {
+        "story": "pipeline-dataset-publication",
+        "bytes": 8031,
+        "draft": "pass",
+        "ready": "incomplete",
+        "remaining_format_findings": [
+          "lineage Module IDs remains unresolved",
+          "lineage Feature IDs remains unresolved"
+        ]
+      },
+      {
+        "story": "release-qualification",
+        "bytes": 7662,
+        "draft": "pass",
+        "ready": "incomplete",
+        "remaining_format_findings": [
+          "lineage Module IDs remains unresolved",
+          "lineage Feature IDs remains unresolved"
+        ]
+      }
+    ],
+    "semantic_readiness": "incomplete: API resource limits/preparation contract and release-priority review remain open; see authoring-audit.md",
+    "runtime_or_policy_changes": false
+  }
+}

@@ -26,7 +26,8 @@ CHECKPOINT = MODULE_DIR.parents[1] / "agent-factory" / "agent" / "scripts" / "cr
 HELPERS = sorted(IMAGE_DIR.glob("*.py")) + [CHECKPOINT]
 # Shipped onto the guest by crew.pkr.hcl / crew-bootstrap.sh.tftpl (render_template.py is build-side only).
 INSTALLED = ("install_crew.py", "write_enrollment.py", "write_host_certificate.py", "verify_crew_ready.py",
-             "restore_crew_host.py", "checkpoint_crew_host.py", "crew_checkpoint.py")
+             "restore_crew_host.py", "checkpoint_crew_host.py", "crew_checkpoint.py", "seal_image.py",
+             "reconnect_ssh.py", "renew_crew_lease.py")
 
 # A `def` line (or its continuation) carrying `X | None` / `None | X` / `-> X | Y` in annotations.
 PEP604_IN_ANNOTATION = re.compile(r"(?m)^\s*(?:def\s.*|[\w*]+.*,\s*)?\w+\s*:\s*[\w\[\], .]+\s*\|\s*(?:None|[\w\[\]]+)\s*[=,)]|->\s*[\w\[\], .]+\s*\|")
@@ -98,6 +99,32 @@ def test_install_crew_tar_filter_is_available_on_3_9():
         pytest.skip("no CPython 3.9 on this box")
     result = subprocess.run([PYTHON39, "-I", "-c", "import tarfile; print(hasattr(tarfile, 'data_filter'))"], capture_output=True, text=True, check=False)
     assert result.stdout.strip() == "True"
+
+
+def test_ssh_process_pin_works_under_python_3_9():
+    if PYTHON39 is None:
+        pytest.skip("no CPython 3.9 on this box")
+    code = '''import importlib.util, os, signal, subprocess, sys
+spec = importlib.util.spec_from_file_location("reconnect_ssh", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+fd = None
+try:
+    fd = module.open_process(child.pid)
+    module.signal_process(fd, signal.SIGTERM)
+    assert child.wait(timeout=5) == -signal.SIGTERM
+    print("pidfd-ok")
+finally:
+    if fd is not None:
+        os.close(fd)
+    if child.poll() is None:
+        child.terminate()
+        child.wait(timeout=5)
+'''
+    result = subprocess.run([PYTHON39, "-I", "-B", "-c", code, str(IMAGE_DIR / "reconnect_ssh.py")],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0 and result.stdout.strip() == "pidfd-ok", result.stderr
 
 
 def test_the_running_interpreter_is_not_what_the_guest_has():

@@ -17,10 +17,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.agentauth.door_identity import sign_door_identity
 from src.agentauth.envelope import EnvelopeError
-from src.agentauth.knowledge_service import door_config, forward_door
+from src.agentauth.knowledge_service import DoorNotSentError, door_config, forward_door
 from src.knowledge.product_access import require_product_access
 from src.knowledge.schemas import AssetResponse
-from src.knowledge.search_billing import admit_search, finalize_search
+from src.knowledge.search_billing import SearchBudgetUnavailable, admit_search, finalize_search
 from src.shared.identity.product_scope import product_member
 from src.shared.identity.resolver import resolve_asset_owner_id
 from src.shared.identity.workspaces import login_subject_for_user, primary_team_for_workspace
@@ -48,10 +48,20 @@ class KnowledgeSearchRequest(BaseModel):
         return self
 
 
+class KnowledgeSearchPassage(BaseModel):
+    excerpt: str
+    passage_key: str | None = None
+    ingestion_attempt_id: str | None = None
+
+
 class KnowledgeSearchMatch(BaseModel):
     asset: AssetResponse
     excerpt: str
     heading: str
+    # Keep one UI row per source, but retain every admitted passage for answers.
+    passages: list[KnowledgeSearchPassage] = Field(default_factory=list, exclude=True)
+    passage_key: str | None = None
+    ingestion_attempt_id: str | None = None
 
 
 class KnowledgeSearchResponse(BaseModel):
@@ -155,15 +165,19 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
                 body=payload,
             )
             admission.dispatched = True
-            response = await forward_door(
-                "POST",
-                door_url,
-                {
-                    "x-adp-door-identity": assertion,
-                    "content-type": "application/json",
-                },
-                payload,
-            )
+            try:
+                response = await forward_door(
+                    "POST",
+                    door_url,
+                    {
+                        "x-adp-door-identity": assertion,
+                        "content-type": "application/json",
+                    },
+                    payload,
+                )
+            except DoorNotSentError:
+                admission.dispatched = False
+                raise
             result = json.loads(response.body)
             admission.result = result
             finalized = True
@@ -214,10 +228,10 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
                 )
             ).all()
             assets = {str(row.id): row for row in rows}
-            items, seen = [], set()
+            items, by_asset, seen = [], {}, set()
             for hit in hits:
                 row = assets.get(hit.get("asset_id"))
-                if row is None or str(row.ingestion_attempt_id) != hit.get("ingestion_attempt_id") or str(row.id) in seen:
+                if row is None or str(row.ingestion_attempt_id) != hit.get("ingestion_attempt_id"):
                     continue
                 if (hit.get("product_id") or None) != body.product_id or hit.get("tenant_id") != current_user.org_id:
                     continue
@@ -226,6 +240,18 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
                         continue
                 elif hit.get("visibility") != "personal" or hit.get("owner_sub") != identity["x-asset-owner-id"]:
                     continue
+                passage = KnowledgeSearchPassage(
+                    excerpt=str(hit.get("chunk_text") or "")[:1600],
+                    passage_key=hit.get("key") if isinstance(hit.get("key"), str) and len(hit["key"]) <= 2048 else None,
+                    ingestion_attempt_id=str(row.ingestion_attempt_id),
+                )
+                passage_identity = (str(row.id), passage.passage_key)
+                if passage_identity in seen:
+                    continue
+                seen.add(passage_identity)
+                if str(row.id) in by_asset:
+                    by_asset[str(row.id)].passages.append(passage)
+                    continue
                 data = dict(row._mapping)
                 data.pop("ingestion_attempt_id")
                 data["id"] = str(row.id)
@@ -233,15 +259,21 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
                 items.append(
                     KnowledgeSearchMatch(
                         asset=AssetResponse(**data),
-                        excerpt=str(hit.get("chunk_text") or "")[:1600],
+                        excerpt=passage.excerpt,
                         heading=str(hit.get("section_heading") or "")[:200],
+                        passage_key=passage.passage_key,
+                        ingestion_attempt_id=passage.ingestion_attempt_id,
+                        passages=[passage],
                     )
                 )
-                seen.add(str(row.id))
+                by_asset[str(row.id)] = items[-1]
             return KnowledgeSearchResponse(items=items, query=body.query)
+    except SearchBudgetUnavailable:
+        raise
     except HTTPException as exc:
         if exc.status_code < 500:
             raise
+        logger.warning("Knowledge content search dependency unavailable", extra={"dependency_status": exc.status_code})
     except (
         httpx.HTTPError,
         TimeoutError,

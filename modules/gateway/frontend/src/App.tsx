@@ -42,6 +42,7 @@ const DevBox = lazy(() => import('./pages/settings/DevBox')); // Issue #8094
 const DevBoxOpen = lazy(() => import('./pages/settings/DevBoxOpen')); // #8223: the tab that becomes the Crew dashboard
 const AgentChat = lazy(() => import('./pages/AgentChat')); // Issue #97
 const Connections = lazy(() => import('./pages/settings/Connections')); // Issue #465
+const MyTools = lazy(() => import('./pages/settings/MyTools'));
 const SettingsCredentials = lazy(() => import('./pages/settings/SettingsCredentials')); // Issue #562
 const ConnectAws = lazy(() => import('./pages/settings/ConnectAws')); // Issue #562
 const AgentModels = lazy(() => import('./pages/settings/AgentModels')); // Issue #5422
@@ -53,6 +54,7 @@ const IndexingStatus = lazy(() => import('./pages/admin/IndexingStatus')); // Is
 const TenantOrgLinks = lazy(() => import('./pages/admin/TenantOrgLinks')); // Issue #2954
 const AdminOrganizations = lazy(() => import('./pages/admin/Organizations')); // Issue #4841
 const ToolEntitlements = lazy(() => import('./pages/admin/ToolEntitlements'));
+const SmartEndpoint = lazy(() => import('./pages/admin/SmartEndpoint'));
 const AgentActivity = lazy(() => import('./pages/AgentActivity')); // Issue #1457
 const AgentRunDashboard = lazy(() => import('./pages/AgentRunDashboard')); // Issue #3633
 const BudgetSpend = lazy(() => import('./pages/BudgetSpend')); // Issue #4402
@@ -134,9 +136,11 @@ function App() {
               <Route path="/products/:productId/projects/:projectId/agents" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/agents/:service" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/insights" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/superplane" element={<FeatureGate feature="product_profile"><FeatureGate feature="superplane"><ProductOverview /></FeatureGate></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/settings" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/projects" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/knowledge" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/architecture" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/budget" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/flows" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
@@ -163,6 +167,7 @@ function App() {
               {/* The Runtime page folded into the Dev Box page (#8864); the chat header keeps the per-conversation switch. */}
               <Route path="/settings/dev-box" element={<FeatureGate feature="crew_dashboard"><DevBox /></FeatureGate>} /> {/* Issue #8094 */}
               <Route path="/settings/connections" element={<FeatureGate feature="connections"><Connections /></FeatureGate>} /> {/* Issue #465 */}
+              <Route path="/settings/tools" element={<MyTools />} />
               <Route path="/settings/credentials" element={<FeatureGate feature="credentials"><SettingsCredentials /></FeatureGate>} /> {/* Issue #562 */}
               <Route path="/settings/credentials/aws/connect" element={<FeatureGate feature="credentials"><ConnectAws /></FeatureGate>} /> {/* Issue #562 */}
               <Route path="/settings/agent-models" element={<FeatureGate feature="agent_models"><AgentModels /></FeatureGate>} /> {/* Issue #5422 */}
@@ -175,6 +180,7 @@ function App() {
                   button, whose route is platform-admin-only. */}
               <Route path="/admin/organizations" element={<AdminOrganizations />} />
               <Route path="/admin/tools" element={<ToolEntitlements />} />
+              <Route path="/admin/smart-endpoint" element={<AdminGuard><SmartEndpoint /></AdminGuard>} />
               <Route path="/activity" element={<AgentActivity />} /> {/* Issue #1457 */}
               <Route path="/runs" element={<AgentRunDashboard />} /> {/* Issue #3633 */}
               {/* Issue #4402. Reachable by a MEMBER: no permission guard, because the

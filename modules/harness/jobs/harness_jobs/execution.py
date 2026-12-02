@@ -1492,7 +1492,9 @@ class OperationExecutor:
             await self._settle(connection, OperationState.CANCELLED, None)
             return result
 
-    async def settle(self, *, state: OperationState, detail: str | None = None) -> bool:
+    async def settle(
+        self, *, state: OperationState, detail: str | None = None, on_settled=None
+    ) -> bool:
         """Attest whole-workflow completion, with all effects resolved atomically.
 
         Only the trusted workflow driver knows whether every required step ran.
@@ -1503,14 +1505,24 @@ class OperationExecutor:
 
         if state not in TERMINAL_STATES:
             raise ContractViolation("settle requires a terminal state")
+        if on_settled is not None and not callable(on_settled):
+            raise ContractViolation("trusted settlement bookkeeping must be callable")
         async with self._connection() as connection, connection.transaction():
-            return await self._settle(connection, state, detail)
+            return await self._settle(connection, state, detail, on_settled=on_settled)
 
-    async def _settle(self, connection, state, detail):
+    async def _settle(self, connection, state, detail, *, on_settled=None):
+        from .execution_plan import PlanProgress, confirmed_plan_progress
         from .identity import TERMINAL_STATES
 
         if not await lock_lease(connection, self._lease):
             await self._audit(connection, "settle", False)
+            return False
+        if (
+            state is OperationState.SUCCEEDED
+            and await confirmed_plan_progress(connection, self.operation_id)
+            is PlanProgress.RESOLVED_FAILURE
+        ):
+            await self._audit(connection, "settle.failed_plan", False)
             return False
         operation = await connection.fetchrow(
             "SELECT cancel_requested_at IS NOT NULL AS requested, cleanup_required "
@@ -1561,6 +1573,10 @@ class OperationExecutor:
             holder=self._lease.holder,
         ):
             raise ProviderCallRefused("Lease expired before settlement committed")
+        if written and on_settled is not None:
+            # Trusted service callback only; settle is not exposed by worker RPC.
+            # Receipt failure rolls back the operation and lease close together.
+            await on_settled(connection, self._lease, state)
         await self._audit(connection, "settle", written, state.value)
         return written
 

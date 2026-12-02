@@ -1,6 +1,7 @@
 """Nullable Product and story repository projections keep earlier rows intact."""
 
 import importlib.util
+import re
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -44,13 +45,15 @@ def test_postgres_offline_sql_adds_only_nullable_columns_and_nonunique_indexes()
         "--sql",
     )
     assert upgrade.returncode == 0, upgrade.stderr
-    assert "ALTER TABLE orchestration_flows ADD COLUMN product_id VARCHAR(36);" in upgrade.stdout
-    assert "ALTER TABLE orchestration_nodes ADD COLUMN repository_identity VARCHAR(255);" in upgrade.stdout
-    assert "ALTER TABLE orchestration_nodes ADD COLUMN provider_repository_id BIGINT;" in upgrade.stdout
-    assert "ALTER TABLE orchestration_nodes ADD COLUMN repository_connection JSONB;" in upgrade.stdout
+    # Check column DDL, not IS NOT NULL predicates in post-migration grant SQL.
+    assert re.findall(r"^ALTER TABLE\b[^;]*;", upgrade.stdout, re.MULTILINE) == [
+        "ALTER TABLE orchestration_flows ADD COLUMN product_id VARCHAR(36);",
+        "ALTER TABLE orchestration_nodes ADD COLUMN repository_identity VARCHAR(255);",
+        "ALTER TABLE orchestration_nodes ADD COLUMN provider_repository_id BIGINT;",
+        "ALTER TABLE orchestration_nodes ADD COLUMN repository_connection JSONB;",
+    ]
     assert "CREATE INDEX ix_orchestration_nodes_org_repository_issue" in upgrade.stdout
     assert "CREATE UNIQUE INDEX" not in upgrade.stdout
-    assert "NOT NULL" not in upgrade.stdout
 
 
 def test_additive_upgrade_preserves_existing_acceptance_and_attempt_rows():

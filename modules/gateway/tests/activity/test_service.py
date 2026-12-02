@@ -113,7 +113,7 @@ class TestQueryByUser:
         assert first_call_kwargs["IndexName"] == "user-index"
         # Verify the key condition uses user_id as PK and the correct value
         key_expr = first_call_kwargs["KeyConditionExpression"]
-        expr_dict = key_expr.get_expression()
+        expr_dict = key_expr.get_expression()["values"][0].get_expression()
         # values[0] is the Key object, values[1] is the partition key value
         key_obj = expr_dict["values"][0]
         assert key_obj.name == "user_id"
@@ -1292,16 +1292,17 @@ class TestIncludeNonTriggering:
         # Should have a FilterExpression excluding non-triggering statuses
         assert "FilterExpression" in call_kwargs
 
-    def test_include_non_triggering_true_no_exclusion_filter(self, mock_dynamodb_resource, mock_dynamodb_table):
-        """include_non_triggering=True does NOT add the exclusion filter."""
+    def test_include_non_triggering_true_keeps_record_filter(self, mock_dynamodb_resource, mock_dynamodb_table):
+        """Showing non-triggering runs never exposes internal table records."""
         mock_dynamodb_table.query.return_value = {"Items": [], "Count": 0}
 
         service = ActivityService(table_name="test-table", dynamodb_resource=mock_dynamodb_resource)
         service.query_by_user(user_id="user-1", include_non_triggering=True)
 
         call_kwargs = mock_dynamodb_table.query.call_args[1]
-        # No filter expression when showing all and no other filters
-        assert "FilterExpression" not in call_kwargs
+        from src.activity.records import invocation_filter
+
+        assert call_kwargs["FilterExpression"] == invocation_filter()
 
     def test_explicit_status_overrides_exclusion(self, mock_dynamodb_resource, mock_dynamodb_table):
         """Explicit status=no_op returns no_op even with include_non_triggering=False."""
@@ -1369,14 +1370,16 @@ class TestIncludeNonTriggering:
         assert "FilterExpression" in call_kwargs
 
     def test_tenant_query_include_non_triggering_true(self, mock_dynamodb_resource, mock_dynamodb_table):
-        """query_by_tenant with include_non_triggering=True shows all."""
+        """query_by_tenant with include_non_triggering=True retains visibility."""
         mock_dynamodb_table.query.return_value = {"Items": [], "Count": 0}
 
         service = ActivityService(table_name="test-table", dynamodb_resource=mock_dynamodb_resource)
         service.query_by_tenant(tenant_id="org-001", include_non_triggering=True)
 
         call_kwargs = mock_dynamodb_table.query.call_args[1]
-        assert "FilterExpression" not in call_kwargs
+        from src.activity.records import invocation_filter
+
+        assert call_kwargs["FilterExpression"] == invocation_filter()
 
     def test_default_filter_combines_with_channel_filter(self, mock_dynamodb_resource, mock_dynamodb_table):
         """Default exclusion filter AND a channel filter both apply together."""

@@ -34,19 +34,25 @@ def run_guard(script, **env):
 
 def test_executor_uses_existing_narrow_dispatcher_and_environment():
     document = workflow()
-    assert set(document.get("on", document.get(True))) == {"workflow_dispatch"}
+    triggers = document.get("on", document.get(True))
+    assert set(triggers) == {"workflow_dispatch", "workflow_call"}
+    assert triggers["workflow_call"]["inputs"]["coordinated"]["required"] is True
     job = document["jobs"]["build"]
+    assert "inputs.coordinated == true" in job["if"]
+    assert "workflow_dispatch" in job["if"]
     assert job["environment"] == "adp-build-dev"
     assert job["permissions"]["id-token"] == "write"
     steps = job["steps"]
     auth_at = next(
         i
         for i, step in enumerate(steps)
-        if step.get("uses") == "./.github/actions/trusted-build"
+        if step.get("uses") == "./.github/actions/aws-workflow-config"
     )
     assert steps[auth_at]["with"] == {
-        "role_arn": "${{ vars.ADP_BUILD_ROLE_ARN }}",
-        "region": "${{ inputs.region }}",
+        "profile": "superplane-build",
+        "environment": "dev",
+        "region": "${{ inputs.region || 'us-east-1' }}",
+        "account_id": "${{ inputs.account_id }}",
     }
     checkout_at = next(
         i for i, step in enumerate(steps) if "actions/checkout@" in step.get("uses", "")

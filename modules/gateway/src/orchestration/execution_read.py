@@ -308,6 +308,7 @@ class ActionView:
     created_at: datetime | None
     observed_at: datetime | None
     evidence_summary: dict | None = None
+    dispatch_correlation_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -453,6 +454,15 @@ def _action_view(row: OrchestrationAction) -> ActionView | None:
         receipt_ref=_safe_ref(row.receipt_ref),
         created_at=_as_aware(row.created_at),
         observed_at=_as_aware(row.observed_at),
+        dispatch_correlation_sha256=(
+            sha256(row.detail["correlation"].encode()).hexdigest()
+            if row.kind == "delivery_workflow_dispatch"
+            and isinstance(row.detail, dict)
+            and isinstance(row.detail.get("correlation"), str)
+            and row.detail["correlation"]
+            and len(row.detail["correlation"]) <= 128
+            else None
+        ),
         evidence_summary=(
             bounded_merge_summary(row.detail)
             if row.kind == "merge_eligibility"

@@ -72,8 +72,12 @@ variable "observation_runtime" {
     core_api_stage          = string
     core_role_arn           = string
     assertion_key_arn       = optional(string)
-    registry_table          = string
-    tenant_id               = string
+    reconciliation = optional(object({
+      role_arn = string
+      key_arn  = string
+    }))
+    registry_table = string
+    tenant_id      = string
     release = optional(object({
       contract_version   = string
       source_revision    = string

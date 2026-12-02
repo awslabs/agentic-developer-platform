@@ -18,7 +18,10 @@
 #   host/gh, host/git-credential-adp, host/adp-github-token
 #                          `gh`/`git` as the owner through the loopback adapter (#8555)
 #   host/gh-cli/gh         the pinned GitHub CLI release binary the wrapper execs
+#   host/glab              the pinned GitLab CLI release binary (#9913); adp_gitlab_auth.py
+#                          drives its native OAuth, so no wrapper is needed
 #   host/adp/adp + *.py    the owner-bound ADP CLI and MCP shim, run by venv/bin/python3
+#                          (adp-gitlab.py + adp_gitlab_auth.py are among the *.py helpers)
 #   host/adp/adp-skills.tar.gz + skills/  verified shared skills archive and installed source
 #   models/*.gguf          the pinned embedding model
 # The archive is written deterministically by scripts/crew_bundle.py (sorted
@@ -96,7 +99,8 @@ done
 source "$PINS_FILE"
 for pin in CREW_VERSION KIROCREW_WHEEL_URL KIROCREW_WHEEL_SHA256 AWSCLI_VERSION EMBEDDING_MODEL_URL EMBEDDING_MODEL_SHA256 \
            EMBEDDING_MODEL_FILE NODE_VERSION NODE_TARBALL_URL NODE_TARBALL_SHA256 PYTHON_VERSION PYTHON_TARBALL_URL \
-           PYTHON_TARBALL_SHA256 GH_VERSION GH_TARBALL_URL GH_TARBALL_SHA256 CLIENTS_DIR AGENT_DIR INSTALL_PREFIX; do
+           PYTHON_TARBALL_SHA256 GH_VERSION GH_TARBALL_URL GH_TARBALL_SHA256 GLAB_VERSION GLAB_TARBALL_URL GLAB_TARBALL_SHA256 \
+           CLIENTS_DIR AGENT_DIR INSTALL_PREFIX; do
   [ -n "${!pin:-}" ] || usage_error "$pin is not pinned in $PINS_FILE"
 done
 
@@ -165,7 +169,10 @@ if [ "$MODE" = codebuild ]; then
   PROJECT=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/image-builder-project" --query Parameter.Value --output text 2>/dev/null || true)
   [ -n "$PROJECT" ] && [ "$PROJECT" != "None" ] && [ "$PROJECT" != " " ] \
     || usage_error "no image builder project in ${SSM_PREFIX}/image-builder-project; apply modules/user-services/dev-box/infra/platform first"
-  OVERRIDES=("name=BUNDLE_REVISION,value=${REVISION},type=PLAINTEXT" "name=SOURCE_DATE_EPOCH,value=${SOURCE_DATE_EPOCH},type=PLAINTEXT")
+  GUEST_SOURCE_SHA256=$(python3 "$SCRIPT_DIR/image_source.py" fingerprint --root "$REPO_ROOT" --source "$SOURCE_REVISION") \
+    || fail "cannot fingerprint the committed guest build inputs"
+  OVERRIDES=("name=BUNDLE_REVISION,value=${REVISION},type=PLAINTEXT" "name=SOURCE_DATE_EPOCH,value=${SOURCE_DATE_EPOCH},type=PLAINTEXT"
+    "name=ADP_DEV_BOX_GUEST_SOURCE_SHA256,value=${GUEST_SOURCE_SHA256},type=PLAINTEXT")
   # The project is sized for Packer (BUILD_GENERAL1_SMALL, 3 GB); two npm ci runs
   # plus pip need more headroom, so this build alone asks for MEDIUM (7 GB).
   COMPUTE_TYPE="${ADP_CREW_BUNDLE_COMPUTE_TYPE:-BUILD_GENERAL1_MEDIUM}"
@@ -176,7 +183,7 @@ if [ "$MODE" = codebuild ]; then
     exit 0
   fi
   CODEBUILD_BUILDSPEC_OVERRIDE="modules/user-services/dev-box/image/bundle-buildspec.yml" CODEBUILD_COMPUTE_TYPE_OVERRIDE="$COMPUTE_TYPE" \
-    STATE_BUCKET="$STATE_BUCKET" AWS_REGION="$AWS_REGION" SOURCE_SHA="$SOURCE_REVISION" \
+    ADP_RELEASE_BUILD=true STATE_BUCKET="$STATE_BUCKET" AWS_REGION="$AWS_REGION" SOURCE_SHA="$SOURCE_REVISION" \
     bash "$REPO_ROOT/platform/scripts/codebuild-run.sh" "$PROJECT" "${OVERRIDES[@]}" || exit 1
   PUBLISHED_REVISION=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/crew-bundle-revision" --query Parameter.Value --output text 2>/dev/null || true)
   [ "$PUBLISHED_REVISION" = "$REVISION" ] || fail "the build finished but ${SSM_PREFIX}/crew-bundle-revision holds '${PUBLISHED_REVISION}', not ${REVISION}"
@@ -278,11 +285,9 @@ done
 # own interpreter (venv/bin/python3) with the siblings it imports. Kiro Crew and Claude Code on
 # the box reach ADP tools through it and the loopback model adapter; no `adp login` on the box.
 mkdir -p "$STAGE/host/adp"
-for helper in adp-mcp.py adp_common.py adp_deployments.py adp_native_test.py adp_native_credential_handoff.py \
-  adp-flow.py adp-product.py adp-github.py adp_skills.py; do
-  install -m 0644 "$REPO_ROOT/modules/gateway/cli/$helper" "$STAGE/host/adp/$helper"
-done
-install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"
+# Use the same inventory as the laptop installer/update. A hand-picked subset left
+# ordinary guest commands such as `adp tools status --access` without their helper.
+python3 "$HELPER" stage-cli --source "$REPO_ROOT/modules/gateway/cli" --destination "$STAGE/host/adp"
 bash "$REPO_ROOT/modules/gateway/scripts/build-skills-archive.sh" --build \
   "$REPO_ROOT/modules/agent-factory/skills" "$WORK_DIR" "$REPO_ROOT/modules/gateway/cli/adp"
 install -m 0644 "$WORK_DIR/adp-skills.tar.gz" "$STAGE/host/adp/adp-skills.tar.gz"
@@ -292,7 +297,7 @@ tar -xzf "$STAGE/host/adp/adp-skills.tar.gz" -C "$STAGE/host/adp/skills" --trans
 # owner shell, so the wrapper shadows /usr/bin/gh; the credential helper is wired system-wide by
 # the image (prepare_shell.sh). Both fetch the token from the loopback adapter per call.
 install -m 0755 "$REPO_ROOT/modules/agent-factory/agent-worker-image/adp_cred/devbox.py" "$STAGE/host/adp-cred"
-for helper in adp-github-token gh git-credential-adp; do
+for helper in adp-github-token gh git-credential-adp adp-work-activity claude codex; do
   install -m 0755 "$REPO_ROOT/$AGENT_DIR/host/$helper" "$STAGE/host/$helper"
 done
 # The real GitHub CLI the wrapper execs (host/gh-cli/gh): the build instance cannot reach
@@ -303,6 +308,15 @@ tar -xzf "$DOWNLOADS/gh_${GH_VERSION}_linux_amd64.tar.gz" -C "$STAGE/host/gh-cli
 [ -x "$STAGE/host/gh-cli/gh" ] || fail "the gh tarball does not contain bin/gh"
 chmod 0755 "$STAGE/host/gh-cli/gh"
 rm -f "$DOWNLOADS/gh_${GH_VERSION}_linux_amd64.tar.gz"
+# The real GitLab CLI (host/glab): adp_gitlab_auth.py drives its native `glab auth`/`glab config`
+# subcommands directly (no wrapper, unlike gh), so it ships on PATH as host/glab. The build
+# instance cannot reach gitlab.com's package repositories, so the pinned release binary ships
+# in the bundle (#9913).
+fetch "$GLAB_TARBALL_URL" "$GLAB_TARBALL_SHA256" "$DOWNLOADS/glab_${GLAB_VERSION}_linux_amd64.tar.gz"
+tar -xzf "$DOWNLOADS/glab_${GLAB_VERSION}_linux_amd64.tar.gz" -C "$STAGE/host" --strip-components=1 bin/glab
+[ -x "$STAGE/host/glab" ] || fail "the glab tarball does not contain bin/glab"
+chmod 0755 "$STAGE/host/glab"
+rm -f "$DOWNLOADS/glab_${GLAB_VERSION}_linux_amd64.tar.gz"
 # The agent's node_modules (~0.5 GB) and the Node distribution are build-time
 # only; free the scratch before the model lands so nothing is kept twice.
 rm -rf "$WORK_DIR/agent" "$WORK_DIR/node"

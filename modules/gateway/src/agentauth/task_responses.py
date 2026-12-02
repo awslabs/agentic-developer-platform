@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import httpx
 from starlette.concurrency import run_in_threadpool
 
-from src.agentauth.task_responses_contract import TaskResponsesRequest, TaskResponsesResult
+from src.agentauth.task_responses_profiles import responses_profile
 from src.budget.pricing_decisions import price_completed_usage
 from src.orchestration.responses_quotes import OpenAIResponsesQuoteAdapter
 from src.proxy.bedrock_enforcement import RoutingDecision
@@ -18,15 +18,13 @@ from src.shared.config import get_settings
 from src.tasks.store import TaskStoreError
 
 
-async def invoke_task_responses(db, *, identity, binding, target, request, operation_id):
+async def invoke_task_responses(db, *, identity, binding, target, request, operation_id, before_send=None):
     # Do not use create_response: it independently settles proxy requests. This
     # caller must settle exactly once through the durable TaskModel operation.
-    from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
-    from src.agentauth.task_responses_tools_contract import TaskToolsResponsesRequest, TaskToolsResponsesResult
     from src.proxy.routes import get_mantle_service
 
-    tool_profile = binding.get("request_shape_version") == TASK_RESPONSES_TOOLS_REQUEST_SHAPE
-    (TaskToolsResponsesRequest if tool_profile else TaskResponsesRequest).model_validate(request)
+    profile = responses_profile(binding.get("request_shape_version"))
+    profile.request.model_validate(request)
     service = get_mantle_service()
     credentials = None
     if not target.is_platform:
@@ -54,6 +52,8 @@ async def invoke_task_responses(db, *, identity, binding, target, request, opera
     headers = await run_in_threadpool(service._headers, body, routed)
     # No retries or redirects: unknown provider outcomes retain the Task hold.
     async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5), follow_redirects=False, trust_env=False) as client:
+        if before_send is not None:
+            before_send()
         async with client.stream("POST", routed.upstream_url, content=body, headers=headers) as response:
             if response.status_code != 200:
                 raise TaskStoreError("task Responses provider did not confirm completion")
@@ -72,16 +72,17 @@ async def invoke_task_responses(db, *, identity, binding, target, request, opera
         raise TaskStoreError("task Responses usage unavailable or exceeded bound")
     if "total_tokens" in usage and (type(usage["total_tokens"]) is not int or usage["total_tokens"] != trusted.input_tokens + trusted.output_tokens):
         raise TaskStoreError("task Responses total usage inconsistent")
-    from src.agentauth.task_responses_contract import normalize_provider_result
+    from src.agentauth.task_responses_contract import normalize_provider_result, token_limit_result
+    from src.tasks.records import payload_digest
 
     # Keep only the output contract. Provider metadata is consumed for pricing;
     # it must not become a new instruction, credential or tool in the SDK child.
-    result = (
-        (TaskToolsResponsesResult if tool_profile else TaskResponsesResult)
-        .model_validate(normalize_provider_result(document))
-        .model_dump(exclude_none=True)
-    )
-    if tool_profile:
+    try:
+        incomplete = token_limit_result(document, requested_max=request["max_output_tokens"])
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise TaskStoreError("task Responses token-limit outcome is unconfirmed") from exc
+    result = incomplete or profile.result.model_validate(normalize_provider_result(document)).model_dump(exclude_none=True)
+    if profile.tools:
         names = {tool["name"] for tool in request["tools"][0]["tools"]}
         prior_ids = (
             {item["call_id"] for item in request["input"] if item.get("type") == "function_call"} if isinstance(request["input"], list) else set()
@@ -101,9 +102,10 @@ async def invoke_task_responses(db, *, identity, binding, target, request, opera
     )
     return {
         "content": [],
-        "stop_reason": "completed",
+        "stop_reason": "max_output_tokens" if incomplete else "completed",
         "responses_response": result,
         "usage": result["usage"],
         "price": decision,
         "provider_request_id": provider_id,
+        **({"discarded_response_sha256": payload_digest(document)} if incomplete else {}),
     }

@@ -188,7 +188,14 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
     require(flow.state in {"pending", "running"} and not flow.execution_paused and flow.archived_at is None)
     require(policy.org_id == node.org_id and policy.expires_at > datetime.now(UTC))
     require({Action.OPERATE, Action.DEPLOY} <= set(policy.allowed_actions) and not {Action.OPERATE, Action.DEPLOY}.intersection(policy.human_gates))
-    require((report.terminal_receipt or {}).get("outcome") == "complete" and (report.terminal_receipt or {}).get("run_id") == report.run_id)
+    terminal = report.terminal_receipt or {}
+    if terminal.get("outcome") != "complete" or terminal.get("run_id") != report.run_id:
+        from .lost_operations_worker import settled_lost_worker
+
+        # The results pass can prove that a worker exited without a report.
+        # Reuse that exact assignment/claim evidence; the provider checks below
+        # still prove the external failure and never grant runtime acceptance.
+        require(await settled_lost_worker(session, node=node, execution=execution, report=report, attempt=node.attempts), "worker_exit_unverified")
     await session.get(OrchestrationExecution, execution.id, with_for_update=True, populate_existing=True)
     actions = (
         await session.scalars(
@@ -235,7 +242,10 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
         entry.workflow.path == recorded.get("workflow") == ".github/workflows/" + saved["workflow"]
         and entry.workflow.definition_revision == recorded.get("manifest_definition_revision")
     )
-    pins = await accepted_release_pins(session, node=node, execution=execution, contract=contract, report=report)
+    # Settle the effect that was actually reserved. A subsequent repair moves
+    # future release pins forward, but does not rewrite this dispatch's identity.
+    require(isinstance(action.created_at, datetime), "dispatch_time_unverified")
+    pins = await accepted_release_pins(session, node=node, execution=execution, contract=contract, report=report, before=action.created_at)
     require(
         pins is not None
         and pins

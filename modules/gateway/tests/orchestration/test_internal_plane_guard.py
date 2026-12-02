@@ -105,9 +105,20 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/l5/credential-session", "POST"),
     ("/internal/v1/l5/knowledge-publication-session", "POST"),
     ("/internal/v1/l5/contribution-authority", "POST"),
+    # CloudWatch admission verifies current Product, alarm, delegation and
+    # feature budget; it writes only L5 event/run records and queue work.
+    # It cannot read, approve or advance orchestration release-promotion state.
+    ("/internal/v1/l5/devops/alarm-admissions", "POST"),
     ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
     ("/internal/v1/l5/transform/schedule-admissions", "POST"),
+    # Verify a leased operator candidate and capture its permitted source only;
+    # neither route changes binding qualification or orchestration promotion.
+    ("/internal/v1/l5/transform/qualification-authority", "POST"),
+    ("/internal/v1/l5/transform/qualification-source", "POST"),
     ("/internal/v1/l5/security/schedule-admissions", "POST"),
+    # Current Product consent, billing scope and run budget only; the FinOps
+    # schedule path has no orchestration promotion model or state access.
+    ("/internal/v1/l5/finops/schedule-admissions", "POST"),
     # Captures a scoped setup document; it has no promotion-state mutation.
     ("/internal/v1/l5/security/setup-document", "POST"),
     ("/internal/v1/context/l5-contributions", "POST"),
@@ -146,6 +157,7 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/insights/l5-wa-contributions/{contribution_id}", "GET"),
     ("/internal/v1/insights/l5-wa-contributions/{contribution_id}/projection", "GET"),
     ("/internal/v1/insights/l5-wa-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/insights/usage-export", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/revisions/{revision}", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/changes", "GET"),
@@ -174,6 +186,8 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/credential-delivery/preflight", "POST"),
     ("/internal/v1/controller-execution/authority", "POST"),
     ("/internal/v1/controller-execution/current-identity", "POST"),
+    ("/internal/v1/controller-execution/serving-result", "POST"),
+    ("/internal/v1/controller-execution/issue-admission", "POST"),
     ("/internal/v1/controller-execution/current-identity/readiness", "POST"),
     ("/internal/v1/controller-execution/provider-session", "POST"),
     ("/internal/v1/controller-execution/provider-preflight", "POST"),
@@ -534,6 +548,9 @@ class TestOrchestrationRouterIsOperatorPlane:
             # node and edge rows, so it is promotion activity of the strongest
             # kind — PLAN_APPROVE and nothing weaker.
             ("/orchestration/flows", "POST"): "Permission.PLAN_APPROVE",
+            # Observation is read-only; enabling paid supervision requires flow control.
+            ("/orchestration/flows/{flow_id}/supervisor", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/supervisor", "PUT"): "Permission.PLAN_APPROVE",
             # Issue #4869: the flows list — the engine's entry point in the UI.
             # Same path as the POST above, deliberately weaker permission, and the
             # two must not be confused for each other. This handler reads
@@ -579,6 +596,8 @@ class TestOrchestrationRouterIsOperatorPlane:
             # sibling guard exists to stop.
             ("/orchestration/flows/{flow_id}", "GET"): "Permission.USAGE_READ",
             ("/orchestration/flows/{flow_id}/activity", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/human-decisions", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/nodes/{node_id}/operations-fixture-evidence", "GET"): "Permission.USAGE_READ",
             # Story elapsed time, dispatch counts and state transitions only;
             # no approval identities, reason text or plan content are exposed.
             ("/orchestration/flows/{flow_id}/timeline", "GET"): "Permission.USAGE_READ",
@@ -615,6 +634,8 @@ class TestOrchestrationRouterIsOperatorPlane:
             # explicit plan approval and an authenticated human session.
             ("/orchestration/flows/{flow_id}/build-completion/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/build-completion/accept", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/devlake-completion/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/devlake-completion/close", "POST"): "Permission.PLAN_APPROVE",
             # External completion requires plan authority and a live human
             # session, preserving worker failure and recording attributed evidence.
             ("/orchestration/flows/{flow_id}/external-completion/preview", "POST"): "Permission.PLAN_APPROVE",
@@ -636,6 +657,11 @@ class TestOrchestrationRouterIsOperatorPlane:
             ("/orchestration/flows/{flow_id}/continuation/accept", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/evaluation/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/evaluation/accept", "POST"): "Permission.PLAN_APPROVE",
+            # Scoped manual reviews retain approval records, but grant no
+            # execution authority and cannot replace node-completion evidence.
+            ("/orchestration/flows/{flow_id}/evidence-reviews/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/evidence-reviews/accept", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/evidence-reviews/{decision_id}", "GET"): "Permission.PLAN_APPROVE",
             # Human owner exceptions use the same approval boundary; never internal routes.
             ("/orchestration/flows/{flow_id}/evaluation-waiver/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/evaluation-waiver/accept", "POST"): "Permission.PLAN_APPROVE",
@@ -648,6 +674,8 @@ class TestOrchestrationRouterIsOperatorPlane:
             # platform administration, budget update and authenticated humanity.
             ("/orchestration/flows/{flow_id}/budget/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/budget/accept", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/budget/writeoff/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/budget/writeoff/accept", "POST"): "Permission.PLAN_APPROVE",
             # Live worker limits change execution authority and require plan approval.
             ("/orchestration/flows/{flow_id}/concurrency/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/concurrency/accept", "POST"): "Permission.PLAN_APPROVE",
@@ -939,6 +967,9 @@ class TestOrchestrationRouterIsOperatorPlane:
         from src.orchestration.intake_routes import router as intake_router
 
         expected_permissions = {
+            # GET — discover the caller's tenant/Product-scoped repositories for
+            # an inert planning draft. This neither registers nor accepts a plan.
+            "/orchestration/intake/gitlab-repositories": "Permission.PLAN_DRAFT",
             # POST — starting a planning conversation. PLAN_DRAFT, matching draft
             # registration, because refining an intent IS authoring: it produces the
             # document a human is later asked to approve.

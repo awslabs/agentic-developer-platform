@@ -14,6 +14,7 @@ import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
 import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
 import { writeCrewHomeCodexConfig, type CrewCodexSettings } from './crew-home-codex-config';
 import { writeCrewHomeGuidance, type CrewGuidanceSettings } from './crew-home-guidance';
+import { setupCrewHomeGitLab } from './crew-home-gitlab';
 
 const modelConfigSchema = z.object({
   run_id: z.string().uuid(), lease_generation: z.number().int().positive(),
@@ -165,6 +166,7 @@ export async function startCrewHostModel(options: {
   seedSkills?: (home: string) => Promise<void>;
   codexConfig?: (home: string, settings: CrewCodexSettings) => Promise<unknown>;
   guidance?: (home: string, settings: CrewGuidanceSettings) => Promise<unknown>;
+  gitlabSetup?: (environment: NodeJS.ProcessEnv, report: (line: string) => void) => Promise<unknown>;
   refreshAws?: (environment: NodeJS.ProcessEnv) => Promise<void>;
   report?: (line: string) => void;
 } = {}) {
@@ -253,7 +255,7 @@ export async function startCrewHostModel(options: {
       PATH: `/opt/adp/crew/current/host:${CREW_HOST_ADP_DIR}:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin`,
       ADP_CREW_TOOLS_URL: adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: adapter.secret, ADP_CREW_RUN_ID: initial.runId,
       CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
-      CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
+      CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/host/claude',
       ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: initial.modelId,
       // #9628: the Codex provider written into ~/.codex/config.toml names this variable (env_key).
       OPENAI_API_KEY: adapter.secret,
@@ -261,6 +263,16 @@ export async function startCrewHostModel(options: {
       ANTHROPIC_DEFAULT_HAIKU_MODEL: CREW_MODEL_FAMILY_DEFAULTS.haiku,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1',
     };
+    // #9955: a dashboard session uses GitLab as this user in this home; the owner shell's
+    // once-per-login `adp gitlab setup` never reaches it, so that home had no GitLab
+    // credential and a session told the owner to run a command they had already run. Same
+    // environment Kiro Crew gets below, so no new secret and no new privilege. Started here
+    // and awaited after Kiro Crew is spawned: minting is two HTTPS round trips and must not
+    // delay the dashboard mint. Advisory like the skills, the Codex provider and the guidance.
+    const gitlab = Promise.resolve()
+      .then(() => (options.gitlabSetup ?? setupCrewHomeGitLab)(environment, report))
+      .catch((error: unknown) => report(JSON.stringify({ event: 'crew_home_gitlab_unavailable',
+        message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })));
     let syncingAws = false;
     const refreshAws = async () => {
       if (syncingAws || hostCancellation.signal.aborted) return;
@@ -288,6 +300,7 @@ export async function startCrewHostModel(options: {
       args,
       { cwd: '/mnt/crew', env: environment, stdio: 'ignore' });
     await probe;
+    await gitlab;
     let closed = false;
     return { child, adapter, close: async () => {
       if (closed) return;

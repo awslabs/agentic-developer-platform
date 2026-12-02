@@ -90,7 +90,9 @@ class BedrockDestinationRegistry(Base):
     # audit-column contract), not ``TokenContext.user_id`` — that is a Cognito sub
     # on the ordinary JWT path, and persisting it raw mixes two id namespaces in
     # one audit column.
-    registered_by_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Installer-created probe destinations have no human actor. Their immutable
+    # preparation audit records the verified operator principal and source.
+    registered_by_user_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 

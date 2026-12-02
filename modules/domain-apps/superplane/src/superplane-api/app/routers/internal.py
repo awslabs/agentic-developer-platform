@@ -93,6 +93,11 @@ async def update_cluster_resources(
             detail=f"Cluster {cluster_id} not found",
         )
 
+    from app.services.external_ownership import is_external_cluster
+
+    if is_external_cluster(cluster):
+        raise HTTPException(409, "Externally managed cluster cannot receive bootstrap resources")
+
     # Merge new resource data into existing state
     existing_state = {}
     if cluster.actual_state_json:

@@ -6,18 +6,20 @@ from types import SimpleNamespace
 import pytest
 
 from tests.e2e.cli_uplift.test_product_handoffs import FakeRequest, receipt
-from tests.e2e.new_ui.test_product_handoffs import browser_admin_resume
 from tests.e2e.product_onboarding.test_product_handoffs import Browser, owned_fixture
+from tests.e2e.product_onboarding.test_product_handoffs import workspace_navigation as workspace_navigation
 from tests.e2e.product_onboarding import test_v08
 
 SOURCE = "a" * 40
 REQUIREMENTS = "b" * 40
 
 
-def make_run():
+def make_run(handoff=None):
     fixture = owned_fixture()
     fixture.update(owned_fixture=True, source_revision=SOURCE, frontend_release={},
                    evidence_context={"deployment": {"observed": {"product_onboarding_enabled": True}}})
+    if handoff is not None:
+        fixture["handoff_request"] = handoff
     request = FakeRequest(fixture)
     original_get = request.get
 
@@ -39,8 +41,9 @@ def make_run():
     return run, cleanups
 
 
-def test_live_selector_exercises_browser_driver_and_requires_cleanup(monkeypatch):
-    run, cleanups = make_run()
+@pytest.mark.parametrize("handoff", [None, {"target": "aws_connection", "action": "connect"}])
+def test_live_selector_exercises_browser_driver_and_requires_cleanup(monkeypatch, handoff):
+    run, cleanups = make_run(handoff)
     monkeypatch.setattr(test_v08, "check_served_assets", lambda *_args: None)
     assert test_v08.run_admin_handoff(run, SOURCE, REQUIREMENTS)["result"]["callback_receipt"]["sequence"] == 1
     assert cleanups == [1]

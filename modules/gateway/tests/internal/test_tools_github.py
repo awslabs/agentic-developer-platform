@@ -122,6 +122,7 @@ async def test_get_user_accepts_legacy_and_app_bindings_without_returning_provid
         "expires_at": 3000000000,
     }
     monkeypatch.setattr(github_oauth, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", github_app_id="123"))
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=lambda: ("123", "fixture-key")))
     monkeypatch.setattr(tools_github, "verify_facade", AsyncMock(return_value=claim))
     monkeypatch.setattr(tools_github, "check_policy", AsyncMock())
     monkeypatch.setattr(tools_github, "check_fresh", lambda claims: None)

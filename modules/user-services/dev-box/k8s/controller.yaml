@@ -57,6 +57,7 @@ spec:
         cloudwatch.aws.amazon.com/auto-annotate-java: "false"
         instrumentation.opentelemetry.io/inject-java: "false"
         adp.aws-e.io/release-manifest-sha256: "__RELEASE_SHA256__"
+        adp.aws-e.io/dev-box-config-sha256: "__DEV_BOX_CONFIG_SHA256__"
         adp.aws-e.io/source-revision: "__SOURCE_REVISION__"
     spec:
       serviceAccountName: __SERVICE_ACCOUNT__

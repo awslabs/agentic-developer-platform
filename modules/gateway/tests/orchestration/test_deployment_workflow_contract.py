@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -26,6 +27,59 @@ def test_context_retains_explicit_foundation_selector(evidence):
 
 def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+
+
+def test_deployment_controls_load_workflow_revision_with_a_different_checkout(tmp_path):
+    repository = tmp_path / "repository"
+    repository.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.test", *args],
+            cwd=repository,
+            text=True,
+            stderr=subprocess.PIPE,
+        ).strip()
+
+    git("init")
+    git("remote", "add", "origin", str(repository))
+    helper_path = "modules/gateway/scripts/prepare-gateway-control.sh"
+    helper = (ROOT / helper_path).read_text()
+    controls = re.findall(
+        r'git show "\$ADP_WORKFLOW_REVISION:([^"]+)" > "\$RUNNER_TEMP/adp-gateway-control/([^"]+)"',
+        helper,
+    )
+    assert len(controls) == 15
+    assert ("modules/gateway/scripts/live-explanation-config.py", "live-explanation-config.py") in controls
+    for source, _ in controls:
+        path = repository / source
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"workflow control: {source}\n")
+    (repository / helper_path).write_text(helper)
+    git("add", ".")
+    git("commit", "-m", "workflow definition")
+    definition = git("rev-parse", "HEAD")
+    for source, _ in controls:
+        (repository / source).write_text("untrusted candidate control\n")
+    (repository / helper_path).write_text("exit 99\n")
+    git("add", ".")
+    git("commit", "-m", "different selected source")
+    selected = git("rev-parse", "HEAD")
+
+    steps = workflow("gateway-deploy.yml")["jobs"]["deploy-backend"]["steps"]
+    loader = next(step for step in steps if step.get("name") == "Load maintained deployment guards")
+    runner_temp = tmp_path / "runner"
+    subprocess.run(
+        ["bash", "-c", loader["run"]],
+        cwd=repository,
+        env={**os.environ, "ADP_WORKFLOW_REVISION": definition, "GITHUB_SHA": selected, "RUNNER_TEMP": str(runner_temp)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for source, destination in controls:
+        assert (runner_temp / "adp-gateway-control" / destination).read_text() == f"workflow control: {source}\n"
+    assert git("rev-parse", "HEAD") == selected
 
 
 TOOLS_PLATFORM_GUARD = "Verify source belongs to reviewed main history"
@@ -649,8 +703,12 @@ def test_deployment_control_comes_from_definition_and_receipt_follows_verificati
     steps = backend["steps"]
     control = next(s for s in steps if s.get("name") == "Load maintained deployment guards")
     assert control["env"]["ADP_WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
-    assert 'git show "$ADP_WORKFLOW_REVISION:scripts/check-assistant-deploy-boundary.sh"' in control["run"]
-    assert 'git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/gateway-deployment-receipt.py"' in control["run"]
+    stage = 'git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/prepare-gateway-control.sh"'
+    invoke = 'bash "$RUNNER_TEMP/adp-gateway-control/prepare.sh"'
+    assert control["run"].index("git merge-base --is-ancestor") < control["run"].index(stage) < control["run"].index(invoke)
+    staging = (ROOT / "modules/gateway/scripts/prepare-gateway-control.sh").read_text()
+    assert 'git show "$ADP_WORKFLOW_REVISION:scripts/check-assistant-deploy-boundary.sh"' in staging
+    assert 'git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/gateway-deployment-receipt.py"' in staging
     assert 'git merge-base --is-ancestor "$ADP_WORKFLOW_REVISION" "$GITHUB_SHA"' in control["run"]
     receipt = next(s for s in steps if s.get("name") == "Publish successful Gateway source receipt")
     assert steps[-1] == receipt

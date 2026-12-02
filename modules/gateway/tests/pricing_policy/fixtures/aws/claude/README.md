@@ -34,3 +34,23 @@ markups from the same AWS pricing page, retrieved on 7 October 2026. Their
 complete headers explicitly label long-context rates per one million tokens.
 They exercise exclusion from the flat-context refresh: their prices must never
 replace flat-context rates, and unknown headers must still reject publication.
+
+## Removed legacy widget rows — 25 November 2026
+
+`legacy-removed-widgets-20261125.html` preserves the two exact ordinary Claude
+widget markups from the current AWS pricing page. The page no longer lists
+Claude 3 Haiku, Claude 3.5 Haiku or Claude Sonnet 4. The current USD map still
+publishes their prices under the same 184 region/token/SKU identities as the
+September evidence; these cover 99 retained variants and 258 referenced price
+dimensions. `legacy-current-token-map-20261125.json` preserves those entries
+and the complete publication manifest. Full-source and minimized-fixture hashes
+are recorded in `legacy-source-manifest-20261125.json`.
+
+`pricing_policy/claude_archived_bindings.py` freezes only the audited meaning
+of these three rows: model, scope, units, token positions and exact region SKU
+codes. It contains no prices. If a row is absent from the live widget, refresh
+can join those reviewed bindings to **current** AWS map amounts. A changed SKU
+rejects publication; an absent price or cache dimension retains its old row
+and verification time. Provenance includes both live documents and the archived
+contract. A present widget always supplies its current semantics instead.
+This pricing evidence does not claim an EOL model can still serve requests.

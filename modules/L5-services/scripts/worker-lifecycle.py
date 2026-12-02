@@ -253,7 +253,7 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         for consumer in (["context"] if service == "security" else ["context", "insights"])
         for method, suffix in (("POST", ""), ("POST", "/*/invalidate"), ("GET", "/*"))
     ]
-    if service in {"well_architected", "transform", "security"}:
+    if service in {"well_architected", "transform", "security", "finops"}:
         repair_contributions.append(f"{gateway_api}/*/POST/internal/v1/l5/{service.replace('_', '-')}/schedule-admissions")
     archive_arn = f"arn:aws:s3:::{bucket}/l5/{service}/work/*"
     network_actions = [
@@ -345,7 +345,7 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
     return {"roles": roles, "queues": queues}
 
 def auxiliary_names(environment, service):
-    return tuple(f"adp-{environment}-l5-devops-{kind}" for kind in ("native", "readback")) if service == "devops" else ()
+    return tuple(f"adp-{environment}-l5-devops-{kind}" for kind in ("native", "readback", "alarms")) if service == "devops" else ()
 
 
 def auxiliary_state(names, primary, account):
@@ -385,6 +385,10 @@ def auxiliary_state(names, primary, account):
             {"Effect": "Deny", "Action": network, "Resource": "*",
              "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": arn}}},
         ]}
+        if name.endswith("-alarms"):
+            expected["Statement"][3]["Resource"] = f"arn:aws:execute-api:{region}:{account}:{gateway_id}/*/POST/internal/v1/l5/devops/alarm-admissions"
+            expected["Statement"].append({"Effect": "Allow", "Action": ["sqs:SendMessage"],
+                "Resource": f"arn:aws:sqs:{region}:{account}:{name}-failures"})
         if aws("iam", "get-role-policy", "--role-name", name, "--policy-name", name).get("PolicyDocument") != expected:
             raise ValueError("DevOps event policy differs from its reviewed module")
         rule = aws("events", "describe-rule", "--name", name)
@@ -497,16 +501,24 @@ def receipt_state(observed):
 
 def verify_runtime(worker, repair, service, auxiliary=()):
     """Load every installed entrypoint without admitting work or provider effects."""
+    repair_configuration = aws("lambda", "get-function-configuration", "--function-name", repair)
+    repair_environment = repair_configuration.get("Environment", {}).get("Variables", {})
     with tempfile.TemporaryDirectory() as temporary:
         for function in (worker, repair, *auxiliary):
+            expected = {"service_id": service}
+            if function == repair and repair_environment.get("L5_CONSUMER_QUALIFICATION_CASES"):
+                # Only recovery advertises this versioned capability. Keep this
+                # deployment script dependency-free; real-handler tests pin parity.
+                expected["consumer_fixture_protocol"] = "l5-consumer-fixture-v1"
             response = Path(temporary) / "probe.json"
+            response.unlink(missing_ok=True)
             invoked = aws("lambda", "invoke", "--function-name", function,
                           "--cli-binary-format", "raw-in-base64-out",
                           "--payload", '{"l5_runtime_probe":1}', str(response))
             if invoked.get("StatusCode") != 200 or invoked.get("FunctionError"):
                 raise ValueError("Installed service factory could not load")
-            if json.loads(response.read_text()) != {"service_id": service}:
-                raise ValueError("Installed factory does not own the selected service")
+            if json.loads(response.read_text()) != expected:
+                raise ValueError("Installed runtime probe differs from the selected service and capabilities")
 
 
 DATABASE_ACTIONS = {

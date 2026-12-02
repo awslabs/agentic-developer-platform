@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -13,6 +14,117 @@ type fixtureNativeProvider struct {
 	requests   map[string]int
 	generation *fixtureGeneration
 	fenceAfter bool
+}
+
+type boundedNativeProvider struct {
+	pages map[string]NativePage
+	calls []string
+}
+
+func (provider *boundedNativeProvider) FetchPage(_ context.Context, _ Source, cursor string, size int) (NativePage, error) {
+	if size != 100 {
+		return NativePage{}, ErrIncomplete
+	}
+	provider.calls = append(provider.calls, cursor)
+	page, ok := provider.pages[cursor]
+	if !ok {
+		return NativePage{}, ErrIncomplete
+	}
+	return page, nil
+}
+
+func TestBoundedBackfillContinuationKeepsEqualTimestampIDs(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	job := fixtureJob(time.Now())
+	source := job.Sources[0]
+	job.Sources = []Source{source}
+	provider := &boundedNativeProvider{pages: map[string]NativePage{}}
+	classifier := &fixtureClassifier{decisions: map[NativeKey]Decision{}}
+	expected := make([]NativeKey, 7)
+	for index := range expected {
+		key := NativeKey{CellID: source.CellID, TenantID: source.TenantID, ProjectID: source.ProjectID,
+			Tool: source.Tool, ConnectionID: source.ConnectionID, Scope: source.Scope,
+			Kind: "issue", NativeID: fmt.Sprintf("issue-%02d", index)}
+		expected[index] = key
+		classifier.decisions[key] = Decision{Disposition: "allow", Fields: map[string]bool{"number": true, "updated_at": true}}
+		cursor := ""
+		if index > 0 {
+			cursor = fmt.Sprintf("page-%d", index+1)
+		}
+		page := NativePage{Records: []NativeRecord{{Key: key, Revision: "r1", Payload: json.RawMessage(
+			fmt.Sprintf(`{"number":%d,"updated_at":"2026-10-01T00:00:00Z"}`, index))}}}
+		if index == len(expected)-1 {
+			page.Complete = true
+		} else {
+			page.NextCursor = fmt.Sprintf("page-%d", index+2)
+		}
+		provider.pages[cursor] = page
+	}
+	generation := &fixtureGeneration{generation: 1, state: "collecting"}
+	first, err := CollectBoundedWindow(context.Background(), job, source, 1, &fixtureAuthority{}, generation,
+		provider, classifier, "", expected)
+	if err != nil || first.Complete || first.NextCursor != "page-6" || len(first.Records.Allowed) != 5 {
+		t.Fatalf("capped window incorrectly completed or skipped: %+v %v", first, err)
+	}
+	checkpoint, err := json.Marshal(CheckpointUpdate{SourceKey: SourceCheckpointKey(source), NextCursor: first.NextCursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recovered CheckpointUpdate
+	if err := json.Unmarshal(checkpoint, &recovered); err != nil || recovered.NextCursor != "page-6" {
+		t.Fatalf("checkpoint readback: %+v %v", recovered, err)
+	}
+	second, err := CollectBoundedWindow(context.Background(), job, source, 1, &fixtureAuthority{}, generation,
+		provider, classifier, recovered.NextCursor, expected[5:])
+	if err != nil || !second.Complete || second.NextCursor != "" || len(second.Records.Allowed) != 2 {
+		t.Fatalf("resumed window incorrectly completed: %+v %v", second, err)
+	}
+	seen := map[NativeKey]bool{}
+	for _, record := range append(first.Records.Allowed, second.Records.Allowed...) {
+		if seen[record.Key] {
+			t.Fatal("native ID admitted twice")
+		}
+		seen[record.Key] = true
+	}
+	for _, key := range expected {
+		if !seen[key] {
+			t.Fatalf("missing independent native ID: %s", key.NativeID)
+		}
+	}
+	if len(provider.calls) != 7 {
+		t.Fatalf("page cursor gap: %v", provider.calls)
+	}
+}
+
+func TestBoundedBackfillRejectsRepeatedCursorAndMissingIDs(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	job := fixtureJob(time.Now())
+	source := job.Sources[0]
+	job.Sources = []Source{source}
+	provider := &boundedNativeProvider{pages: map[string]NativePage{"": {NextCursor: "page-2",
+		Records: []NativeRecord{{Key: NativeKey{CellID: source.CellID, TenantID: source.TenantID,
+			ProjectID: source.ProjectID, Tool: source.Tool, ConnectionID: source.ConnectionID,
+			Scope: source.Scope, Kind: "issue", NativeID: "1"}, Revision: "r1", Payload: json.RawMessage(`{"number":1}`)}}},
+		"page-2": {NextCursor: "page-2"}}}
+	key := provider.pages[""].Records[0].Key
+	classifier := &fixtureClassifier{decisions: map[NativeKey]Decision{key: {Disposition: "allow", Fields: map[string]bool{"number": true}}}}
+	result, err := CollectBoundedWindow(context.Background(), job, source, 1, &fixtureAuthority{},
+		&fixtureGeneration{generation: 1, state: "collecting"}, provider, classifier, "", []NativeKey{key})
+	if !errors.Is(err, ErrIncomplete) || result.Complete || len(result.Records.Allowed) != 0 {
+		t.Fatalf("repeated cursor admitted partial history: %+v %v", result, err)
+	}
+	page := provider.pages[""]
+	page.Complete, page.NextCursor = true, ""
+	provider.pages[""] = page
+	result, err = CollectBoundedWindow(context.Background(), job, source, 1, &fixtureAuthority{},
+		&fixtureGeneration{generation: 1, state: "collecting"}, provider, classifier, "", []NativeKey{key, {CellID: source.CellID,
+			TenantID: source.TenantID, ProjectID: source.ProjectID, Tool: source.Tool,
+			ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: "issue", NativeID: "missing"}})
+	if !errors.Is(err, ErrIncomplete) || result.Complete {
+		t.Fatalf("missing final ID admitted: %+v %v", result, err)
+	}
 }
 
 func (provider *fixtureNativeProvider) FetchPage(_ context.Context, source Source, cursor string, limit int) (NativePage, error) {

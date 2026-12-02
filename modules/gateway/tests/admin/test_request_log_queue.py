@@ -50,11 +50,30 @@ async def count_rows(queue):
         return await db.scalar(select(func.count()).select_from(RequestLog))
 
 
-async def test_enqueued_requests_do_not_acquire_sql_and_commit_as_one_batch(queue):
+async def test_enqueued_requests_do_not_acquire_sql_and_commit_as_one_batch(queue, monkeypatch):
+    # Exercise healthy batch persistence independently of CI scheduling against
+    # the production Redis deadline. The real timeout has a separate fallback test.
+    monkeypatch.setattr(queues, "ENQUEUE_SECONDS", None)
     assert all(await asyncio.gather(*(queue.enqueue(record()) for _ in range(40))))
     assert await count_rows(queue) == 0
     assert await queue.flush() == 40
     assert await count_rows(queue) == 40
+    assert await queue.client.xlen(queue.key) == 0
+
+
+async def test_enqueue_deadline_cancels_redis_and_requests_synchronous_fallback(queue, monkeypatch):
+    cancelled = asyncio.Event()
+
+    async def stalled(*args):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(queue.client, "eval", stalled)
+    assert not await queue.enqueue(record())
+    assert cancelled.is_set()
+    assert await count_rows(queue) == 0
     assert await queue.client.xlen(queue.key) == 0
 
 

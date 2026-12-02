@@ -30,7 +30,10 @@ from __future__ import annotations
 import ast
 import json
 import re
+from collections import deque
 from pathlib import Path
+
+import pytest
 
 GATEWAY_ROOT = Path(__file__).resolve().parents[2]
 APIGW_DIR = GATEWAY_ROOT / "infra" / "modules" / "api-gateway"
@@ -40,6 +43,46 @@ ROOT_MAIN_TF = GATEWAY_ROOT / "infra" / "main.tf"
 ROOT_VARIABLES_TF = GATEWAY_ROOT / "infra" / "variables.tf"
 
 ROUTE = "/v1/tasks"
+
+
+def _task_submit_route_declarations(tree: ast.AST) -> list[str]:
+    """Inspect all statements without walking the expressions in their bodies."""
+    prefixes = {}
+    functions = []
+    pending = deque([tree])
+    while pending:
+        node = pending.popleft()
+        # Assignments and function definitions cannot occur inside expressions.
+        # Keep other containers (including except handlers and match cases), and
+        # preserve ast.walk's breadth-first order for repeated router names.
+        pending.extend(child for child in ast.iter_child_nodes(node) if not isinstance(child, ast.expr))
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            call = node.value
+            if isinstance(call.func, ast.Name) and call.func.id == "APIRouter":
+                prefix = next((kw.value.value for kw in call.keywords if kw.arg == "prefix" and isinstance(kw.value, ast.Constant)), "")
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        prefixes[target.id] = prefix
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            functions.append(node)
+
+    hits = []
+    for node in functions:
+        for decorator in node.decorator_list:
+            if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+                continue
+            method = decorator.func.attr
+            if method not in {"post", "api_route"} or not decorator.args or not isinstance(decorator.args[0], ast.Constant):
+                continue
+            if method == "api_route":
+                methods = next((ast.literal_eval(kw.value) for kw in decorator.keywords if kw.arg == "methods"), ["GET"])
+                if "POST" not in methods:
+                    continue
+            receiver = decorator.func.value
+            prefix = prefixes.get(receiver.id, "") if isinstance(receiver, ast.Name) else ""
+            if prefix + decorator.args[0].value == ROUTE:
+                hits.append(node.name)
+    return hits
 
 
 def _route_block(tf: str) -> str:
@@ -75,8 +118,12 @@ class TestTheRouteIsNarrow:
         """``/v1/tasks/{proxy+}`` would swallow paths this story does not own."""
         tf = APIGW_MAIN_TF.read_text()
 
-        assert "/v1/tasks/{proxy+}" not in tf
-        assert "/v1/{proxy+}" not in tf
+        # Compare complete route keys; the separately authenticated internal
+        # /internal/v1/{proxy+} route does not match either public path.
+        routes = set(re.findall(r'^\s*"(/[^\"]+)"\s*=', tf, re.MULTILINE))
+        assert ROUTE in routes
+        assert "/v1/tasks/{proxy+}" not in routes
+        assert "/v1/{proxy+}" not in routes
 
     def test_the_route_targets_a_lambda_proxy_integration(self):
         block = _route_block(APIGW_MAIN_TF.read_text())
@@ -227,33 +274,26 @@ class TestTheRouteDoesNotShadowGatewayRoutes:
         hits = []
         for path in src.rglob("*.py"):
             tree = ast.parse(path.read_text())
-            prefixes = {}
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-                    call = node.value
-                    if isinstance(call.func, ast.Name) and call.func.id == "APIRouter":
-                        prefix = next((kw.value.value for kw in call.keywords if kw.arg == "prefix" and isinstance(kw.value, ast.Constant)), "")
-                        for target in node.targets:
-                            if isinstance(target, ast.Name):
-                                prefixes[target.id] = prefix
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                    continue
-                for decorator in node.decorator_list:
-                    if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
-                        continue
-                    method = decorator.func.attr
-                    if method not in {"post", "api_route"} or not decorator.args or not isinstance(decorator.args[0], ast.Constant):
-                        continue
-                    if method == "api_route":
-                        methods = next((ast.literal_eval(kw.value) for kw in decorator.keywords if kw.arg == "methods"), ["GET"])
-                        if "POST" not in methods:
-                            continue
-                    receiver = decorator.func.value
-                    prefix = prefixes.get(receiver.id, "") if isinstance(receiver, ast.Name) else ""
-                    if prefix + decorator.args[0].value == ROUTE:
-                        hits.append(path)
+            hits.extend(path for _ in _task_submit_route_declarations(tree))
         assert hits == [], f"the gateway app now declares POST {ROUTE} ({hits}); the explicit API Gateway route would shadow it"
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("@app.post('/v1/tasks')\nasync def submit(): pass", ["submit"]),
+            ("router = APIRouter(prefix='/v1')\n@router.post('/tasks')\ndef submit(): pass", ["submit"]),
+            ("@router.api_route('/tasks', methods=['GET', 'POST'])\ndef submit(): pass\nrouter = APIRouter(prefix='/v1')", ["submit"]),
+            ("@app.api_route('/v1/tasks')\ndef submit(): pass", []),
+            ("@app.get('/v1/tasks')\ndef submit(): pass", []),
+            ("@app.post('/v1/other')\ndef submit(): pass", []),
+            ("def outer():\n router = APIRouter(prefix='/v1')\n @router.post('/tasks')\n def submit(): pass", ["submit"]),
+            ("try: pass\nexcept Exception:\n @app.post('/v1/tasks')\n def submit(): pass", ["submit"]),
+            ("match target:\n case 'tasks':\n  @app.post('/v1/tasks')\n  def submit(): pass", ["submit"]),
+            ("@app.ｐｏｓｔ('/v1/tasks')\ndef submit(): pass", ["submit"]),
+        ],
+    )
+    def test_route_scan_preserves_shadow_detection(self, source, expected):
+        assert _task_submit_route_declarations(ast.parse(source)) == expected
 
     def test_the_declared_route_set_is_what_this_story_intended(self):
         """Equality, so an unreviewed route addition breaks CI immediately."""
@@ -268,8 +308,10 @@ class TestTheRouteDoesNotShadowGatewayRoutes:
             "/agent/tools",
             "/agent/tools/{proxy+}",
             "/internal/{proxy+}",
+            "/service/v1/insights/export",
             "/auth/github/{proxy+}",
             "/v1/tasks",
+            "/tools/validation",
             "/status",
         }, f"the API Gateway route table changed: {sorted(routes)}"
 

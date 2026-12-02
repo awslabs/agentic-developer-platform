@@ -88,9 +88,10 @@ def test_real_postgres_alembic_upgrade_downgrade_and_index(pg_url):
         engine.dispose()
 
 
-async def test_real_postgres_concurrent_registration_keeps_one_owner_generation(pg_url):
-    upgrade(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_real_postgres_concurrent_registration_keeps_one_owner_generation(pg_head_url):
+    # Exercise owner concurrency on an isolated current-schema clone; the
+    # migration's actual upgrade, downgrade and index are covered above.
+    engine = create_async_engine(to_async_url(pg_head_url))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     inventory = CrewExecutorInventory(factory)
     try:

@@ -71,7 +71,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         for name in ("apply", "destroy"):
             with self.subTest(name=name):
                 source = (workflows / f"gitlab-runners-{name}.yml").read_text()
-                environment = "adp-gitlab-deploy-dev" if name == "apply" else "adp-deploy-dev"
+                environment = "${{ needs.target.outputs.environment }}" if name == "apply" else "adp-deploy-dev"
                 for required in ("refs/heads/main", environment, "trusted-deployment",
                                  "deployment_guard.py identity", "cancel-in-progress: false"):
                     self.assertIn(required, source)

@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: von
+  namespace: smart-gateway
+spec:
+  replicas: 0
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: von
+  template:
+    metadata:
+      labels:
+        app: von
+    spec:
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Equal
+          value: present
+          effect: NoSchedule
+      containers:
+        - name: von
+          image: REPLACE_WITH_SMART_GATEWAY_VON_IMAGE
+          securityContext:
+            allowPrivilegeEscalation: false
+          ports:
+            - containerPort: 8000
+          # "ready 1/1" must mean the classifier answers: the reconciler reports
+          # readiness from ready_replicas and the gateway only falls back on errors.
+          # A bare TCP probe only proves uvicorn is bound to the port. von's own
+          # GET /health returns "ok" immediately too, because it never touches the
+          # model: VonEngine.get_instance() is lazy, triggered only by the first
+          # POST /v1/systemone call, and weight loading can take minutes on a
+          # fresh GPU node (#9707, #9718-readiness). Run a real, minimal
+          # classification request instead, so "ready" only becomes true once
+          # the model has actually answered one -- the same request this probe
+          # makes is what first triggers (and then blocks behind VonEngine's own
+          # lock on) that lazy load, so the probe itself is what warms the model.
+          startupProbe: &von_ready_probe
+            exec:
+              command:
+                - python3
+                - -c
+                - |
+                  import json, sys, urllib.request
+                  body = json.dumps({"state": "readiness probe", "questions": {"probe": {
+                      "type": "choice", "instructions": "pick one", "criteria": {"a": None, "b": None}
+                  }}}).encode()
+                  req = urllib.request.Request("http://127.0.0.1:8000/v1/systemone", data=body,
+                      headers={"Content-Type": "application/json"}, method="POST")
+                  try:
+                      with urllib.request.urlopen(req, timeout=12) as resp:
+                          payload = json.load(resp)
+                          sys.exit(0 if resp.status == 200 and "probe" in payload.get("answers", {}) else 1)
+                  except Exception:
+                      sys.exit(1)
+            periodSeconds: 5
+            timeoutSeconds: 15
+            failureThreshold: 120
+          readinessProbe:
+            <<: *von_ready_probe
+            failureThreshold: 3
+          resources:
+            requests:
+              nvidia.com/gpu: 1
+            limits:
+              nvidia.com/gpu: 1

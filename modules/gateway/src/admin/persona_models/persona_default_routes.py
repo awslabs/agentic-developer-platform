@@ -19,7 +19,12 @@ from src.shared.models.base import utcnow
 from src.shared.models.persona_models import PersonaModelPolicySetting, PersonaPlatformDefault
 from src.shared.schemas.auth import TokenContext
 
-from .catalogue import PLATFORM_MODEL_CATALOGUE, compatibility_class_harness_contract_revision, persona_harness_contract_revision
+from .catalogue import (
+    PLATFORM_MODEL_CATALOGUE,
+    compatibility_class_harness_contract_revision,
+    persona_harness_contract_revision,
+    recommended_model_id,
+)
 from .default_routes import _promotion_evidence, refused
 from .operation_receipts import begin_operation, finish_operation
 from .posture_service import PLATFORM_AUDIT_ORG, resolve_posture_actor_id
@@ -46,8 +51,6 @@ def _persona(key):
 
 
 def _entry(persona, row, class_default):
-    base = persona["key"].removeprefix("agent-task-").removeprefix("gpt-").removeprefix("agent-codex-")
-    suggested = {"architect": "astra", "developer": "sol", "reviewer": "astra", "operations": "sol", "aidlc": "astra"}.get(base)
     return {
         "persona_key": persona["key"],
         "display_name": persona["display_name"],
@@ -55,7 +58,7 @@ def _entry(persona, row, class_default):
         "canonical_model_id": row.canonical_model_id if row else None,
         "revision": row.revision if row else 0,
         "inherited_model_id": class_default.active_default_model_id if class_default else None,
-        "recommended_model_id": f"openai.gpt-6-{suggested}" if suggested and persona["compatibility_class"] == "codex-sdk" else None,
+        "recommended_model_id": recommended_model_id(persona["key"]),
     }
 
 

@@ -53,6 +53,8 @@ def node_progress_rows(*, org_id: str, flow_ids: list[str] | None = None, preser
             node.wave_ref,
             node.kind,
             node.issue_ref,
+            node.repository_identity,
+            node.repository_connection,
             node.state,
             node.created_at,
             display.label("display_state"),

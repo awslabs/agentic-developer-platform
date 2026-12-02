@@ -210,7 +210,7 @@ def readback_write(item, *, window=None):
     role = os.environ.get("ADP_TOOLS_RECONCILER_ROLE_ARN", "")
     key = os.environ.get("ADP_TOOLS_RECONCILER_KEY_ARN", "")
     if (not re.fullmatch(
-            rf"https://[a-z0-9]+\.execute-api\.{re.escape(region)}\.amazonaws\.com/"
+            rf"https://[a-z0-9]+(?:-vpce-[0-9a-f]+)?\.execute-api\.{re.escape(region)}\.amazonaws\.com/"
             r"[a-z0-9]+/internal/v1/tools/atlassian/reconcile", endpoint)
             or not re.fullmatch(rf"arn:aws:kms:{re.escape(region)}:{account}:key/[0-9a-f-]{{36}}", key)
             or role != (f"arn:aws:iam::{account}:role/"

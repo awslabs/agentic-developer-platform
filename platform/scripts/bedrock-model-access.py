@@ -21,6 +21,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+VERIFICATION_MAX_TOKENS = 128
 
 
 class AccessError(RuntimeError):
@@ -296,24 +297,88 @@ def check_required(aws, required, wait_seconds):
         )
 
 
+def verification_request(model):
+    body = {
+        "anthropic_version": "bedrock-2023-05-31",
+        "max_tokens": VERIFICATION_MAX_TOKENS,
+        "messages": [{"role": "user", "content": "Reply OK."}],
+    }
+    # Sonnet 5 defaults to adaptive thinking, which can consume a small output
+    # limit before returning any text. AWS documents disabled thinking for this
+    # exact model; do not send it to other models (Sonnet 5.5 rejects it).
+    # https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
+    if foundation_id(model) == "anthropic.claude-sonnet-5":
+        body["thinking"] = {"type": "disabled"}
+    return body
+
+
+def invocation_diagnostics(result, metadata):
+    """Retain bounded provider facts, never text, thinking, signatures or headers."""
+    result = result if isinstance(result, dict) else {}
+    metadata = metadata if isinstance(metadata, dict) else {}
+    response_metadata = metadata.get("ResponseMetadata")
+    response_metadata = response_metadata if isinstance(response_metadata, dict) else {}
+    content = result.get("content")
+    content = content if isinstance(content, list) else []
+    usage = result.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    stop = result.get("stop_reason")
+    if not isinstance(stop, str) or stop not in {
+        "end_turn",
+        "max_tokens",
+        "stop_sequence",
+        "tool_use",
+        "pause_turn",
+        "refusal",
+    }:
+        stop = "unknown"
+
+    def identifier(value):
+        return (
+            value
+            if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value)
+            else None
+        )
+
+    return {
+        "stop_reason": stop,
+        "content_types": sorted(
+            {
+                block["type"]
+                if isinstance(block.get("type"), str)
+                and block["type"]
+                in {"text", "thinking", "redacted_thinking", "tool_use"}
+                else "unknown"
+                for block in content
+                if isinstance(block, dict)
+            }
+        ),
+        "usage": {
+            key: usage[key]
+            for key in (
+                "input_tokens",
+                "output_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            )
+            if type(usage.get(key)) is int and 0 <= usage[key] <= 1_000_000_000
+        },
+        "message_id": identifier(result.get("id")),
+        # AWS CLI does not always expose ResponseMetadata; absence is explicit.
+        "request_id": identifier(response_metadata.get("RequestId")),
+    }
+
+
 def verify_invocations(aws, models):
     # Exactly one short request per distinct default; no tool loop, SDK retry or
     # blanket sweep of the catalogue. Failure stops deployment before success.
     with tempfile.TemporaryDirectory(prefix="adp-model-check-") as directory:
         body = Path(directory) / "request.json"
-        body.write_text(
-            json.dumps(
-                {
-                    "anthropic_version": "bedrock-2023-05-31",
-                    "max_tokens": 8,
-                    "messages": [{"role": "user", "content": "Reply OK."}],
-                }
-            )
-        )
         for model in models:
+            body.write_text(json.dumps(verification_request(model)))
             response = Path(directory) / "response.json"
             response.unlink(missing_ok=True)
-            aws.call(
+            metadata = aws.call(
                 "bedrock-runtime",
                 "invoke-model",
                 "--model-id",
@@ -327,15 +392,29 @@ def verify_invocations(aws, models):
                 str(response),
             )
             result = json.loads(response.read_text())
-            if result.get("type") != "message" or not any(
-                c.get("type") == "text" and c.get("text", "").strip()
-                for c in result.get("content", [])
+            diagnostics = invocation_diagnostics(result, metadata)
+            print(
+                f"{model}: invocation diagnostics {json.dumps(diagnostics, sort_keys=True)}",
+                flush=True,
+            )
+            content = result.get("content") if isinstance(result, dict) else None
+            if (
+                not isinstance(result, dict)
+                or result.get("type") != "message"
+                or not any(
+                    isinstance(c, dict)
+                    and c.get("type") == "text"
+                    and isinstance(c.get("text"), str)
+                    and c["text"].strip()
+                    for c in (content if isinstance(content, list) else [])
+                )
             ):
+                stop = diagnostics["stop_reason"]
                 raise AccessError(
-                    f"{model}: invocation returned no model text; default-model verification failed."
+                    f"{model}: invocation returned no model text (stop_reason={stop}); default-model verification failed."
                 )
             print(
-                f"{model}: bounded Bedrock invocation passed (output limit 8 tokens).",
+                f"{model}: bounded Bedrock invocation passed (output limit {VERIFICATION_MAX_TOKENS} tokens).",
                 flush=True,
             )
     print(

@@ -108,7 +108,7 @@ DEVOPS_FIELDS = frozenset({
     "hosting_connection_ref", "region", "space_mode", "existing_space_id", "accounts", "integrations",
     "access_policy_ref", "authentication_mode", "permitted_native_actions", "knowledge_policy",
     "trigger_policies", "incident_sources", "paused", "prevention_enabled", "prevention_policy", "retention_days", "browser_launch_policy",
-    "launcher_role_arn", "operator_role_arn",
+    "launcher_role_arn", "operator_role_arn", "remediation", "code_review", "operational_review",
 })
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision",
@@ -136,6 +136,18 @@ def validate_devops_selection(devops, tenant_id, project_id, selected_sources, c
     """Reject foreign or inferred runtime selections before storing a draft."""
     if set(devops) - DEVOPS_FIELDS:
         raise ValueError("unsupported DevOps choice")
+    if "remediation" in devops:
+        from l5_services.devops.remediation_contract import RemediationSettings
+
+        RemediationSettings.model_validate(devops["remediation"])
+    if "code_review" in devops:
+        from l5_services.devops.code_review_configuration import CodeReviewSettings
+
+        CodeReviewSettings.model_validate(devops["code_review"])
+    if "operational_review" in devops:
+        from l5_services.devops.operational_reviews import OperationalReviewSettings
+
+        OperationalReviewSettings.model_validate(devops["operational_review"])
     PreventionPolicy.from_configuration({"devops": devops})
     if devops.get("space_mode") not in {None, "create", "adopt"} or (
         bool(devops.get("existing_space_id")) != (devops.get("space_mode") == "adopt")
@@ -187,8 +199,17 @@ def manual_investigation_selection(settings):
     A selected environment and nonempty authorized resource selection remain
     mandatory. Saving this mode does not qualify workload diagnosis or release gates.
     """
+    from l5_services.devops.code_review_configuration import validate_settings as code_review_selection
+    from l5_services.devops.operational_reviews import validate_settings as operational_review_selection
+
+    # Each extra capability first proves its complete, explicit shape. Preserve
+    # the original strict investigation checks on the remaining selection; an
+    # unknown capability or extra tenant-controlled source is never ignored.
+    settings = operational_review_selection(code_review_selection(settings))
     selected = settings.get("devops") or {}
     triggers = selected.get("trigger_policies") or []
+    manual = [item for item in triggers if isinstance(item, dict) and item.get("kind") == "manual"]
+    automatic = [item for item in triggers if isinstance(item, dict) and item.get("kind") == "native_event"]
     accounts = selected.get("accounts") or []
     sources = settings.get("source_refs") or []
     if (
@@ -198,20 +219,20 @@ def manual_investigation_selection(settings):
         or settings.get("triggers")
         or selected.get("space_mode") not in {"create", "adopt"}
         or bool(selected.get("existing_space_id")) != (selected.get("space_mode") == "adopt")
-        or selected.get("integrations") or selected.get("incident_sources")
+        or selected.get("integrations")
         or selected.get("prevention_enabled")
         or (selected.get("prevention_policy") or {}).get("enabled")
         or not (selected.get("browser_launch_policy") in {None, "disabled"}
                 or selected.get("browser_launch_policy") == "scoped_session"
                 and selected.get("authentication_mode") == "scoped_iam_federation")
         or selected.get("permitted_native_actions")
-        or len(triggers) != 1 or not isinstance(triggers[0], dict)
+        or len(manual) != 1 or len(triggers) != len(manual) + len(automatic)
         or len(accounts) != 1 or not isinstance(accounts[0], dict)
         or len(sources) != 1 or not isinstance(sources[0], dict)
         or sources[0].get("record_type") != "environment"
     ):
         raise ValueError("Enable only a bounded manual investigation with one selected environment and native automation disabled")
-    trigger, environment = triggers[0], sources[0]
+    trigger, environment = manual[0], sources[0]
     environments = accounts[0].get("environments") or []
     if (
         trigger.get("kind") != "manual" or trigger.get("capability") != "investigation"
@@ -224,6 +245,7 @@ def manual_investigation_selection(settings):
         or environment.get("source_connection_id") != (selected.get("hosting_connection_ref") or {}).get("record_id")
     ):
         raise ValueError("Manual investigation requires the exact setup binding, selected environment and explicit authorized resources")
+    validate_alarm_selections(selected, trigger, automatic, environment)
     limits = settings.get("limits") or {}
     try:
         cost = Decimal(limits["max_cost"])
@@ -238,3 +260,30 @@ def manual_investigation_selection(settings):
     ):
         raise ValueError("Manual investigation requires one provider attempt, concurrency one and finite polling")
     return trigger
+
+
+def validate_alarm_selections(selected, manual, automatic, environment):
+    """Automatic sources may only invoke the same verified workload as manual runs."""
+    from l5_services.devops.cloudwatch_alarms import alarm_identity
+
+    sources = selected.get("incident_sources") or []
+    if len(sources) != len(automatic) or len(sources) > 10:
+        raise ValueError("Each selected alarm requires one incident trigger")
+    arns, ids = set(), {manual.get("trigger_id")}
+    for source in sources:
+        if not isinstance(source, dict) or source.get("kind") != "cloudwatch_alarm":
+            raise ValueError("Select a verified CloudWatch alarm source")
+        account, region, _name = alarm_identity(source.get("alarm_arn"))
+        triggers = [t for t in automatic if t.get("trigger_id") == source.get("trigger_id")]
+        if (len(triggers) != 1 or source["trigger_id"] in ids or source["alarm_arn"] in arns
+                or source.get("source_ref") != environment or source.get("environment_ref") != environment
+                or account != selected["accounts"][0]["account_id"] or region != selected.get("region")
+                or not source.get("alarm_revision") or not source.get("enabled_at")):
+            raise ValueError("Alarm source must match the selected account, Region and environment")
+        trigger = triggers[0]
+        if (any(trigger.get(k) != manual.get(k) for k in ("binding_id", "capability", "resource_refs", "telemetry_refs"))
+                or trigger.get("enabled") is not True or trigger.get("severities") != ["high"]
+                or trigger.get("environment_refs") != [environment]):
+            raise ValueError("Alarm trigger must retain the verified workload and execution controls")
+        arns.add(source["alarm_arn"])
+        ids.add(source["trigger_id"])

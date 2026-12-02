@@ -2,6 +2,7 @@
 
 import json
 import runpy
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -241,15 +242,24 @@ def test_database_paths_finish_dns_cleanup_before_credential_probe(
     def aws(*args, **kwargs):
         if "describe-db-instances" in args:
             value = {
-                "DBInstances": [{"Endpoint": ENDPOINT, "DbiResourceId": "db-selected"}]
+                "DBInstances": [
+                    {
+                        "Endpoint": ENDPOINT,
+                        "DBInstanceIdentifier": environment["database"]["identifier"],
+                        "DBInstanceStatus": "available",
+                        "DbiResourceId": "db-selected",
+                    }
+                ]
             }
         elif "describe-db-snapshots" in args:
             value = {
                 "DBSnapshots": [
                     {
                         "Status": "available",
+                        "DBSnapshotIdentifier": environment["database"]["backup_id"],
                         "DBInstanceIdentifier": environment["database"]["identifier"],
                         "DbiResourceId": "db-selected",
+                        "SnapshotCreateTime": datetime.now(UTC).isoformat(),
                     }
                 ]
             }

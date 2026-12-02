@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import parity from '@/__tests__/fixtures/transform-client-parity.json';
-import { listFinOpsRuns, listFinOpsResults, refreshSecurityProfile, getSecuritySourcePreflight } from '@/services/l5Services';
+import { listFinOpsRuns, listFinOpsResults, refreshSecurityProfile, getSecuritySourcePreflight, getSecurityContinuumBranches, prepareSecurityContinuumTarget } from '@/services/l5Services';
 import { checkTransformConfiguration, getTransformConfiguration, getTransformConfigurationVersion, getTransformOptions, saveTransformConfiguration } from '@/services/l5Services';
 import { getTransformArtifact, getTransformResult, getTransformRun, listTransformResults, listTransformRuns, mutateTransformRun, readTransformPatch, submitTransformRun } from '@/services/l5Services';
 import { getFinOpsConfiguration, saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun, getFinOpsRun, getFinOpsResult, getSecurityBinding, getSecurityConfiguration, getSecurityOptions, saveSecurityConfiguration, startSecurityBindingOperation, listSecurityRuns, getSecurityRun, submitSecurityRun, mutateSecurityRun, listSecurityResults, getSecurityResult, listSecurityFindings, listSecurityTriage, setSecurityTriage, compareSecurityResults, getSecurityPublication, retrySecurityPublication } from '@/services/l5Services';
@@ -11,6 +11,45 @@ describe('Security configuration transport', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     globalThis.fetch = fetchMock;
+  });
+
+  it('encodes the authorized repository and retained branch without using a caller supplied commit', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"branches":[]}'));
+    await getSecurityContinuumBranches('product/a', 'project/b', { tenant_id: 'tenant-one', project_id: 'project/b',
+      source_connection_id: 'source+one', record_type: 'repository_commit', record_id: 'repo/one', record_revision: 'old-commit' }, 2, 'release/stable');
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/continuum/branches?source_connection_id=source%2Bone&repository_id=repo%2Fone&page=2&branch=release%2Fstable');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'GET' });
+    expect(fetchMock.mock.calls[0][1].body).toBeUndefined();
+  });
+
+  it('prepares the branch with the original run receipt, binding, configuration revision and cancellation signal', async () => {
+    const controller = new AbortController();
+    const request = { configuration_revision: 4, binding_id: 'binding-one' };
+    const response = { input: { capability: 'vulnerability_remediation' }, target: { target_id: 'frozen-target' } };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(response)));
+    expect(await prepareSecurityContinuumTarget('product/a', 'project/b', request, 'original_scan_receipt', controller.signal)).toEqual(response);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/continuum/targets');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', signal: controller.signal,
+      headers: expect.objectContaining({ 'Idempotency-Key': 'original_scan_receipt' }), body: JSON.stringify(request) });
+  });
+
+  it('sends code scanning capability to both branch discovery and source preparation', async () => {
+    const source = { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'connection',
+      record_type: 'repository_commit', record_id: 'repo', record_revision: 'old-commit' };
+    fetchMock.mockResolvedValueOnce(new Response('{"branches":[]}')).mockResolvedValueOnce(new Response('{}'));
+    await getSecurityContinuumBranches('product', 'project', source, 1, 'release/stable', 'code_review');
+    await prepareSecurityContinuumTarget('product', 'project', { configuration_revision: 4, binding_id: 'binding', capability: 'code_review' }, 'original_code_receipt');
+    expect(fetchMock.mock.calls[0][0]).toContain('branch=release%2Fstable&capability=code_review');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ body: JSON.stringify({ configuration_revision: 4, binding_id: 'binding', capability: 'code_review' }),
+      headers: expect.objectContaining({ 'Idempotency-Key': 'original_code_receipt' }) });
+  });
+
+  it('keeps result pagination scoped to the selected run', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"items":[]}'));
+    await listSecurityResults('product/a', 'project/b', 'result+cursor', 'run/old');
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/results?cursor=result%2Bcursor&run_id=run%2Fold');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'GET' });
   });
 
   it('reads source size against the expected saved revision without a mutation request', async () => {

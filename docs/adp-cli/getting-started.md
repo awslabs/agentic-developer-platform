@@ -4,14 +4,17 @@
 
 ## Prerequisites
 
-- macOS or Linux with Bash, `curl`, `jq` and Python 3.9 or newer.
+- macOS or Linux with Bash, `curl`, `jq` and Python 3.11 or newer available as
+  `python3` on `PATH`. The CLI uses Python's standard library, including `tomllib`.
 - The URL of an existing ADP deployment and an account on it.
 - Codex or Claude Code installed and available on `PATH` to use that launcher.
-- AWS CLI v2 and an authorized AWS role session only when creating AWS roles
-  directly. Ordinary ADP browser login and tool use do not require local AWS
-  credentials.
+- AWS CLI v2 for direct AWS operations or the legacy Cognito login/import
+  fallback. Creating AWS roles also requires an authorized AWS role session.
+  ADP browser login, native administrator login and gateway token refresh do
+  not require AWS CLI or local AWS credentials.
 
-For example, if you manage the tools with npm:
+If you manage the tools with npm, install Node.js and npm first, then install
+the tool you intend to use:
 
 ```bash
 npm install -g @openai/codex
@@ -65,7 +68,8 @@ On an EC2 instance, SSH session or machine without a browser:
 adp login --no-browser
 ```
 
-Open the printed approval URL on your own computer. You do not need to copy a
+Open the printed approval URL on your own computer and confirm that the short
+codes match before approving. You do not need to copy a
 password or token into the EC2 terminal for this flow.
 
 To explicitly configure a gateway on a single-deployment installation:
@@ -92,12 +96,41 @@ supports password-change and SMS/authenticator MFA challenges. If further
 enrollment is required, follow the browser action it reports and rerun login.
 
 `admin setup` checks Bedrock and GitHub configuration and offers to resume
-pending setup. ADP administrator privileges do not grant AWS role-creation or
+pending setup. On an interactive terminal it can also prompt for native login
+when you have no session; it does not require an existing tenant selection.
+Use `--org` to select the organization for provider setup. ADP administrator privileges do not grant AWS role-creation or
 GitHub organization-owner privileges. Use a download handoff or an existing
 GitHub App when someone else controls those systems.
 
+Without a Bedrock routing rule for the organization, the Bedrock setup step
+stays pending. Model calls can still use the platform default. Run
+`adp bedrock status` to inspect your route, then send a prompt with your
+configured Claude Code or Codex tool to verify model access. See
+[Bedrock routing](aws-and-bedrock.md#check-the-result) for what status verifies.
+
 For automation, use `--credentials-file /private/admin.json` or
 `--credentials-stdin`; see [protected inputs](scripting-and-troubleshooting.md#protected-inputs).
+
+## Choose an organization when you have more than one
+
+ADP calls an organization a tenant. If your login belongs to more than one,
+select an organization before launching a tool:
+
+```bash
+adp tenant list
+adp tenant use TENANT_ID
+adp tenant current
+```
+
+Replace `TENANT_ID` with an ID from the list. This saves a local default for
+your login and gateway; it does not grant membership or change anyone's role.
+With one organization, ADP selects it automatically. Without a selection,
+multiple memberships produce `tenant_selection_required`.
+
+Launch through `adp claude` or `adp codex` to use the selected organization.
+Existing sessions keep their original organization when you change the default.
+See [tenant selection](tenant.md) for choosing different organizations in
+concurrent terminals.
 
 ## Set up and run your tools
 
@@ -122,6 +155,51 @@ older deployment does not serve a skills archive, setup notes this and
 continues without installing skills. The CLI may include no skills until a
 deployment publishes them.
 
+To get the latest published skills without updating the CLI or rebuilding a
+Crew bundle, run:
+
+```bash
+adp codex setup --skills-only
+adp claude setup --skills-only
+```
+
+These commands download the skills archive from your selected ADP Gateway,
+verify its SHA-256 checksum and archive contents, and install into your home.
+They leave model settings and locally edited skills untouched. The archive and
+matching shared templates are cached under `~/.adp/skills-cache/`, separately
+for each Gateway. If that Gateway is unavailable, a verified cached copy is
+used; without a cache, the bundled skills seed missing installations. Refreshed
+skills survive subsequent login seeding from an older Crew bundle. Restart
+your coding-agent session after refreshing so it discovers the new skills.
+
+Existing DevBoxes with an older CLI need the small updater once, instead of a
+Crew rebuild. After the Gateway release containing this updater is deployed,
+download it from the same trusted Gateway used for ADP login:
+
+```bash
+mkdir -p "$HOME/.adp/bin"
+curl --fail --silent --show-error --proto '=https' \
+  https://adp.example.com/api/cli/adp_skills.py \
+  -o "$HOME/.adp/bin/adp-skills-update.py.tmp" && \
+  mv "$HOME/.adp/bin/adp-skills-update.py.tmp" "$HOME/.adp/bin/adp-skills-update.py"
+python3 "$HOME/.adp/bin/adp-skills-update.py" --refresh --client codex --home "$HOME" \
+  --gateway-url https://adp.example.com/api
+```
+
+Replace the example Gateway with your deployment. For later refreshes, rerun
+only the Python command; use `--client claude-code` for Claude. Omitting
+`--gateway-url` uses the installed CLI's selected deployment or managed owner
+session. No login token is sent to the public archive endpoints. The old pinned
+CLI's `--skills-only` command still only seeds its bundled copy; use this helper
+until that CLI is upgraded. Old CLIs also leave refreshed skills on logout;
+`python3 "$HOME/.adp/bin/adp-skills-update.py" --remove --home "$HOME"` removes
+unchanged ADP skills from both clients while preserving local edits.
+
+Publishing changed skills still requires publishing the Gateway's archive.
+It does not require replacing users' DevBoxes. Downloaded skills and shared
+templates are retained together so preserved local edits can keep using their
+original resources.
+
 Arguments after a launcher go to that tool:
 
 ```bash
@@ -134,8 +212,9 @@ permissions, budgets and Bedrock destinations are controlled by the selected
 ADP deployment. Use `adp bedrock status` to inspect the configured destination.
 
 `adp codex` starts its local authentication proxy when needed. After Claude
-setup, bare `claude` also works. Prefer the ADP launchers when choosing among
-named environments, because they pin the tool to the selected deployment.
+setup, bare `claude` also works with its configured target. Prefer the ADP
+launchers when choosing among deployments or organizations, because each new
+session resolves and retains your selected target.
 
 For an always-running proxy on macOS, `adp daemon install` enables a launchd
 service so bare `codex` can work; `adp daemon uninstall` removes that service.
@@ -219,6 +298,20 @@ for its bundled Node.js runtime. Model requests through the ADP proxy's
 ADP identity. Setup selects `sonnet45`; use `--model` or `model.default` in the
 Hermes configuration to choose another model exposed by your ADP deployment.
 
+## Browser tool access
+
+Browser needs the deployment’s tools service and separate organization permissions.
+Check your current access with `adp tools status --access --json`.
+
+`browser.start`, `browser.inspect` and `browser.close` let you open, inspect and
+close a session. Following links, scrolling or waiting for content also requires
+`browser.step` (Interact with page). An administrator enables it in Tool access;
+team restrictions, cost limits and your consent in Settings → Tools still apply.
+
+The initial view may show a loading screen. Inspect reads the last captured view;
+an enabled wait action captures a later view. Browser does not support text entry
+or form submission. Close the session when finished.
+
 ## Dev Box SSH prerequisites
 
 The Settings → Dev Box page shows your box's SSH alias and these commands; it
@@ -259,8 +352,10 @@ because the refresh session expired, run `adp login` again.
 requires that exact version to be served; it is not a historical release
 catalog. The update also refreshes the verified skills archive; re-run
 `adp codex setup` or `adp claude setup` to copy updated skills into either
-client. `adp doctor --checks skills` compares the archive version with the CLI
-version and reports drift. `adp update --rollback` restores the previous local
+client, or use `setup --skills-only` for an independent refresh.
+`adp doctor --checks skills` compares the bundled archive version with the CLI
+version; it does not inspect independently refreshed client copies.
+`adp update --rollback` restores the previous local
 executables and skills archive, leaving session data in place. The option
 `--rollback --to VERSION` checks that the locally saved previous version matches.
 

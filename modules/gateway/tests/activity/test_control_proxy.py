@@ -1545,3 +1545,50 @@ def test_fixture_rendered_cidrs_reach_real_transport_guard(monkeypatch):
     for address, port in [("10.0.11.153", 8770), ("10.0.11.152", 80), ("169.254.169.254", 8770), ("127.0.0.1", 8770)]:
         with pytest.raises(ControlError):
             validate_control_destination(address, port, env=env)
+
+
+@pytest.mark.parametrize("mismatch", [None, "tenant", "generation"])
+async def test_supervisor_journal_read_uses_exact_registered_target(mismatch):
+    from types import SimpleNamespace
+
+    target_row = row()
+    if mismatch == "tenant":
+        target_row["tenant_id"] = "other"
+    if mismatch == "generation":
+        target_row["control_generation"] = 2
+    service = make_service(
+        pod_body={
+            "state": "running",
+            "generation": 1,
+            "commands": [
+                {"command_id": COMMAND_ID, "action": "steer", "status": "rejected", "reason": "authorization refused"},
+            ],
+        }
+    )
+    service._authority_store.authority.load_execution.return_value = SimpleNamespace(arrived_at=target_row["arrived_at"])
+    service._table.get_item.return_value = {"Item": target_row}
+    request = AsyncMock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "state": "running",
+                "generation": 1,
+                "commands": [
+                    {"command_id": COMMAND_ID, "action": "steer", "status": "rejected", "reason": "authorization refused"},
+                ],
+            },
+        )
+    )
+    service._request_pod = request
+    if mismatch:
+        with pytest.raises(ControlError) as error:
+            await service.state_for_agent(run_id=RUN_ID, tenant_id=TENANT_ID, generation=1)
+        assert error.value.status_code == 404
+        request.assert_not_awaited()
+    else:
+        result = await service.state_for_agent(run_id=RUN_ID, tenant_id=TENANT_ID, generation=1)
+        assert result.commands[0].status == "rejected"
+        assert TOKEN not in result.model_dump_json()
+        assert POD_IP not in result.model_dump_json()
+        assert request.call_args.args[1:] == ("GET", "/agent/state")
+    service._authority_store.authority.load_execution.assert_called_once_with(invocation_id=RUN_ID, tenant_id=TENANT_ID)

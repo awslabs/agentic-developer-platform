@@ -201,6 +201,9 @@ class DynamoTaskReadStore:
                 external_reference=row.get("input_payload", {}).get("external_reference"),
                 product_id=row.get("product_id"),
                 project_id=row.get("project_id"),
+                task_board=_json(row.get("task_board")),
+                input_artifact_refs=tuple(_json(row.get("input_reference") or {}).get("artifact_refs", [])),
+                product_context=_json((row.get("input_payload") or {}).get("inputs", {}).get("product_context")),
                 result=_json(row.get("result")),
                 error=_json(row.get("error")),
                 input_request=_json(row.get("input_request")),
@@ -212,6 +215,18 @@ class DynamoTaskReadStore:
             )
         except (durable.TaskStoreError, KeyError, TypeError, ValueError) as exc:
             raise TaskStoreError("Task storage could not supply a valid snapshot") from exc
+
+    def read_validation_results(self, record):
+        from src.tasks.validation_results import ValidationResults
+
+        if not hasattr(self, "_validation_results"):
+            self._validation_results = ValidationResults(self.repository, self)
+        return self._validation_results.read(record)
+
+    def read_publication_status(self, record):
+        from src.tasks.publication_status import read
+
+        return read(self.repository, record)
 
     def read_events(self, *, task_id: str, after_sequence: int, limit: int) -> list[TaskEvent]:
         try:

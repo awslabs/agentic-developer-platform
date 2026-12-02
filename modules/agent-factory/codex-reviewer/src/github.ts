@@ -101,11 +101,27 @@ export interface ChecksState {
 const NON_BLOCKING_CHECKS = new Set(["GitLab Live Fleet"]);
 
 export class GitHubRequestError extends Error {
+  readonly retryable: boolean;
+  readonly retryAt: number | undefined;
   constructor(
     readonly status: number,
     message: string,
+    headers = new Headers(),
   ) {
     super(message);
+    const after = headers.get("retry-after");
+    const reset = headers.get("x-ratelimit-reset");
+    const afterAt = after === null ? NaN : /^\d+$/.test(after)
+      ? Date.now() + Number(after) * 1000 : Date.parse(after);
+    const resetAt = reset !== null && /^\d+$/.test(reset) ? Number(reset) * 1000 : NaN;
+    this.retryable = [403, 429].includes(status)
+      && (status === 429 || headers.get("x-ratelimit-remaining") === "0" || Number.isFinite(afterAt));
+    if (this.retryable) {
+      const dates = [afterAt, headers.get("x-ratelimit-remaining") === "0" ? resetAt : NaN]
+        .filter(Number.isFinite);
+      // Missing metadata on a 429 uses GitHub's minimum secondary-limit wait.
+      this.retryAt = Math.max(Date.now() + 1000, ...(dates.length ? dates : [Date.now() + 60_000]));
+    }
   }
 }
 
@@ -138,20 +154,39 @@ export class GitHubClient {
   constructor(
     private readonly repository: string,
     private readonly tokenProvider: (force?: boolean) => Promise<string>,
+    private readonly backoff: { signal?: AbortSignal; waiting?: (until: number) => void } = {},
   ) {}
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    // Reads can be safely retried; writes retain operation-specific reconciliation.
-    // Share one deadline across retries, redirects and credential refresh.
-    const signal = init.signal ?? AbortSignal.timeout(30_000);
-    for (let attempt = 0; ; attempt++) {
+    // Reads retain their exact operation while GitHub replenishes App quota.
+    // Writes keep operation-specific reconciliation; never replay them here.
+    const parent = init.signal ?? this.backoff.signal;
+    const quotaDeadline = Date.now() + 65 * 60_000;
+    let deadline = AbortSignal.timeout(30_000);
+    let transientAttempts = 0;
+    let quotaAttempts = 0;
+    while (true) {
+      const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
       signal.throwIfAborted();
       try {
         return await this.requestOnce<T>(path, { ...init, signal });
       } catch (error) {
-        if (!["GET", "HEAD"].includes(init.method ?? "GET") || attempt >= 3 ||
-            !(error instanceof GitHubRequestError) || ![500, 502, 503, 504].includes(error.status)) throw error;
-        await sleep(1000 * 2 ** attempt, undefined, { signal });
+        if (!["GET", "HEAD"].includes(init.method ?? "GET") || !(error instanceof GitHubRequestError)) throw error;
+        if (error.retryable && error.retryAt !== undefined && quotaAttempts < 3
+            && error.retryAt < quotaDeadline) {
+          parent?.throwIfAborted();
+          quotaAttempts++;
+          this.backoff.waiting?.(error.retryAt);
+          const remaining = AbortSignal.timeout(Math.max(1, quotaDeadline - Date.now()));
+          await sleep(Math.max(0, error.retryAt - Date.now()), undefined,
+            { signal: parent ? AbortSignal.any([parent, remaining]) : remaining });
+          // Only an explicit quota refusal grants another network deadline.
+          // Ordinary 5xx retries still share their original 30-second deadline.
+          deadline = AbortSignal.timeout(30_000);
+          continue;
+        }
+        if (transientAttempts >= 3 || ![500, 502, 503, 504].includes(error.status)) throw error;
+        await sleep(1000 * 2 ** transientAttempts++, undefined, { signal });
       }
     }
   }
@@ -217,6 +252,7 @@ export class GitHubClient {
       throw new GitHubRequestError(
         response.status,
         `GitHub ${init.method ?? "GET"} ${path} returned ${response.status}: ${await response.text()}`,
+        response.headers,
       );
     }
     if (response.status === 204) return undefined as T;
@@ -280,7 +316,7 @@ export class GitHubClient {
         // The reused developer installation can read check runs but does not
         // necessarily have legacy commit-status permission. GitHub's merge API
         // remains the final authority for every branch-protection requirement.
-        if (error instanceof GitHubRequestError && error.status === 403) {
+        if (error instanceof GitHubRequestError && error.status === 403 && !error.retryable) {
           return { state: "pending", statuses: [] };
         }
         throw error;

@@ -152,7 +152,7 @@ async def component_proof(operation, lease, call, closure, *, prior=None):
 
 
 @pytest.fixture
-async def repeated(pool):
+async def repeated(pool, request):
     first_record, _, step = await settled_source(pool, 10800)
     deadline = datetime.now(UTC) + timedelta(hours=3)
 
@@ -181,6 +181,28 @@ async def repeated(pool):
         paid = dict(
             await connection.fetchrow("SELECT * FROM harness_approval_consumption")
         )
+        for index in range(getattr(request, "param", 0)):
+            await acquire(
+                connection,
+                operation_id=first_record.operation_id,
+                holder=f"unstarted-{index}",
+                attempt_id=f"unstarted-{index}",
+            )
+            await connection.execute(
+                "UPDATE harness_operation_leases SET "
+                "expires_at=now()-interval '1 second',"
+                "runtime_deadline=now()-interval '1 second'"
+            )
+            result = await sweep_scoped_expired_leases(
+                connection,
+                principal=ResolvedPrincipal(
+                    first_record.org_id,
+                    first_record.workspace_id,
+                    f"unstarted-observer-{index}",
+                    frozenset({"workspace:recover"}),
+                ),
+            )
+            assert result.results[0].action == "retried"
         lease = await acquire(
             connection,
             operation_id=first_record.operation_id,

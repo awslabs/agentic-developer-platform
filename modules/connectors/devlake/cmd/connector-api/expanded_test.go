@@ -163,3 +163,11 @@ func TestExpandedBrokerRejectsRevocationDuringRead(t *testing.T) {
 		t.Fatalf("revoked result admitted: %+v %v; resolves=%d reads=%d", page, err, resolves, reads)
 	}
 }
+
+func TestArgoCDExecutionAttributionNamesExtractedHelper(t *testing.T) {
+	input := profileJob{profileRequest: profileRequest{TenantID: "tenant", ProductID: "product", ProjectID: "project", OperationID: "operation", AttemptID: "attempt", BindingID: "binding", Limit: 100}, Provider: "argocd"}
+	proof := attribution(input)
+	if proof == nil || proof.Request != input || proof.ProviderFunction != "github.com/apache/devlake/plugins/argocd/api.ADPListRemoteScopes" || proof.SourceManifestSHA256 == "" || proof.ExecutableSHA256 == "" {
+		t.Fatalf("Argo CD attribution must identify the extracted helper and served executable: %+v", proof)
+	}
+}

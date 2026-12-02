@@ -92,9 +92,9 @@ async def owner_github_token(db: AsyncSession, *, org_id: str, user_id: str, ide
         if exc.status_code != 403:
             raise
         raise HTTPException(409, detail={"error": "github_reconnect_required"}, headers=NO_STORE) from None
-    if not is_github_app_grant(credential.scopes) and grants_repository_access(credential, binding):
+    if not is_github_app_grant(credential.scopes) and await grants_repository_access(credential, binding):
         raise HTTPException(409, detail={"error": "github_reconnect_required"}, headers=NO_STORE)
-    if not grants_repository_access(credential, binding):
+    if not await grants_repository_access(credential, binding):
         if (
             not is_github_app_grant(credential.scopes)
             and credential.scopes.get("oauth_scopes") == ["read:user", "repo", "workflow"]

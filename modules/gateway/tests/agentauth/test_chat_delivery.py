@@ -1,13 +1,16 @@
+import asyncio
 import importlib.util
 import json
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import boto3
 import pytest
 from botocore.exceptions import EndpointConnectionError
+from fastapi import HTTPException
 
 from src.agentauth import chat_delivery
 from src.agentauth.chat_delivery import protected_delivery
@@ -411,3 +414,440 @@ async def test_reported_evidence_is_attached_to_the_streamed_reply_as_an_ag_ui_c
     assert custom["name"] == "answer_evidence"
     assert custom["value"] == {"messageId": envelopes[1]["event"]["messageId"], "evidence": evidence}
     assert [value["event"]["stream_sequence"] for value in envelopes] == [0, 1, 2, 3]
+
+
+async def test_product_claim_citations_are_bounded_and_delivered_with_the_answer(model, transport, monkeypatch):
+    from src.agentauth import chat_model
+
+    checked = []
+
+    @asynccontextmanager
+    async def release(_authority, _launch, _db, answer):
+        checked.append(answer)
+        yield
+
+    monkeypatch.setattr(chat_model, "product_answer_release", release)
+    answer = {
+        "sections": [
+            {
+                "title": "Evidence",
+                "claims": [
+                    {
+                        "text": "The guide requires a review.",
+                        "citation_id": "a" * 64,
+                        "source_id": "guide-one",
+                        "kind": "guide",
+                        "native_revision": "guide-rev-4",
+                        "analyzed_revision": "guide-rev-4",
+                        "evidence": [{"version_id": "guide-rev-4", "start": 0, "end": 20}],
+                        "corrections": [{"revision": 2, "effective": {"correction": "Updated review"}, "conflicting_inference": True}],
+                    }
+                ],
+            }
+        ],
+        "coverage": {"status": "partial", "missing_sources": ["service"], "unavailable_services": []},
+        "mixed_revisions": [],
+        "truncation": {"truncated": False},
+    }
+    evidence = {
+        "status": "partial",
+        "product_answer": answer,
+        "coverage": [
+            {"source": "knowledge___explain:product_context", "status": "partial"},
+        ],
+    }
+    streaming_provider(model)
+    missing_reference = {**answer, "sections": [{"claims": [{**answer["sections"][0]["claims"][0], "evidence": [{}]}]}]}
+    assert (await invoke(model, evidence={**evidence, "product_answer": missing_reference})).status_code == 422
+    assert (
+        await invoke(
+            model,
+            evidence={
+                **evidence,
+                "product_answer": {
+                    **answer,
+                    "sections": [
+                        {"claims": [{**answer["sections"][0]["claims"][0], "text": "x" * 24_001}]},
+                    ],
+                },
+            },
+        )
+    ).status_code == 422
+    transport.client.send_message.assert_not_called()
+    unicode_answer = {**answer, "sections": [{"claims": [{**answer["sections"][0]["claims"][0], "text": "é" * 5000}]}]}
+    assert (await invoke(model, deliver_response=False, evidence={**evidence, "product_answer": unicode_answer})).status_code == 200
+    result = await invoke(model, operation_id="product-evidence", evidence=evidence)
+    assert result.status_code == 200, result.text
+    envelopes = [json.loads(call.kwargs["MessageBody"]) for call in transport.client.send_message.call_args_list]
+    event = next(item["event"] for item in envelopes if item["event"]["event_type"] == "CUSTOM")
+    assert event["name"] == "answer_evidence"
+    assert event["value"]["evidence"]["product_answer"]["sections"][0]["claims"][0]["evidence"] == answer["sections"][0]["claims"][0]["evidence"]
+    assert event["value"]["evidence"]["product_answer"]["coverage"]["status"] == "partial"
+    start = next(item["event"] for item in envelopes if item["event"]["event_type"] == "TEXT_MESSAGE_START")
+    assert event["value"]["messageId"] == start["messageId"]
+    assert len(checked) == 2
+    followup = await invoke(model, operation_id="retained-product-evidence", deliver_response=False)
+    assert followup.status_code == 200, followup.text
+    assert len(checked) == 3
+    assert [claim.text for claim in checked[-1].sections[0].claims] == ["é" * 5000, "The guide requires a review."]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("revoke_after_pause", [False, True])
+async def test_product_claims_wait_for_current_sources_before_release(model, transport, monkeypatch, stream, revoke_after_pause):
+    from src.agentauth import chat_product_release
+    from src.agentauth.chat_model_stream import MEDIA_TYPE
+    from src.knowledge import product_explain
+
+    answer = {
+        "sections": [
+            {
+                "claims": [
+                    {
+                        "text": "Revoked source claim",
+                        "citation_id": "a" * 64,
+                        "source_id": "source-a",
+                        "kind": "repository",
+                        "native_revision": "rev-1",
+                        "analyzed_revision": "rev-1",
+                        "evidence": [{"ref": "https://example.test/source-a"}],
+                    }
+                ]
+            }
+        ],
+        "coverage": {"status": "complete"},
+        "truncation": {"truncated": False},
+    }
+    evidence = {"status": "ok", "product_answer": answer}
+    first_delta = asyncio.Event()
+    continue_generation = asyncio.Event()
+    revoked = False
+    checked = []
+    provider_result = model.provider.return_value
+    answer_text = "Revoked source claim https://example.test/source-a\n" + "Résumé 😀\n" * 700
+
+    async def provider(**kwargs):
+        await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": "Revoked source claim"})
+        first_delta.set()
+        await continue_generation.wait()
+        # Providers may split a long answer into hundreds of tiny fragments.
+        remaining = answer_text[len("Revoked source claim") :]
+        fragment_size = 29
+        assert len(range(0, len(remaining), fragment_size)) >= 200
+        for offset in range(0, len(remaining), fragment_size):
+            await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": remaining[offset : offset + fragment_size]})
+        return provider_result
+
+    async def contexts():
+        yield object()
+
+    async def verify(answer, _context_db, _gateway_db, _actor, product_id):
+        assert answer.sections[0].claims[0].text == "Revoked source claim"
+        assert product_id == "product-a"
+        checked.append(True)
+        if revoked:
+            raise HTTPException(404, "Product evidence is no longer available")
+
+    monkeypatch.setattr(chat_product_release, "get_agent_context_db", contexts)
+    monkeypatch.setattr(
+        chat_product_release,
+        "owner_tools",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                offered=["knowledge___explain"],
+                owner_id="human",
+            )
+        ),
+    )
+    monkeypatch.setattr(chat_product_release, "bound_product", AsyncMock(return_value="product-a"))
+    monkeypatch.setattr(chat_product_release, "stored_product_actor", AsyncMock(return_value=SimpleNamespace(org_id="tenant")))
+    monkeypatch.setattr(product_explain, "verify_answer_current", verify)
+    # This scenario changes Product source visibility while model authority stays
+    # fixed. Keep the real provider loop, but avoid hundreds of repeated emulator
+    # reads for that fixed authority. Route entry, provider boundaries and delivery
+    # still use the real checks; per-delta and silent-provider revocation have
+    # separate tests in test_chat_model_execution.py.
+    provider_authorize = AsyncMock(return_value=None)
+    invoke_provider = model.service._invoke
+
+    async def invoke_with_fixed_authority(*, authorize, **kwargs):
+        await authorize()
+        result = await invoke_provider(authorize=provider_authorize, **kwargs)
+        await authorize()
+        return result
+
+    monkeypatch.setattr(model.service, "_invoke", invoke_with_fixed_authority)
+    model.provider.side_effect = provider
+    body = {
+        "run_id": "run-user",
+        "session_id": "session-a",
+        "operation_id": "revoked-product",
+        "request": execution_fixtures.REQUEST,
+        "deliver_response": True,
+        "evidence": evidence,
+    }
+    # A readiness timeout or failed assertion must drain the request before
+    # the fixture closes its database; otherwise a later case can hang during
+    # event-loop cleanup with the previous request still holding connections.
+    async with asyncio.TaskGroup() as requests:
+        request = requests.create_task(
+            model.client.post(
+                "/v1/chat/model/invoke",
+                json=body,
+                headers={"Accept": MEDIA_TYPE} if stream else None,
+            )
+        )
+        try:
+            async with asyncio.timeout(5):
+                await first_delta.wait()
+            transport.client.send_message.assert_not_called()
+            revoked = revoke_after_pause
+        finally:
+            continue_generation.set()
+    response = request.result()
+    if revoke_after_pause:
+        if stream:
+            frames = [json.loads(line) for line in response.text.splitlines()]
+            assert [frame["type"] for frame in frames] == ["error"]
+            assert frames[0]["code"] == "denied"
+        else:
+            assert response.status_code == 404, response.text
+        transport.client.send_message.assert_not_called()
+        assert "Revoked source claim" not in response.text
+        assert "https://example.test/source-a" not in response.text
+    else:
+        assert response.status_code == 200, response.text
+        if stream:
+            frames = [json.loads(line) for line in response.text.splitlines()]
+            assert frames[-1]["type"] == "receipt"
+            assert "".join(frame["text"] for frame in frames[:-1]) == answer_text
+        events = [json.loads(call.kwargs["MessageBody"])["event"] for call in transport.client.send_message.call_args_list]
+        deltas = [event["delta"] for event in events if event["event_type"] == "TEXT_MESSAGE_CONTENT"]
+        assert "".join(deltas) == answer_text
+        assert len(deltas) == (len(answer_text) + 1023) // 1024
+        assert all(len(delta) <= 1024 for delta in deltas)
+        assert [event["stream_sequence"] for event in events] == list(range(len(events)))
+    assert provider_authorize.await_count >= 200
+    model.provider.assert_awaited_once()
+    assert checked == [True]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("retained_tools", [False, True])
+@pytest.mark.parametrize("revocation", ["before", "during", "none"])
+async def test_followup_revalidates_retained_product_sources_without_new_evidence(
+    model,
+    transport,
+    monkeypatch,
+    stream,
+    retained_tools,
+    revocation,
+):
+    from src.agentauth import chat_data_routes, chat_product_release
+    from src.agentauth.chat_model_stream import MEDIA_TYPE
+    from src.knowledge import product_explain
+
+    claim_text = "Source A deploys in stages"
+    source_url = "https://example.test/source-a"
+    answer = {
+        "sections": [
+            {
+                "claims": [
+                    {
+                        "text": claim_text,
+                        "citation_id": "a" * 64,
+                        "source_id": "source-a",
+                        "kind": "repository",
+                        "native_revision": "rev-1",
+                        "analyzed_revision": "rev-1",
+                        "evidence": [{"ref": source_url}],
+                    }
+                ]
+            }
+        ],
+        "coverage": {"status": "complete"},
+        "truncation": {"truncated": False},
+    }
+    tools = AsyncMock(return_value=SimpleNamespace(offered=["knowledge___explain"], owner_id="human"))
+    retrieved = AsyncMock(return_value={"tool": "knowledge___explain", "receipt_id": "receipt-a", "status": "confirmed", "result": answer})
+    monkeypatch.setattr(chat_data_routes, "owner_tools", tools)
+    monkeypatch.setattr(chat_data_routes, "execute_platform_tool", retrieved)
+    monkeypatch.setattr(chat_product_release, "owner_tools", tools)
+    monkeypatch.setattr(chat_product_release, "bound_product", AsyncMock(return_value="product-a"))
+    monkeypatch.setattr(chat_product_release, "stored_product_actor", AsyncMock(return_value=SimpleNamespace(org_id="tenant")))
+
+    async def contexts():
+        yield object()
+
+    revoked = False
+    checked = []
+
+    async def verify(cited, _context_db, _gateway_db, _actor, product_id):
+        assert product_id == "product-a"
+        assert cited.sections[0].claims[0].text == claim_text
+        checked.append(True)
+        if revoked:
+            raise HTTPException(404, "Product evidence is no longer available")
+
+    monkeypatch.setattr(chat_product_release, "get_agent_context_db", contexts)
+    monkeypatch.setattr(product_explain, "verify_answer_current", verify)
+    tool_response = await model.client.post(
+        "/v1/chat/data/tools/call",
+        json={
+            "run_id": "run-user",
+            "tool": "knowledge___explain",
+            "request_id": "retrieve-a",
+            "arguments": {"question": "How does source A deploy?"},
+        },
+    )
+    assert tool_response.status_code == 200, tool_response.text
+    model.provider.return_value["content"] = [{"type": "text", "text": f"{claim_text} {source_url}"}]
+    first = await invoke(model, operation_id="first-turn", deliver_response=False)
+    assert first.status_code == 200, first.text
+    prior = [{"role": "assistant", "content": f"{claim_text} {source_url}"}]
+    if retained_tools:
+        prior = [
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "explain-a", "name": "knowledge___explain", "input": {"question": "How does source A deploy?"}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "explain-a", "content": json.dumps(tool_response.json()["result"]), "is_error": False}
+                ],
+            },
+            *prior,
+        ]
+    checked.clear()
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def provider(**kwargs):
+        await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": f"{claim_text} {source_url}"})
+        paused.set()
+        await resume.wait()
+        return model.provider.return_value
+
+    model.provider.side_effect = provider
+    revoked = revocation == "before"
+    pending = asyncio.create_task(
+        model.client.post(
+            "/v1/chat/model/invoke",
+            json={
+                "run_id": "run-user",
+                "session_id": "session-a",
+                "operation_id": "followup-turn",
+                "deliver_response": True,
+                "request": {"messages": [*prior, {"role": "user", "content": "Repeat that answer"}], "max_tokens": 64},
+            },
+            headers={"Accept": MEDIA_TYPE} if stream else None,
+        )
+    )
+    try:
+        async with asyncio.timeout(5):
+            await paused.wait()
+        transport.client.send_message.assert_not_called()
+        revoked = revocation != "none"
+    finally:
+        resume.set()
+        response = await pending
+    retrieved.assert_awaited_once()
+    assert checked == [True]
+    if revoked:
+        assert claim_text not in response.text and source_url not in response.text
+        transport.client.send_message.assert_not_called()
+        if stream:
+            frames = [json.loads(line) for line in response.text.splitlines()]
+            assert len(frames) == 1
+            assert frames[0]["type"] == "error" and frames[0]["code"] == "denied"
+        else:
+            assert response.status_code == 404, response.text
+    else:
+        assert response.status_code == 200, response.text
+        published = " ".join(call.kwargs["MessageBody"] for call in transport.client.send_message.call_args_list)
+        assert claim_text in published and source_url in published
+
+
+def provenance_answer(source_id):
+    return {
+        "sections": [
+            {
+                "claims": [
+                    {
+                        "text": f"Claim from {source_id}",
+                        "citation_id": "a" * 64,
+                        "source_id": source_id,
+                        "kind": "repository",
+                        "native_revision": "rev-1",
+                        "analyzed_revision": "rev-1",
+                        "evidence": [{"ref": f"https://example.test/{source_id}"}],
+                    }
+                ]
+            }
+        ],
+        "coverage": {"status": "complete"},
+        "truncation": {"truncated": False},
+    }
+
+
+async def test_product_provenance_preserves_concurrent_sources_and_deduplicates(model, monkeypatch):
+    from src.agentauth.chat_product_release import retain_product_answer, retained_product_answer
+
+    authority = model.runtime[1]
+    table = authority.context_table
+    update = table.update_item
+    interleaved = False
+
+    def concurrent_update(**kwargs):
+        nonlocal interleaved
+        if not interleaved:
+            interleaved = True
+            retain_product_answer(authority, model.launch, provenance_answer("source-b"))
+        return update(**kwargs)
+
+    monkeypatch.setattr(table, "update_item", concurrent_update)
+    retain_product_answer(authority, model.launch, provenance_answer("source-a"))
+    retain_product_answer(authority, model.launch, provenance_answer("source-a"))
+    reloaded = SimpleNamespace(context_table=boto3.resource("dynamodb", region_name="us-east-1").Table(table.name))
+    retained = retained_product_answer(reloaded, model.launch)
+    assert sorted(claim.source_id for claim in retained.sections[0].claims) == ["source-a", "source-b"]
+
+
+@pytest.mark.parametrize("bound", ["claims", "bytes"])
+async def test_product_provenance_limit_never_drops_previous_sources(model, bound):
+    from src.agentauth.chat_product_release import retain_product_answer, retained_product_answer
+
+    authority = model.runtime[1]
+    answer = provenance_answer("source-a")
+    if bound == "claims":
+        answer["sections"][0]["claims"] = [provenance_answer(f"source-{index}")["sections"][0]["claims"][0] for index in range(50)]
+        extra = provenance_answer("source-extra")
+    else:
+        answer["sections"][0]["claims"][0]["text"] = "a" * 15_000
+        extra = provenance_answer("source-extra")
+        extra["sections"][0]["claims"][0]["text"] = "b" * 15_000
+    retain_product_answer(authority, model.launch, answer)
+    previous = retained_product_answer(authority, model.launch)
+    with pytest.raises(HTTPException) as refused:
+        retain_product_answer(authority, model.launch, extra)
+    assert refused.value.status_code == 409
+    assert refused.value.detail["error"] == "product_context_limit"
+    assert retained_product_answer(authority, model.launch) == previous
+
+
+@pytest.mark.parametrize("failure", ["corrupt", "foreign", "unavailable"])
+async def test_product_provenance_failures_never_reach_model_or_owner(model, transport, monkeypatch, failure):
+    table = model.runtime[1].context_table
+    if failure == "unavailable":
+        monkeypatch.setattr(table, "get_item", Mock(side_effect=EndpointConnectionError(endpoint_url="https://example.test/store")))
+    else:
+        attribute, value = ("productAnswerProvenance", "invalid-json") if failure == "corrupt" else ("ownerUserId", "other-user")
+        table.update_item(
+            Key={"PK": "session#session-a", "SK": "header"}, UpdateExpression=f"SET {attribute} = :value", ExpressionAttributeValues={":value": value}
+        )
+    response = await invoke(model)
+    assert response.status_code == (404 if failure == "foreign" else 503), response.text
+    model.provider.assert_not_awaited()
+    transport.client.send_message.assert_not_called()

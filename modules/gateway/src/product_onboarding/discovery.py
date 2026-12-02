@@ -124,6 +124,9 @@ def configured_devlake():
 
 
 async def discover_devlake_page(db, actor, binding, connection, page, limit, operation):
+    from src.product_onboarding.discovery_evidence import capture_page
+
+    operation._devlake_page_evidence = None
     config = configured_devlake()
     if (
         config is None
@@ -173,6 +176,7 @@ async def discover_devlake_page(db, actor, binding, connection, page, limit, ope
             )
         ):
             return [], None, "unavailable"
+        operation._devlake_page_evidence = capture_page(body, result)
         return resources, {"contract_version": 1, "cursor": next_cursor_value} if next_cursor_value else None, coverage
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return [], None, "unavailable"
@@ -278,6 +282,10 @@ def identity(binding, resource):
 
 
 def connection_fence(connection):
+    from src.gitlab.managed_source import ManagedGitlabConnection
+
+    if isinstance(connection, ManagedGitlabConnection):
+        return ("managed_gitlab", connection.id, connection.org_id, connection.revision, connection.subject, connection.native_user_id)
     if isinstance(connection, ChannelTenantMap):
         return (
             connection.id,
@@ -311,6 +319,7 @@ def binding_fence(binding):
         binding.provider,
         binding.installation_id,
         binding.credential_id,
+        getattr(binding, "managed_gitlab_product_id", None),
         binding.namespace,
         binding.native_id,
         binding.unlinked_at,
@@ -443,6 +452,9 @@ async def run_attempt(db, actor, operation: ProductOperation):
     await db.commit()
     await db.refresh(operation)
     receipt = progress(operation.receipt or {})
+    # A reclaimed attempt retains its own history. Cursor-created operations use
+    # progress() too, but must never inherit their predecessor's execution proof.
+    receipt.update({key: operation.receipt[key] for key in ("execution_pages", "execution_status") if key in (operation.receipt or {})})
     bindings = operation.request["binding_ids"]
     source_revisions = operation.request.get("source_revisions")
     connection_fences = operation.request.get("connection_fences")
@@ -559,6 +571,10 @@ async def run_attempt(db, actor, operation: ProductOperation):
             next_receipt["resources"].append(candidate)
         if failure:
             break
+        if operation.request.get("adapter") == "devlake":
+            from src.product_onboarding.discovery_evidence import admit_page
+
+            next_receipt = await admit_page(db, operation, next_receipt)
         if next_page is None:
             next_receipt["index"] += 1
             next_receipt["page"] = 1

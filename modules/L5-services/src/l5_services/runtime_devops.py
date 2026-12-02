@@ -45,7 +45,10 @@ def factory():
     adapter = DevopsOperations()
 
     async def authorize(run, claim, operation):
-        adapter.selected(run)
+        if not (operation == "operational_review" and claim.kind == "operational_review"
+                and run.service_id == "devops" and run.input.get("capability") == "prevention"
+                and run.admission.get("causal_origin") == "operational_review"):
+            adapter.selected(run)
         if operation == "materialize" and run.input.get("sources"):
             await runtime_support.verify_source_receipts(run, claim, sources, "devops")
             return None
@@ -55,11 +58,26 @@ def factory():
 
     async def binding_authorize(intent, claim):
         if intent.authorization.get("purpose") == "devops_resource_verification":
+            workload_client = "ecs" if intent.request.get("resource_selection", {}).get("workload_kind") == "ecs" else "lambda"
+            clients = {"devops-agent", "iam", workload_client, "logs"}
+            if intent.request.get("resource_selection", {}).get("diagnostic_access"):
+                clients.add("cloudtrail")
             verified, identity, provider, deadline = await runtime_support.setup_provider_session(
                 intent, claim, transport, sessions, runtime_support.provider_session,
-                service_id="devops", client_name="devops-agent", allowed_clients={"devops-agent", "iam", "lambda", "logs"})
+                service_id="devops", client_name="devops-agent", allowed_clients=clients)
+            async def role_session():
+                _verified, _identity, role_provider, _deadline = await runtime_support.setup_provider_session(
+                    intent, claim, transport, sessions, runtime_support.provider_session,
+                    service_id="devops", client_name="iam", allowed_clients={"iam"}, devops_resource_role_setup=True)
+                # The broker rechecks STS for each session, so verified_at changes.
+                # Compare the complete authority and the stable provider identity.
+                if _verified != verified or any(_identity.get(field) != identity.get(field)
+                                                for field in ("account_id", "role_arn", "region")):
+                    raise AuthorityRevoked("resource role setup selection changed")
+                return role_provider
             return verified, DevopsBindingAdapter(provider.client("devops-agent"), identity, intent,
-                                                  sessions=sessions, resource_session=provider, resource_expiry=deadline)
+                                                  sessions=sessions, resource_session=provider, resource_expiry=deadline,
+                                                  role_session_factory=role_session)
         verified, identity, client = await runtime_support.setup_provider_session(
             intent, claim, transport, sessions, runtime_support.provider_session,
             service_id="devops", client_name="devops-agent")

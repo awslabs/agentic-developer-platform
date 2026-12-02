@@ -346,6 +346,13 @@ async def _confirmed_repository_attempt(
     )
     assert preview.status_code == 201, preview.text
     assert not [request for request in requests if request[0] != "GET"]
+    preview_read_url = f"/v1/products/{product_id}/projects/{project_id}/operations/{preview.json()['id']}"
+    before_reads = list(requests)
+    preview_read = await test_client.get(preview_read_url)
+    assert preview_read.status_code == 200, preview_read.text
+    assert preview_read.json()["repository_plan"] == plan
+    assert preview_read.json()["handoff_operation_id"] is None
+    assert requests == before_reads
     confirmation = {
         "target": "repository_create",
         "action": "create_repository",
@@ -372,6 +379,14 @@ async def _confirmed_repository_attempt(
     if not lost_response:
         assert result.json()["repository"]["native_id"] == "91"
         assert result.json()["repository"]["applied_plan"] == confirmation["repository_plan"]
+        assert result.json()["repository"]["protections_applied"] is True
+        assert result.json()["repository"]["coverage"] == "complete"
+    before_reads = list(requests)
+    preview_read = await test_client.get(preview_read_url)
+    assert preview_read.status_code == 200, preview_read.text
+    assert preview_read.json()["handoff_operation_id"] == result.json()["id"]
+    assert preview_read.json()["repository_plan"] == plan
+    assert requests == before_reads
     assert [request[1] for request in requests if request[0] == "POST"] == ["/repos/example/template/generate"]
     assert [request[1] for request in requests if request[0] == "PUT"] == (
         [] if lost_response else ["/repos/example/fresh-project/branches/main/protection"]
@@ -458,6 +473,8 @@ async def repository_explicit_create(test_client, test_engine, db_session, sourc
             "native_id": "91",
             "owner_native_id": "27",
             "applied_plan": attempt["plan"],
+            "protections_applied": True,
+            "coverage": "complete",
         }
         assert preview is not None and preview.provider_operation_id == operation.id
         assert preview.request["plan"] == {**attempt["plan"], "confirmed": False}

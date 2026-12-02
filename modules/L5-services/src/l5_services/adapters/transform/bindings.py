@@ -1,4 +1,31 @@
-"""Conservative cleanup of a receipt-owned Transform definition."""
+"""Adopt qualified definitions and conservatively clean receipt-owned resources."""
+
+from copy import deepcopy
+from datetime import UTC, datetime
+
+from l5_services.workers.execution import AuthorityRevoked
+
+
+class QualifiedTransformBinding:
+    """Use current broker-verified qualification; never claim a fresh AWS read."""
+
+    def __init__(self, verified, identity):
+        self.verified = deepcopy(verified)
+        self.identity = {key: identity.get(key) for key in ("account_id", "role_arn", "region")}
+
+    async def read(self, reference, verified):
+        observation = self.verified.get("transform_binding_readback")
+        try:
+            expiry = datetime.fromisoformat(observation["qualification_expires_at"])
+            if (verified != self.verified or observation["native_resource_ref"] != reference
+                    or observation["provider_identity"] != self.identity
+                    or observation["scope"] != verified["scope"]
+                    or observation["state"] != "ready" or observation["gaps"]
+                    or expiry.tzinfo is None or expiry <= datetime.now(UTC)):
+                raise ValueError("qualified binding selection changed")
+        except (KeyError, TypeError, ValueError) as error:
+            raise AuthorityRevoked("Transform binding qualification unavailable") from error
+        return deepcopy(observation)
 
 
 class TransformDefinitionCleanup:

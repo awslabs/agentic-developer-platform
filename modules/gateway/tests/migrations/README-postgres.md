@@ -20,6 +20,23 @@ Each test gets a freshly created database on one session-scoped server, so
 trigger state, sequences and identity counters cannot leak between tests —
 identity values are part of what the generation-id tests assert on.
 
+Use `pg_url` (and `connect` for tracked psycopg2 connections) when the test
+exercises an actual upgrade, downgrade, or an empty/historical schema. Keep
+the migration calls and seed rows between revisions visible in those tests.
+
+Use `pg_head_url` for behavior that requires the current schema, such as
+transaction receipts, reader recovery, worker leases, or model/schema parity.
+`pg_head_connect` opens tracked psycopg2 connections to that same clone. Each
+worker builds one immutable template with real Alembic migrations and gives
+each test its own database clone; committed rows, DDL, and sequences remain
+isolated. Changes to migration or imported application sources invalidate the
+template. This avoids replaying the full history for every functional case
+without replacing migrations with ORM `create_all` or sharing mutable data.
+
+The first template build is cold fixture setup and counts toward the normal
+pytest timeout. Migration-history tests still run their actual revision paths;
+using a template is not a way to exempt expensive setup from the deadline.
+
 ## Running them
 
 `pgserver` publishes wheels for **Python 3.12 and older only**. The repo's main

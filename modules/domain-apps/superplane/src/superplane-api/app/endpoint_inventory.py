@@ -210,6 +210,10 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
     # are equivalent today. Recorded because the previous comment claimed a
     # per-caller filter that no handler performs.
     ("POST", "/workspaces"): (Scope.ORGANIZATION, Permission.PROVISION),
+    ("POST", "/workspaces/register-existing-cluster"): (
+        Scope.ORGANIZATION,
+        Permission.ADMINISTER,
+    ),
     ("GET", "/workspaces"): (Scope.ORGANIZATION, Permission.READ),
     # Issue #6048. Organization-scoped like `GET /workspaces` above: this lists
     # shared-placement eligibility across the caller's whole organization, not
@@ -245,7 +249,48 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Permission.PROVISION,
     ),
     ("GET", "/workspaces/{workspace_id}/nodes"): (Scope.WORKSPACE, Permission.READ),
+    ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/execution"): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
+    ("POST", "/workspaces/{workspace_id}/deployments/{dep_id}/execution"): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
     # -- Deployments spend money --------------------------------------------
+    ("POST", "/workspaces/{workspace_id}/capacity-requests/preview"): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
+    ("POST", "/workspaces/{workspace_id}/capacity-requests"): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
+    (
+        "POST",
+        "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations",
+    ): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
+    ("GET", "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
+    (
+        "GET",
+        "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload",
+    ): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
+    (
+        "POST",
+        "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt",
+    ): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
     ("GET", "/workspaces/{workspace_id}/deployment-profiles"): (
         Scope.WORKSPACE,
         Permission.READ,
@@ -283,6 +328,10 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Permission.READ,
     ),
     ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/accounting"): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
+    ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/result"): (
         Scope.WORKSPACE,
         Permission.READ,
     ),
@@ -395,6 +444,17 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Permission.PROVISION,
     ),
     ("POST", "/workspaces/{workspace_id}/bootstrap-recovery/observe"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/observe"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    (
+        "POST",
+        "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/cancel-unstarted-preparation",
+    ): (
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),

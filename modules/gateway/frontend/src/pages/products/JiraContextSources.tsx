@@ -20,7 +20,11 @@ export default function JiraContextSources({ productId, projectId, onSaved, setu
 
   return <div aria-label="Jira context" className="space-y-3 rounded border p-4">
     {!setup && <><h3 className="font-semibold">Jira context</h3>
-    <p>Connect Jira projects and boards for live issue, backlog and sprint reads. Context is fetched when you or an agent asks for it.</p></>}
+    <p>Connect Jira Spaces and boards for live issue, backlog and sprint reads. Context is fetched when you or an agent asks for it.</p></>}
+    {setup && <div className="space-y-2 text-sm">
+      <p>Connect your <strong>Jira site</strong>, then select the work to share. A <strong>Jira Space</strong> is what Jira previously called a project. An optional <strong>board</strong> provides the team’s backlog and sprint view.</p>
+      <p>Jira Plans combine work from Spaces, boards and filters. ADP currently connects Spaces and boards; importing a Plan is not supported.</p>
+    </div>}
     {isPlatformAdmin && <JiraSystemConnection key={productId} productId={productId} onChanged={refreshConnections} initialSetup={setup} />}
     {!isPlatformAdmin && setup && <p role="status">Shared credentials require a platform administrator. You can select a Jira source below once an administrator has enabled a connection for this Product.</p>}
     <JiraSourceSelection key={`${productId}:${projectId}:${connectionRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} isPlatformAdmin={isPlatformAdmin} onReadyChange={onReadyChange} />
@@ -112,18 +116,27 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
   const visibleSources = list ? sources.filter(source => source.connection_id === connection) : sources;
   const selection = <>
     {message && <p role="status">{message}</p>}
-    {!list && available && !connections.length && <p>{isPlatformAdmin ? 'Set up shared Jira above, then choose a project and optional board here.' : 'Ask a platform admin to set up shared Jira here for this Product. You can then choose a Jira project and board without providing a token.'}</p>}
+    {connections.length > 0 && (!list || connections.some(item => item.id === connection)) && <div className="space-y-2 text-sm">
+      <h4 className="font-semibold">Choose the Jira work to share</h4>
+      <ol className="list-decimal space-y-1 pl-5">
+        <li>{list ? 'Choose' : 'Select a shared connection, then choose'} a Jira Space (formerly project).</li>
+        <li>Select a board for its backlog and supported sprints, or keep <strong>All Space issues</strong>.</li>
+        <li>Confirm sharing with this Product and select <strong>Connect Jira source</strong>. Use <strong>Read issues</strong> or a board read to check the live result.</li>
+      </ol>
+      <p>Only work the shared identity can access is available. Reads happen when you or an agent requests them.</p>
+    </div>}
+    {!list && available && !connections.length && <p>{isPlatformAdmin ? 'Set up shared Jira above, then choose a Space and optional board here.' : 'Ask a platform admin to set up shared Jira here for this Product. You can then choose a Jira Space and board without providing a token.'}</p>}
     {connections.length > 0 && (!list || connections.some(item => item.id === connection)) && <fieldset disabled={busy} className="space-y-2">
       {!list && <label className="block">Shared connection <select value={connection} onChange={e => chooseConnection(e.target.value)}><option value="">Choose a connection</option>{connections.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>}
       {connection && <>
         <form onSubmit={e => { e.preventDefault(); setProject(''); setBoard(''); setBoards([]); void action(() => discover(connection, 'projects', search)); }}>
-          <label>Find Jira project <input maxLength={100} value={search} onChange={e => setSearch(e.target.value)} /></label> <button type="submit">Search</button>
+          <label>Find Jira Space <input maxLength={100} value={search} onChange={e => setSearch(e.target.value)} /></label> <button type="submit">Search</button>
         </form>
-        <label className="block">Jira project <select value={project} onChange={e => chooseProject(e.target.value)}><option value="">Choose a project</option>{projects.map(p => <option key={p.id} value={String(p.id)}>{p.name} ({p.key})</option>)}</select></label>
-        {projectOffset !== null && <button type="button" onClick={() => void action(() => discover(connection, 'projects', search, projectOffset))}>More Jira projects</button>}
+        <label className="block">Jira Space (formerly project) <select value={project} onChange={e => chooseProject(e.target.value)}><option value="">Choose a Space</option>{projects.map(p => <option key={p.id} value={String(p.id)}>{p.name} ({p.key})</option>)}</select></label>
+        {projectOffset !== null && <button type="button" onClick={() => void action(() => discover(connection, 'projects', search, projectOffset))}>More Jira Spaces</button>}
       </>}
       {project && <>
-        <label className="block">Board <select value={board} onChange={e => setBoard(e.target.value)}><option value="">All project issues</option>{boards.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}</select></label>
+        <label className="block">Board <select value={board} onChange={e => setBoard(e.target.value)}><option value="">All Space issues</option>{boards.map(b => <option key={b.id} value={String(b.id)}>{b.name}</option>)}</select></label>
         {boardOffset !== null && <button type="button" onClick={() => void action(() => discover(connection, 'boards', project, boardOffset))}>More boards</button>}
         <label className="block"><input type="checkbox" checked={share} onChange={e => setShare(e.target.checked)} /> Share this source with this Product’s members and their agents</label>
         <button type="button" disabled={!share} onClick={() => void action(save)}>Connect Jira source</button>
@@ -167,7 +180,7 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
       </button>
       {connection === row.id && <div className="product-source-results space-y-3">
         <h4 className="font-semibold">Sources in {row.label}</h4>
-        <p>Choose Jira projects and boards for live issues, backlogs and sprints.</p>
+        <p>Choose Jira Spaces and boards for live issues, backlogs and sprints.</p>
         {selection}
         {isPlatformAdmin && <a href="/settings/connections" className="underline">Manage Jira connection</a>}
       </div>}

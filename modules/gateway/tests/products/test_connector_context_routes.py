@@ -346,6 +346,34 @@ async def test_module_transition_revokes_contexts_grants_and_cell_generation(tes
 
 
 @pytest.mark.asyncio
+async def test_module_can_enable_for_profile_without_collection(test_client, db_session, app, operation_authority, monkeypatch):
+    from src.product_onboarding.discovery import connector_enabled
+
+    authority = operation_authority
+    tenant_id = authority["collection"].tenant_id
+    operator = authority["service"].model_copy(update={"org_id": tenant_id, "credential_scopes": ["connector:module:transition"]})
+
+    async def authenticated_operator(request: Request):
+        request.state.token_context = operator
+
+    app.dependency_overrides[verify_internal_or_irsa] = authenticated_operator
+    path = f"/internal/v1/connector-contexts/module/{tenant_id}"
+    assert (await test_client.put(path, json={"enabled": False})).status_code == 200
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "false")
+    enabled = await test_client.put(path, json={"enabled": True})
+    assert enabled.status_code == 200
+    assert enabled.json()["enabled"] is True
+    assert await connector_enabled(db_session, tenant_id)
+    assert not connector_context_routes._flags_enabled()
+
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+    assert not await connector_enabled(db_session, tenant_id)
+    denied = await test_client.put(path, json={"enabled": True})
+    assert denied.status_code == 503 and denied.json()["detail"]["code"] == "feature_disabled"
+    assert (await test_client.put(path, json={"enabled": False})).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_observed_flag_disable_remains_revoked_after_flag_rebound(test_client, db_session, operation_authority, monkeypatch):
     created = await test_client.post("/internal/v1/connector-contexts/resolve", json=operation_authority["body"])
     assert created.status_code == 201
@@ -901,7 +929,7 @@ async def test_shared_cell_requires_shared_connection_and_compatible_policy(test
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["none", "expired", "cancelled", "attempt", "fence", "source", "cell", "grant", "consumer", "binding"])
+@pytest.mark.parametrize("change", ["none", "expired", "cancelled", "attempt", "fence", "source", "cell", "grant", "consumer", "binding", "job"])
 async def test_collection_context_reads_durable_product_work_lease(test_client, db_session, app, operation_authority, change):
     from src.products.models import ProductOperation
 
@@ -957,6 +985,8 @@ async def test_collection_context_reads_durable_product_work_lease(test_client, 
         operation.attempt_count += 1
     elif change == "binding":
         operation.binding_generation += 1
+    elif change == "job":
+        operation.request = {**operation.request, "job_id": "unlinked-job"}
     else:
         field = {"source": "source_ref", "cell": "cell_id", "grant": "grant_id", "consumer": "consumer"}[change]
         operation.request = {**operation.request, field: "foreign"}

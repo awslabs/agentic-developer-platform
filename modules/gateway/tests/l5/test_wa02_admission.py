@@ -64,6 +64,8 @@ async def test_wa_admission_fences_drift_and_keeps_pinned_readback():
     client.reset_mock()
     settings = {
         "enabled": True,
+        "capabilities": ["architecture_review"],
+        "profile_ref": {**source, "record_type": "product", "record_id": product, "record_revision": "1"},
         "classification": "internal",
         "limits": {
             "deadline_seconds": 3600,
@@ -138,6 +140,14 @@ async def test_wa_admission_fences_drift_and_keeps_pinned_readback():
             async def current(*args):
                 return configuration, version
 
+            async def profile(*args):
+                return {
+                    "tenant_id": tenant,
+                    "project_id": project,
+                    "revision": 1,
+                    "configuration": {"selected_capabilities": [{"capability": "well_architected", "ownership_mode": "managed"}]},
+                }
+
             async def authority(*args):
                 return BindingStore(session, tenant, product, project, "well_architected"), verified
 
@@ -148,6 +158,7 @@ async def test_wa_admission_fences_drift_and_keeps_pinned_readback():
                 return client
 
             backend.current = current
+            backend.profile = profile
             backend.binding_authority = authority
             backend.source_rights = rights
             app = FastAPI()

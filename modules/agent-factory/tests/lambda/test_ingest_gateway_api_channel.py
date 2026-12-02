@@ -539,3 +539,19 @@ class TestTheTurnGetsTheRealIngestContract:
         assert result["statusCode"] == 200
         assert mocked_aws_services["sessions"].get_item(Key={"session_id": SESSION}).get("Item") is None
         assert _drain_queue(mocked_aws_services["sqs"]) == []
+
+
+def test_gitlab_planning_binding_survives_without_github_routing(mocked_aws_services):
+    handler = _import_handler(mock_bedrock=MagicMock())
+    connection = {"provider": "gitlab", "instance": "https://gitlab.example.test", "project_id": 5}
+    first = handler.lambda_handler(envelope(message_id="gitlab-plan", repository="tenant/product/service", issue="3",
+                                            repository_connection=connection), None)
+    assert first["statusCode"] == 200
+    assert json.loads(first["body"])["status"] == "processing"
+    row = mocked_aws_services["sessions"].get_item(Key={"session_id": SESSION})["Item"]
+    assert row["intake_repository_connection"] == connection
+    task = _drain_queue(mocked_aws_services["sqs"])[0]
+    assert not task["repo_owner"] and not task["repo_name"]
+    changed = handler.lambda_handler(envelope(message_id="gitlab-plan", repository="tenant/product/service", issue="3",
+                                              repository_connection={**connection, "instance": "https://other.example.test"}), None)
+    assert changed["statusCode"] == 409 and "retry_token_reused" in changed["body"]

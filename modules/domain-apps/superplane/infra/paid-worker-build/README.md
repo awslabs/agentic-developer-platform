@@ -38,6 +38,29 @@ the [ownership migration procedure](../BUILD-OWNERSHIP-MIGRATION.md) instead of
 creating competing owners. Turning `enabled` off after creation plans deletion;
 that is an explicit teardown requiring review, not a way to skip maintenance.
 
+For full installation retirement, use the app-owned teardown entrypoint before
+removing the control-plane repository or platform state. Keep the original
+private input file (`account_id`, `region`, `environment`, and `enabled=true`)
+and select the exact builder backend:
+
+```bash
+platform/scripts/undeploy.sh --superplane-infrastructure \
+  --kind paid-worker-build --account 000000000220 --region us-east-1 \
+  --environment dev \
+  --state-key dev/modules/superplane/paid-worker-build/terraform.tfstate \
+  --variables /private/paid-builder.tfvars.json --output-dir /private/paid-builder-retirement
+```
+
+The first run only prepares a private, delete-only plan. Review its five owned
+resources, identities and hashes; rerun the same command with `--apply` to apply
+that proposal. Both passes refuse active builds, changed ownership, extra role
+policies/profiles and other consumers of the boundary. No build is cancelled by
+this entrypoint. It snapshots the source contract, preserves the original state
+lineage, and verifies the project, log group and IAM resources are absent.
+The app ECR repository, release evidence, backend and runtime are outside this
+builder operation. Core teardown refuses to proceed while the builder state
+still owns resources.
+
 Validation runs remotely through the control-plane Terraform test suite's
 `paid_worker_build.tftest.hcl`, using a mocked AWS provider. It checks disabled
 zero-resource plans and enabled project, source, trust, timeout and IAM scope.

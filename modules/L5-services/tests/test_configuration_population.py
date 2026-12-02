@@ -44,6 +44,72 @@ class ConfigurationPopulationTests(unittest.TestCase):
         settings["source_refs"].clear()
         self.assertEqual(self.profile["configuration"]["basic"]["repositories"], [self.repository])
 
+    def test_devops_offers_repositories_but_inherits_only_environments(self):
+        environment = self.reference("environment", "region-example", "version-1", "connection-b")
+        self.profile["configuration"]["selected_capabilities"] = [{"capability": "devops", "ownership_mode": "integrated"}]
+        self.profile["configuration"]["advanced"] = {"environments": [environment]}
+        self.sources["items"][1]["resources"].append(environment)
+        choices = {"service_id": "devops", "devops": {"space_mode": "create"}, "capabilities": ["investigation"], "enabled": False}
+
+        options = configuration_options(self.profile, self.sources, "devops")
+        self.assertEqual(options["sources"], [self.repository, environment])
+        self.assertIn("release_readiness", options["capabilities"])
+        settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, choices, "devops")
+        self.assertEqual(settings["source_refs"], [environment])
+        self.assertIn("source_refs", inherited)
+
+        selected = [environment, self.repository]
+        explicit = {**choices, "source_refs": selected,
+                    "overrides": [{"field": "source_refs", "value": selected, "reason": "Select the candidate repository"}]}
+        settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, explicit, "devops")
+        self.assertEqual(settings["source_refs"], selected)
+        self.assertNotIn("source_refs", inherited)
+        for changed in ({"record_revision": "other-commit"}, {"project_id": "other-project"},
+                        {"source_connection_id": "other-connection"}, {"record_type": "document"}):
+            invalid = [environment, {**self.repository, **changed}]
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "currently authorized"):
+                populate_settings(self.profile, self.profile_ref, self.sources, {
+                    **explicit, "source_refs": invalid,
+                    "overrides": [{"field": "source_refs", "value": invalid, "reason": "Invalid selection"}],
+                }, "devops")
+
+    def test_rescan_preference_is_optional_boolean_and_separate_from_provider_selection(self):
+        for value in (False, True):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": value})
+            self.assertIs(settings["continuum_auto_rescan"], value)
+            self.assertNotIn("continuum", settings)
+            self.assertNotIn("continuum_auto_rescan", inherited)
+        for value in ("true", 1, None):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_rescan": True}, 'well_architected')
+
+    def test_automatic_remediation_is_opt_in_and_security_only(self):
+        settings, _ = populate_settings(self.profile, self.profile_ref, self.sources, {})
+        self.assertIsNot(settings.get("continuum_auto_remediate"), True)
+        for value in (True, False):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_remediate": value})
+            self.assertIs(settings["continuum_auto_remediate"], value)
+            self.assertNotIn("continuum_auto_remediate", inherited)
+        for value in ("true", 1, None):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_remediate": value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {"continuum_auto_remediate": True}, 'well_architected')
+
+    def test_delivery_mode_is_security_only_and_cannot_change_native_selection(self):
+        for value in ('pull_request', 'auto_merge'):
+            settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': value})
+            self.assertEqual(settings['continuum_delivery_mode'], value)
+            self.assertNotIn('continuum', settings)
+            self.assertNotIn('continuum_delivery_mode', inherited)
+        for value in (True, None, 'merge', {}):
+            with self.assertRaises(ValueError):
+                populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': value})
+        with self.assertRaises(ValueError):
+            populate_settings(self.profile, self.profile_ref, self.sources, {'continuum_delivery_mode': 'auto_merge'}, 'well_architected')
+
     def test_security_uses_commit_type_for_profile_options_consent_and_triggers(self):
         repository = self.reference("repository", "repo-a", "a" * 40)
         commit = {**repository, "record_type": "repository_commit"}

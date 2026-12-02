@@ -1,3 +1,16 @@
+vi.mock('@/pages/products/services/DevOpsIncidentSetup', async () => {
+  const { useState } = await import('react');
+  return { default: function RetainedSetup({ onSetupComplete, configuration }: {
+    onSetupComplete: () => Promise<void>; configuration: { value: { revision: number } };
+  }) {
+    const [status, setStatus] = useState('Task running');
+    return <div><p>{status}</p><p>Incident revision {configuration.value.revision}</p><button onClick={async () => {
+      setStatus('Finishing report');
+      try { await onSetupComplete(); setStatus('Task ready'); } catch { setStatus('Refresh needs attention'); }
+    }}>Complete setup Task</button></div>;
+  } };
+});
+vi.mock('@/pages/products/services/DevOpsReleaseSetup', () => ({ default: () => null }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -13,6 +26,12 @@ const reference = (projectId: string, recordType = 'connection') => ({ tenant_id
   source_connection_id: 'connection-one', record_type: recordType, record_id: recordType === 'product' ? 'product-one' : 'connection-one', record_revision: '2' });
 const options = (projectId: string) => ({ connections: [reference(projectId)], sources: [{ ...reference(projectId, 'environment'), record_id: 'environment-one' }],
   regions: [], capabilities: ['investigation' as const], unavailable_reasons: ['region_options_unavailable'] });
+const profileOptions = () => {
+  const connection = reference('project-one');
+  const environment = { ...connection, record_type: 'environment', record_id: 'us-east-1' };
+  return { connections: [connection], sources: [environment], regions: ['us-east-1'], capabilities: ['investigation' as const], unavailable_reasons: [],
+    profile_targets: [{ account_id: '123456789012', region: 'us-east-1', connection_ref: connection, environment_ref: environment }] };
+};
 const configuration = (projectId: string) => ({ value: {
   scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: projectId, relationship_revision: '3', owner_id: 'owner-one' },
   configuration_id: 'config-one', revision: 2, state: 'needs_input' as const, handoff_state: 'pending', hash: 'hash', inherited_fields: ['purpose', 'source_refs'], gaps: ['investigation.needs_space'],
@@ -44,15 +63,114 @@ describe('DevOps simple setup', () => {
     vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] });
     vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
   });
-  it('shows three compact summaries, one refresh action and no editing or recovery controls by default', async () => {
+  it.each(['identical', 'revision', 'access'] as const)('retains the completed Task card and refreshes operation reads only for changed configuration (%s)', async change => {
+    view();
+    await screen.findByRole('button', { name: 'Complete setup Task' });
+    await waitFor(() => expect(listDevOpsRuns).toHaveBeenCalledTimes(1));
+    const current = configuration('project-one');
+    if (change === 'revision') current.value.revision = 3;
+    if (change === 'access') current.value.gaps = ['execution_delegation'];
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(current as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByText('Task ready')).toBeVisible();
+    expect(screen.getByText(`Incident revision ${current.value.revision}`)).toBeVisible();
+    expect(screen.queryByText('Task running')).not.toBeInTheDocument();
+    expect(listDevOpsRuns).toHaveBeenCalledTimes(change === 'identical' ? 1 : 2);
+    expect(listDevOpsResults).toHaveBeenCalledTimes(change === 'identical' ? 1 : 2);
+  });
+  it('keeps user edits when a completed Task refreshes current configuration', async () => {
+    view(); const panel = await edit();
+    await userEvent.clear(within(panel).getByLabelText('AWS Region'));
+    await userEvent.type(within(panel).getByLabelText('AWS Region'), 'us-west-2');
+    await close();
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByText('Task ready')).toBeVisible();
+    const reopened = await edit();
+    expect(within(reopened).getByLabelText('AWS Region')).toHaveValue('us-west-2');
+    expect(within(reopened).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+  it('preserves the Task card on a temporary refresh error while keeping saves gated', async () => {
+    view(); await screen.findByRole('button', { name: 'Complete setup Task' });
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 503 });
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByText('Refresh needs attention')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
+  });
+  it('removes the Task card when configuration access is revoked during refresh', async () => {
+    view(); await screen.findByRole('button', { name: 'Complete setup Task' });
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 403 });
+    await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('access is unavailable');
+    expect(screen.queryByRole('button', { name: 'Complete setup Task' })).not.toBeInTheDocument();
+  });
+  it('prefills a sole verified Product target, labels its origin and saves without technical entry', async () => {
+    const choices = profileOptions();
+    vi.mocked(getDevOpsOptions).mockResolvedValue(choices);
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 404 });
+    vi.mocked(saveDevOpsConfiguration).mockResolvedValue(configuration('project-one') as never);
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('0');
+    expect(within(panel).getByLabelText('Filled from Product profile')).toHaveTextContent('123456789012');
+    expect(within(panel).getByLabelText('AWS Region')).toHaveValue('us-east-1');
+    expect(within(panel).getByLabelText('AWS Region').closest('details')).not.toHaveAttribute('open');
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save changes' }));
+    expect(saveDevOpsConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
+      enabled: false, overrides: [], devops: expect.objectContaining({ hosting_connection_ref: choices.connections[0], region: 'us-east-1',
+        accounts: [{ account_id: '123456789012', environments: [{ environment_ref: choices.sources[0] }] }] }),
+    }), undefined);
+    const payload = vi.mocked(saveDevOpsConfiguration).mock.calls[0][2];
+    expect(payload).not.toHaveProperty('source_refs'); // Existing shared Profile inheritance remains the authority.
+    expect(payload).not.toHaveProperty('region');
+  });
+  it('requires a choice between Product targets and fills only the selected account and environment', async () => {
+    const choices = profileOptions();
+    const second = { ...choices.profile_targets[0], account_id: '222222222222', region: 'us-west-2',
+      connection_ref: { ...choices.connections[0], record_id: 'connection-two', source_connection_id: 'connection-two' },
+      environment_ref: { ...choices.sources[0], record_id: 'us-west-2', source_connection_id: 'connection-two' } };
+    choices.connections.push(second.connection_ref); choices.sources.push(second.environment_ref); choices.profile_targets.push(second);
+    vi.mocked(getDevOpsOptions).mockResolvedValue(choices);
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 404 });
+    vi.mocked(saveDevOpsConfiguration).mockResolvedValue(configuration('project-one') as never);
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
+    expect(within(panel).getByLabelText('AWS Region')).toHaveValue('');
+    await userEvent.selectOptions(within(panel).getByLabelText('Product AWS environment'), '1');
+    expect(within(panel).getByLabelText('Filled from Product profile')).toHaveTextContent('222222222222');
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save changes' }));
+    expect(vi.mocked(saveDevOpsConfiguration).mock.calls[0][2]).toEqual(expect.objectContaining({ source_refs: [second.environment_ref],
+      devops: expect.objectContaining({ hosting_connection_ref: second.connection_ref, region: 'us-west-2',
+        accounts: [{ account_id: second.account_id, environments: [{ environment_ref: second.environment_ref }] }] }) }));
+  });
+  it('preserves existing setup when fresh profile suggestions differ', async () => {
+    vi.mocked(getDevOpsOptions).mockResolvedValue(profileOptions());
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
+    expect(within(panel).getByLabelText('Accounts and workload references (JSON array)')).toHaveValue('[]');
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+  });
+  it('removes the profile provenance when the account draft is manually changed', async () => {
+    vi.mocked(getDevOpsOptions).mockResolvedValue(profileOptions());
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 404 });
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Filled from Product profile')).toBeInTheDocument();
+    await userEvent.click(within(panel).getByText('Advanced configuration'));
+    await userEvent.clear(within(panel).getByLabelText('Accounts and workload references (JSON array)'));
+    expect(within(panel).queryByLabelText('Filled from Product profile')).not.toBeInTheDocument();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
+  });
+  it('groups shared AWS settings above the investigation card and keeps workload fields visible', async () => {
     view(); await waitFor(() => expect(within(screen.getByRole('region', { name: 'Workload', exact: true })).getByText('environment-one', { exact: true })).toBeVisible());
     const setup = within(screen.getByRole('region', { name: 'Setup', exact: true }));
+    expect(setup.getByRole('region', { name: 'Shared AWS setup', exact: true })).toBeVisible();
+    expect(setup.getByRole('region', { name: 'Investigation', exact: true })).toBeVisible();
     for (const name of ['Workload', 'AWS connection', 'DevOps workspace']) expect(setup.getByRole('region', { name, exact: true })).toBeVisible();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('ECS service ARN')).toBeVisible();
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Read retained setup receipt|Read owner consent/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Refresh/ })).toHaveLength(1);
-    expect(within(screen.getByRole('navigation', { name: 'DevOps service sections' })).getAllByRole('link').map(item => item.textContent)).toEqual(['Setup', 'Runs & schedules', 'Results']);
+    expect(within(setup.getByRole('region', { name: 'Shared AWS setup', exact: true })).getAllByRole('button', { name: /Refresh/ })).toHaveLength(1);
+    expect(within(screen.getByRole('navigation', { name: 'DevOps service sections' })).getAllByRole('link').map(item => item.textContent)).toEqual(['Setup', 'Results']);
   });
   it('hydrates reordered references, keeps normal editor fields visible and retains the draft across closing', async () => {
     const current = configuration('project-one');
@@ -63,7 +181,7 @@ describe('DevOps simple setup', () => {
     view(); const panel = await edit();
     expect(within(panel).getByLabelText('Hosting AWS connection')).toHaveValue('0');
     expect(within(panel).getByRole('checkbox', { name: 'environment-one' })).toBeChecked();
-    expect(within(panel).getByLabelText('AWS Region').closest('details')).toBeNull();
+    expect(within(panel).getByLabelText('AWS Region').closest('details')).toHaveAttribute('open');
     await userEvent.clear(screen.getByLabelText('AWS Region')); await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
     await close(); await navigate('Results'); await edit();
     expect(screen.getByLabelText('AWS Region')).toHaveValue('us-west-2');
@@ -102,11 +220,12 @@ describe('DevOps simple setup', () => {
     const current = configuration('project-one'); const ref = reference('project-one', 'resource');
     const saved = { ...current, value: { ...current.value, settings: { ...current.value.settings, enabled: true, region: 'us-east-1',
       overrides: [{ field: 'region', value: 'us-east-1', reason: 'Workload region' }], devops: { ...current.value.settings.devops,
-        trigger_policies: [{ kind: 'manual', enabled: true, capability: 'investigation', resource_refs: [{ ...ref, record_id: 'arn:aws:lambda:us-east-1:111122223333:function:example-worker' }],
+        trigger_policies: [{ kind: 'manual', binding_id: 'binding-one', enabled: true, capability: 'investigation', resource_refs: [{ ...ref, record_id: 'arn:aws:lambda:us-east-1:111122223333:function:example-worker' }],
           telemetry_refs: [{ ...ref, record_type: 'telemetry', record_id: 'arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/example-worker:*' }] }],
       } } } };
     vi.mocked(getDevOpsConfiguration).mockResolvedValue(saved as never); vi.mocked(saveDevOpsConfiguration).mockResolvedValue(saved as never);
-    view(); expect(await screen.findByText('example-worker')).toBeVisible(); expect(screen.getByText('/aws/lambda/example-worker')).toBeVisible();
+    view(); expect(await screen.findByLabelText('Lambda function ARN')).toHaveValue('arn:aws:lambda:us-east-1:111122223333:function:example-worker');
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue('arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/example-worker:*');
     await edit(); expect(screen.queryByText(/Resource setup requires a saved disabled/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(saveDevOpsConfiguration).toHaveBeenCalledOnce());
@@ -151,10 +270,10 @@ describe('DevOps simple setup', () => {
     expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('access is unavailable');
     expect(screen.queryByText('environment-one')).not.toBeInTheDocument();
   });
-  it('keeps the old capability URL usable by opening run activities', async () => {
+  it('keeps the old capability URL usable by opening capability setup', async () => {
     window.history.replaceState({}, '', '/#l5-devops-capabilities'); view();
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Runs & schedules', exact: true })).toBeVisible());
-    await screen.findByRole('heading', { name: 'Start an investigation' });
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Setup', exact: true })).toBeVisible());
+    await screen.findByRole('region', { name: 'Investigation', exact: true });
     expect(screen.queryByRole('combobox', { name: 'Run activity' })).not.toBeInTheDocument();
     fireEvent(window, new HashChangeEvent('hashchange'));
   });

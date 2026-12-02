@@ -25,6 +25,31 @@ from tests.products.test_l5_devops_setup_activation import (
 __all__ = ["api_setup", "l5_owner"]
 
 
+@pytest.fixture
+async def app(monkeypatch):
+    """Exercise the real Product/L5 endpoints with production middleware."""
+    from src import app as app_module
+
+    required = {
+        "src.products.routes",
+        "src.products.source_routes",
+        "src.products.source_snapshot_routes",
+        "src.l5_integration",
+        "src.internal.l5_product_routes",
+        "src.internal.l5_snapshot_routes",
+        "src.internal.l5_credential_routes",
+        "src.internal.assume_role_routes",
+    }
+    assert required <= set(app_module.UNIT_MODULES)
+    # Unrelated router construction consumes the scenario's deadline under
+    # coverage. Keep registration order and all real authority dependencies.
+    modules = [name for name in app_module.UNIT_MODULES if name in required]
+    with monkeypatch.context() as registration:
+        registration.setattr(app_module, "UNIT_MODULES", modules)
+        application = app_module.create_app()
+    yield application
+
+
 async def assert_report_recovery_after_consent_expiry(client, db, setup, run, original, parent, prior_work):
     from fastapi import HTTPException
     from l5_services.models.work import Work
@@ -214,6 +239,253 @@ async def begin_verification(client, db, fixture):
     )
     assert accepted.status_code == 202, accepted.text
     return grant, accepted.json()
+
+
+async def test_prepared_setup_owner_saves_verified_access_policy(test_client, db_session, resource_setup, l5_owner, monkeypatch):
+    from dataclasses import FrozenInstanceError
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from src import l5_devops_access_policy
+    from src.auth.l5_owner_delegation import _owner
+    from src.l5_devops_access_policy import resolve_access_policy
+    from src.l5_integration import GatewayConfigurationBackend
+    from src.l5_setup_task_execution import SetupExecutionBackend
+    from src.l5_setup_task_scope import SetupReadOwner
+
+    item, setup = resource_setup, resource_setup.setup
+    secrets = Mock()
+    secrets.current_version_id.return_value = setup.fixture.reference["record_revision"]
+    monkeypatch.setattr(l5_devops_access_policy, "SecretsManagerHelper", lambda **_: secrets)
+    await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    actor = SetupReadOwner(setup.tenant, l5_owner.user_id, l5_owner.team_id)
+    scope = SimpleNamespace(
+        db=db_session,
+        backend=SimpleNamespace(actor=actor),
+        draft=SimpleNamespace(tenant_id=setup.tenant, task={"execution": {"configuration_hash": setup.draft["hash"]}}),
+        context={
+            "product_id": setup.fixture.product_id,
+            "project_id": setup.fixture.project_id,
+            "execution": {"configuration_id": setup.draft["configuration_id"], "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()},
+        },
+    )
+    current = AsyncMock(return_value=scope)
+    backend = SetupExecutionBackend(scope, current, SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
+    product, project = setup.fixture.product_id, setup.fixture.project_id
+    configuration, version = await _owner(backend, product, project, "devops")
+    policy = await resolve_access_policy(backend, product_id=product, project_id=project, binding_id=item.operation["binding_id"])
+    settings = deepcopy(version.settings)
+    settings["devops"]["access_policy_ref"] = policy["policy_ref"]
+    saved = await backend.save(product, project, "devops", settings, "setup-owner-access-policy", None, f'"{version.hash}"')
+    assert saved["revision"] == version.revision + 1
+    assert saved["settings"]["devops"]["access_policy_ref"] == policy["policy_ref"]
+    await db_session.refresh(configuration)
+    assert configuration.current_revision == saved["revision"]
+    assert actor.auth_source == "prepared_setup_task" and actor.token_use == "task_read"
+    assert actor.is_admin is False
+    with pytest.raises(FrozenInstanceError):
+        actor.token_use = "access"
+    # Fresh policy sessions must still revalidate the selected connection.
+    secrets.current_version_id.return_value = "rotated"
+    with pytest.raises(HTTPException) as changed:
+        await resolve_access_policy(backend, project_id=project, reference=policy["policy_ref"])
+    assert changed.value.detail["code"] == "selected_connection_changed"
+    # A copied prepared identity does not become a login or retain execution
+    # authority when placed on the ordinary backend.
+    ordinary = GatewayConfigurationBackend(db_session, actor.model_copy(deep=True))
+    with pytest.raises(HTTPException) as denied:
+        await _owner(ordinary, product, project, "devops")
+    assert denied.value.detail["code"] == "not_found"
+    current.side_effect = HTTPException(403, detail={"code": "owner_revoked"})
+    with pytest.raises(HTTPException) as revoked:
+        await _owner(backend, product, project, "devops")
+    assert revoked.value.detail["code"] == "owner_revoked"
+
+
+async def test_unchanged_expired_receipt_uses_explicit_fresh_provider_readback(test_client, db_session, resource_setup, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from l5_services.devops.access_policy import PolicyUnavailable, access_policy_document
+
+    from src import l5_devops_resource_revalidation as revalidation
+
+    item, setup = resource_setup, resource_setup.setup
+    await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
+    receipt = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
+    original = deepcopy(receipt.resource_observation)
+    initial = access_policy_document(binding, receipt, now=datetime.now(UTC))
+    future = datetime.now(UTC) + timedelta(minutes=20)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future
+
+    monkeypatch.setattr(revalidation, "datetime", Clock)
+    clients = {"devops-agent": setup.native, "iam": item.iam, "lambda": item.function, "logs": item.logs}
+    monkeypatch.setattr(revalidation.DevopsService, "selected_provider", AsyncMock(return_value=SimpleNamespace(client=lambda name: clients[name])))
+    with pytest.raises(PolicyUnavailable):
+        access_policy_document(binding, receipt, now=future)
+    before = (item.iam.get_role.call_count, setup.native.get_association.call_count, item.function.get_function.call_count)
+    proof = await revalidation.revalidate(db_session, binding, receipt, binding.scope["owner_id"])
+    after = (item.iam.get_role.call_count, setup.native.get_association.call_count, item.function.get_function.call_count)
+    assert all(a > b for a, b in zip(after, before))
+    assert access_policy_document(binding, receipt, now=future, readback=proof) == initial
+    for invalid in (
+        replace(proof, observation_digest="other"),
+        replace(proof, generation=proof.generation + 1),
+        replace(proof, valid_until=future),
+        replace(proof, verified_at=future + timedelta(seconds=1)),
+    ):
+        with pytest.raises(PolicyUnavailable):
+            access_policy_document(binding, receipt, now=future, readback=invalid)
+    assert receipt.resource_observation == original
+    assert setup.native.associate_service.call_count == 1
+
+
+async def test_ecs_managed_reader_uses_api_consent_and_installed_worker(test_client, db_session, resource_setup, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    item, setup = resource_setup, resource_setup.setup
+    body = {
+        "workload_kind": "ecs",
+        "resource_arn": "arn:aws:ecs:us-east-1:123456789012:service/application/api",
+        "telemetry_arn": "arn:aws:logs:us-east-1:123456789012:log-group:/ecs/application:*",
+        "manage_role": True,
+    }
+    path = setup.path + "/bindings/" + item.operation["binding_id"] + "/resource-selection"
+    stale = await test_client.post(path, json=body, headers={"If-Match": '"stale"'})
+    assert stale.status_code == 412
+    current = await test_client.get(setup.path + "/configuration")
+    prepared = await test_client.post(path, json=body, headers={"If-Match": current.headers["etag"]})
+    assert prepared.status_code == 200, prepared.text
+    item.selection = prepared.json()["resource_selection"]
+    spec = prepared.json()["managed_role"]
+    assert item.selection["manage_role"] is True and item.selection["role_arn"] == spec["role_arn"]
+    assert prepared.json()["installation_inputs"]["reader_scope"] == spec["tags"][0]["Value"]
+    item.iam.create_role.assert_not_called()
+    setup.native.associate_service.assert_not_called()
+    state = {}
+
+    def read_role(**kwargs):
+        if "role" not in state:
+            raise ClientError({"Error": {"Code": "NoSuchEntity"}}, "GetRole")
+        return {"Role": state["role"]}
+
+    def create_role(**kwargs):
+        assert kwargs == {
+            "RoleName": spec["role_name"],
+            "AssumeRolePolicyDocument": json.dumps(spec["trust"]),
+            "Tags": spec["tags"],
+            "PermissionsBoundary": spec["permissions_boundary_arn"],
+        }
+        state["role"] = {
+            "Arn": spec["role_arn"],
+            "AssumeRolePolicyDocument": spec["trust"],
+            "Tags": spec["tags"],
+            "PermissionsBoundary": {"PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": spec["policy_arn"]},
+        }
+
+    item.iam.get_role.side_effect = read_role
+    item.iam.create_role.side_effect = create_role
+    item.iam.list_role_policies.return_value = {"PolicyNames": []}
+    item.iam.get_policy.return_value = {"Policy": {"Arn": spec["policy_arn"], "DefaultVersionId": "v1"}}
+    item.iam.get_policy_version.return_value = {"PolicyVersion": {"Document": spec["policy"]}}
+    item.iam.list_attached_role_policies.side_effect = lambda **kwargs: {"AttachedPolicies": state.get("attached", [])}
+    item.iam.attach_role_policy.side_effect = lambda **kwargs: state.update(
+        attached=[{"PolicyName": spec["policy_name"], "PolicyArn": kwargs["PolicyArn"]}]
+    )
+    ecs = Mock()
+    cluster = "arn:aws:ecs:us-east-1:123456789012:cluster/application"
+    ecs.describe_clusters.return_value = {"clusters": [{"clusterArn": cluster}], "failures": []}
+    ecs.describe_services.return_value = {
+        "services": [{"serviceArn": body["resource_arn"], "clusterArn": cluster, "status": "ACTIVE"}],
+        "failures": [],
+    }
+    item.association["configuration"]["aws"]["assumableRoleArn"] = spec["role_arn"]
+    clients = {"devops-agent": setup.native, "iam": item.iam, "ecs": ecs, "logs": item.logs}
+    monkeypatch.setattr(runtime_support, "provider_session", lambda credentials, region: SimpleNamespace(client=lambda name, **kwargs: clients[name]))
+    _, accepted = await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    completed = await test_client.get(setup.path + "/binding-operations/" + accepted["operation_id"])
+    assert completed.json()["state"] == "succeeded", completed.text
+    item.iam.create_role.assert_called_once()
+    item.iam.attach_role_policy.assert_called_once_with(RoleName=spec["role_name"], PolicyArn=spec["policy_arn"])
+    item.iam.put_role_policy.assert_not_called()
+    references = await test_client.get(setup.path + "/bindings/" + item.operation["binding_id"] + "/resources")
+    assert references.status_code == 200, references.text
+    assert references.json()["resource_refs"][0]["record_id"] == body["resource_arn"]
+    policies = [json.loads(call.kwargs["session_policy"]) for call in setup.assumed.call_args_list]
+    creation = [s for p in policies for s in p["Statement"] if s.get("Action") == "iam:CreateRole"]
+    # The broker rechecks authority before each provider call; every renewed
+    # setup session must require the boundary, while CreateRole executes once.
+    assert creation and all(s["Condition"]["StringEquals"]["iam:PermissionsBoundary"] == spec["policy_arn"] for s in creation)
+    attachment = [s for p in policies for s in p["Statement"] if s.get("Action") == "iam:AttachRolePolicy"]
+    assert attachment and all(s["Condition"]["StringEquals"]["iam:PolicyARN"] == spec["policy_arn"] for s in attachment)
+    assert all(
+        "iam:PutRolePolicy" not in s.get("Action", []) and "iam:CreatePolicyVersion" not in s.get("Action", [])
+        for p in policies
+        for s in p["Statement"]
+    )
+    assert all(len(json.dumps(policy, separators=(",", ":"))) <= 2048 for policy in policies)
+    setup.native.create_backlog_task.assert_not_called()
+
+
+async def test_blocked_resource_setup_can_prepare_the_same_scope_again(test_client, db_session, resource_setup):
+    setup = resource_setup.setup
+    binding = await db_session.get(Binding, (setup.tenant, resource_setup.operation["binding_id"]))
+    binding.state, binding.gaps = "blocked", ["managed_resource_role_AccessDenied"]
+    await db_session.commit()
+    current = await test_client.get(setup.path + "/configuration")
+    selection = resource_setup.selection
+    response = await test_client.post(
+        setup.path + "/bindings/" + binding.binding_id + "/resource-selection",
+        json={
+            "workload_kind": "lambda",
+            "resource_arn": selection["resource_arn"],
+            "telemetry_arn": selection["telemetry_arn"],
+            "role_arn": selection["role_arn"],
+        },
+        headers={"If-Match": current.headers["etag"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["resource_selection"] == selection
+    setup.native.associate_service.assert_not_called()
+
+
+async def test_workload_discovery_filters_foreign_resources_and_is_read_only(test_client, resource_setup, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.l5_backend_devops import DevopsService
+
+    setup = resource_setup.setup
+    tagging, provider = Mock(), Mock()
+    product = setup.draft["scope"]["product_id"]
+    tags = [{"Key": "Product", "Value": product}]
+    own = "arn:aws:ecs:us-east-1:123456789012:service/application/api"
+    tagging.get_resources.return_value = {
+        "ResourceTagMappingList": [
+            {"ResourceARN": own, "Tags": tags},
+            {"ResourceARN": own.replace("123456789012", "000000000000"), "Tags": tags},
+            {"ResourceARN": own.replace("us-east-1", "us-west-2"), "Tags": tags},
+            {"ResourceARN": own + "-other", "Tags": [{"Key": "Product", "Value": "other"}]},
+        ]
+    }
+    provider.client.return_value = tagging
+    selected = AsyncMock(return_value=provider)
+    monkeypatch.setattr(DevopsService, "selected_provider", selected)
+    response = await test_client.get(setup.path + "/bindings/" + resource_setup.operation["binding_id"] + "/workload-options")
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == [{"arn": own, "kind": "ecs", "label": own}]
+    assert tagging.get_resources.call_args.kwargs["TagFilters"] == [{"Key": "Product", "Values": [product]}]
+    assert json.loads(selected.call_args.kwargs["session_policy"])["Statement"][0]["Action"] == "tag:GetResources"
+    resource_setup.iam.create_role.assert_not_called()
+    setup.native.associate_service.assert_not_called()
 
 
 @pytest.mark.parametrize("api_setup", ["create", "adopt"], indirect=True)
@@ -670,3 +942,274 @@ async def test_resource_stale_lease_denied_before_provider_call(test_client, db_
     setup.native.reset_mock()
     assert not await setup.worker.execute(setup.messages.pop())
     assert setup.native.mock_calls == [] and item.iam.mock_calls == []
+
+
+@pytest.mark.parametrize("denied_read", [False, True, "update"])
+async def test_setup_task_upgrades_diagnostic_reader_and_closes_consent(test_client, db_session, resource_setup, l5_owner, monkeypatch, denied_read):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
+    from l5_services.models.setup_draft import SetupDraft
+
+    from src import l5_devops_access_policy
+    from src.l5_integration import GatewayConfigurationBackend
+    from src.l5_setup_execution_contract import SetupExecutionInput, prepare_execution
+    from src.l5_setup_task_execution import SetupExecutionBackend, advance, plan
+    from src.l5_setup_task_scope import SetupReadOwner
+    from src.shared.models.vault import CredentialServiceDelegation
+
+    item, setup = resource_setup, resource_setup.setup
+    old_grant, _ = await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    response = await test_client.delete(setup.path + "/delegations/" + old_grant["delegation_id"], headers={"If-Match": '"1"'})
+    assert response.status_code == 200, response.text
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
+    owner_backend = GatewayConfigurationBackend(db_session, l5_owner)
+    p, j = setup.fixture.product_id, setup.fixture.project_id
+    values = {k: item.selection[k] for k in ("workload_kind", "resource_arn", "telemetry_arn")}
+    values.update(binding_id=binding.binding_id, reader_mode="managed", access_profile="diagnostics")
+    evidence = [
+        {"id": "selected", "kind": "investigation_target", "value": values},
+        {"id": "deployment", "kind": "deployment", "value": {"resource_arn": values["resource_arn"], "exists": True}},
+    ]
+    selected = await prepare_execution(
+        owner_backend,
+        p,
+        j,
+        "investigation",
+        SetupExecutionInput(
+            mode="configure_access",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            resource_access={
+                **{k: values[k] for k in ("workload_kind", "resource_arn", "telemetry_arn")},
+                "manage_role": True,
+                "diagnostic_access": True,
+            },
+        ),
+        evidence,
+    )
+    assert selected["resource_selection"]["replace_association"] == {"association_id": "association-one", "role_arn": item.selection["role_arn"]}
+    resource = ResourceSelection(**selected["resource_selection"])
+    spec = managed_role_spec(resource, "arn:aws:aidevops:us-east-1:123456789012:agentspace/new-space")
+    item.iam.get_role.return_value = {
+        "Role": {
+            "Arn": spec["role_arn"],
+            "AssumeRolePolicyDocument": spec["trust"],
+            "Tags": spec["tags"],
+            "PermissionsBoundary": {"PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": spec["policy_arn"]},
+        }
+    }
+    item.iam.list_role_policies.return_value = {"PolicyNames": []}
+    item.iam.list_attached_role_policies.return_value = {"AttachedPolicies": [{"PolicyName": spec["policy_name"], "PolicyArn": spec["policy_arn"]}]}
+    item.iam.get_policy.return_value = {"Policy": {"Arn": spec["policy_arn"], "DefaultVersionId": "v1"}}
+    item.iam.get_policy_version.return_value = {"PolicyVersion": {"Document": spec["policy"]}}
+    item.function.get_function_event_invoke_config.return_value = {"FunctionArn": resource.resource_arn}
+    trail = Mock()
+    trail.lookup_events.return_value = {"Events": []}
+    if denied_read is True:
+        from botocore.exceptions import ClientError
+
+        trail.lookup_events.side_effect = ClientError({"Error": {"Code": "AccessDeniedException"}}, "LookupEvents")
+    clients = {"devops-agent": setup.native, "iam": item.iam, "lambda": item.function, "logs": item.logs, "cloudtrail": trail}
+    monkeypatch.setattr(runtime_support, "provider_session", lambda credentials, region: SimpleNamespace(client=lambda name, **kwargs: clients[name]))
+
+    def update_association(**kwargs):
+        assert kwargs["associationId"] == "association-one"
+        if denied_read == "update":
+            from botocore.exceptions import ClientError
+
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}, "ResponseMetadata": {"RequestId": "request-one"}}, "UpdateAssociation")
+        item.association["configuration"] = kwargs["configuration"]
+        setup.native.list_associations.side_effect = lambda **kwargs: {"associations": [deepcopy(item.association)]}
+        return {"association": item.association}
+
+    setup.native.update_association.side_effect = update_association
+    secrets = Mock()
+    secrets.current_version_id.return_value = setup.fixture.reference["record_revision"]
+    monkeypatch.setattr(l5_devops_access_policy, "SecretsManagerHelper", lambda **_: secrets)
+    context = dict(
+        schema_version="l5.setup-autofill.v1",
+        context_id=str(uuid4()),
+        capability="investigation",
+        product_id=p,
+        project_id=j,
+        selection={},
+        current_values=values,
+        evidence=evidence,
+        execution=selected,
+    )
+    draft = SetupDraft(
+        tenant_id=setup.tenant,
+        draft_id=str(uuid4()),
+        product_id=p,
+        project_id=j,
+        owner_id=l5_owner.user_id,
+        service_id="devops",
+        capability="investigation",
+        revision=1,
+        values=values,
+        selection={},
+        task={
+            "request": {"persona": "agent-task-gpt-l5-service-setup", "inputs": {"l5_setup": context}},
+            "execution": {"phase": "discovering", "effects": {}, "configuration_hash": selected["configuration_hash"]},
+        },
+    )
+    db_session.add(draft)
+    await db_session.commit()
+    scope = SimpleNamespace(
+        db=db_session, draft=draft, context=context, backend=SimpleNamespace(actor=SetupReadOwner(setup.tenant, l5_owner.user_id, l5_owner.team_id))
+    )
+    backend = SetupExecutionBackend(scope, AsyncMock(return_value=scope), SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
+    document = {k: context[k] for k in ("schema_version", "context_id", "capability")}
+    document.update(values=values, sources={k: "selected" for k in values}, notes=[])
+    journal = await plan(scope, document)
+    journal = await advance(scope, backend, journal)
+    assert journal["phase"] == "configuring"
+    journal = await advance(scope, backend, journal)
+    assert journal["phase"] == "verifying"
+    assert (await advance(scope, backend, journal))["phase"] == "verifying"
+    assert len(setup.messages) == 1
+    assert await setup.worker.execute(setup.messages.pop())
+    journal = await advance(scope, backend, journal)
+    assert journal["phase"] == ("access_failed" if denied_read else "ready"), journal
+    assert journal["effects"]["consent_closed"]
+    grant = await db_session.get(CredentialServiceDelegation, journal["effects"]["delegation"]["delegation_id"], populate_existing=True)
+    assert grant.revoked_at is not None
+    trail.lookup_events.assert_called_once()
+    if denied_read == "update":
+        from tests.products.test_l5_association_reconciliation import assert_reconciliation
+
+        await assert_reconciliation(test_client, db_session, setup, journal, resource, clients, monkeypatch)
+    elif denied_read:
+        from sqlalchemy import select
+
+        from src.l5_setup_access_execution import repeatable_access_failure
+
+        setup.native.update_association.assert_not_called()
+        assert await repeatable_access_failure(owner_backend, draft, {"status": "completed"})
+        assert not await repeatable_access_failure(owner_backend, draft, {"status": "failed"})
+        failed_candidate = next(r["observation"] for r in binding.readiness if r["kind"] == "resource_access")
+        assert failed_candidate["status"] == "blocked"
+        assert failed_candidate["resource_selection"] == selected["resource_selection"]
+        assert failed_candidate["resource_arn"] == resource.resource_arn
+        receipt = await db_session.scalar(
+            select(DevopsSpaceIntent)
+            .where(
+                DevopsSpaceIntent.tenant_id == setup.tenant,
+                DevopsSpaceIntent.selection["binding_id"].as_string() == selected["binding_id"],
+            )
+            .order_by(DevopsSpaceIntent.configuration_revision.desc())
+            .limit(1)
+        )
+        observation = deepcopy(receipt.resource_observation)
+        observation["association_journal"]["state"] = "submission_started"
+        receipt.resource_observation = observation
+        await db_session.flush()
+        assert not await repeatable_access_failure(owner_backend, draft, {"status": "completed"})
+    else:
+        assert journal["effects"]["access_policy"]["observations"]["cloudtrail_events_sampled"] == 0
+        setup.native.update_association.assert_called_once()
+        # The Task may inspect the reader after configure_access finishes.
+        # Verification itself advanced the binding generation; follow only its
+        # exact native receipt, without issuing another check or reopening consent.
+        from src.l5_setup_task_scope import SetupDevopsReader
+
+        scope.backend.db = db_session
+        scope.owner_id = l5_owner.user_id
+        scope.relationship_revision = binding.scope["relationship_revision"]
+        context["evidence"].append(
+            {
+                "id": "incident_setup",
+                "kind": "devops_setup",
+                "value": {
+                    "binding_id": binding.binding_id,
+                    "binding_generation": selected["binding_generation"],
+                    "native_space_id": "new-space",
+                    "configuration_hash": selected["configuration_hash"],
+                },
+            }
+        )
+        inspected = await SetupDevopsReader(scope).selected_binding()
+        assert inspected.generation == selected["binding_generation"] + 1
+        assert not setup.messages
+        assert grant.revoked_at is not None
+    setup.native.associate_service.assert_called_once()  # Original association only.
+    setup.native.create_backlog_task.assert_not_called()
+    current = await test_client.get(setup.path + "/configuration")
+    assert current.json()["hash"] == selected["configuration_hash"] and current.json()["settings"]["enabled"] is False
+    policies = [json.loads(call.kwargs["session_policy"]) for call in setup.assumed.call_args_list]
+    assert all(len(json.dumps(policy, separators=(",", ":"))) <= 2048 for policy in policies)
+    for policy in policies:
+        for statement in policy["Statement"]:
+            if statement["Effect"] == "Allow" and statement["Resource"] == "*":
+                actions = statement["Action"] if isinstance(statement["Action"], list) else [statement["Action"]]
+                assert set(actions) <= {"aidevops:ListAgentSpaces", "cloudtrail:LookupEvents"}
+    if not denied_read:
+        from l5_services.devops.access_policy import PolicyUnavailable, access_policy_document
+
+        from src import l5_devops_resource_revalidation as revalidation
+
+        receipt = await db_session.get(
+            DevopsSpaceIntent,
+            (setup.tenant, journal["effects"]["access_policy"]["policy_ref"]["record_id"]),
+            populate_existing=True,
+        )
+        original = deepcopy(receipt.resource_observation)
+        initial = access_policy_document(binding, receipt, now=datetime.now(UTC))
+        future = datetime.now(UTC) + timedelta(minutes=20)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return future
+
+        monkeypatch.setattr(revalidation, "datetime", Clock)
+        provider = AsyncMock(return_value=SimpleNamespace(client=lambda name: clients[name]))
+        monkeypatch.setattr(revalidation.DevopsService, "selected_provider", provider)
+        with pytest.raises(PolicyUnavailable):
+            access_policy_document(binding, receipt, now=future)
+        proof = await revalidation.revalidate(db_session, binding, receipt, binding.scope["owner_id"])
+        assert access_policy_document(binding, receipt, now=future, readback=proof) == initial
+        assert receipt.resource_observation == original
+        session_policy = provider.call_args.kwargs["session_policy"]
+        assert len(session_policy) <= 2048
+        refreshed = json.loads(session_policy)
+        assert [s for s in refreshed["Statement"] if s["Effect"] == "Deny"] == [
+            {
+                "Effect": "Deny",
+                "Action": "*",
+                "Resource": "*",
+                "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": proof.valid_until.isoformat()}},
+            }
+        ]
+        cloudtrail = next(s for s in refreshed["Statement"] if s["Action"] == "cloudtrail:LookupEvents")
+        assert cloudtrail["Resource"] == ["*"]
+        assert cloudtrail["Condition"] == {"StringEquals": {"aws:RequestedRegion": resource.region}}
+        allowed = {
+            action
+            for statement in refreshed["Statement"]
+            if statement["Effect"] == "Allow"
+            for action in (statement["Action"] if isinstance(statement["Action"], list) else [statement["Action"]])
+        }
+        assert allowed == {
+            "iam:GetRole",
+            "iam:ListRolePolicies",
+            "iam:GetRolePolicy",
+            "iam:ListAttachedRolePolicies",
+            "iam:SimulatePrincipalPolicy",
+            "iam:GetPolicy",
+            "iam:GetPolicyVersion",
+            "aidevops:ListAssociations",
+            "aidevops:GetAssociation",
+            *resource.allowed_actions(),
+        }
+        assert sum(s["Action"] == ["iam:GetPolicy", "iam:GetPolicyVersion"] for s in refreshed["Statement"]) == 1
+        assert trail.lookup_events.call_count == 2
+        assert trail.lookup_events.call_args.kwargs["LookupAttributes"] == [{"AttributeKey": "ResourceName", "AttributeValue": resource.resource_arn}]
+        assert trail.lookup_events.call_args.kwargs["MaxResults"] == 1
+        setup.native.update_association.assert_called_once()
+        setup.native.associate_service.assert_called_once()
+        item.iam.create_role.assert_not_called()
+        item.iam.attach_role_policy.assert_not_called()
+        item.iam.put_role_policy.assert_not_called()

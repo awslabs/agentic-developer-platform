@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -201,7 +201,7 @@ async def test_completed_phase_waits_for_bootstrap_registration_before_proxy_and
         assert result.status == "Provisioning"
         with pytest.raises(HTTPException) as unavailable:
             await workspaces.generate_kubeconfig(
-                runtime.workspace_id, runtime.org_id, db
+                runtime.workspace_id, Response(), org_id=runtime.org_id, db=db
             )
         assert unavailable.value.status_code == 400
         with pytest.raises(proxy_service.ProxyError, match="not active"):
@@ -257,7 +257,7 @@ async def test_completed_phase_waits_for_bootstrap_registration_before_proxy_and
     )
     async with runtime.factory() as db:
         response = await workspaces.generate_kubeconfig(
-            runtime.workspace_id, runtime.org_id, db
+            runtime.workspace_id, Response(), org_id=runtime.org_id, db=db
         )
     assert response.kubeconfig == "test-config"
     assert calls == [

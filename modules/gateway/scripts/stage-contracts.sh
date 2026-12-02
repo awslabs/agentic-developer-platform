@@ -129,6 +129,8 @@ cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstr
 cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-management-worker-0025522e.json" "${TARGET}/superplane-bootstrap-management-qualification.json"
 cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-1eb49977.json" "${TARGET}/superplane-bootstrap-reader-qualification.json"
 cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-c8f44a0b.json" "${TARGET}/superplane-bootstrap-partial-reader-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-b00619e2.json" "${TARGET}/superplane-bootstrap-first-reader-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-35a86b61.json" "${TARGET}/superplane-bootstrap-complete-reader-qualification.json"
 
 # Closed bootstrap cleanup runs maintained native code inside the Gateway.
 # Stage only packages, never installer scripts, inputs, tests or credentials.

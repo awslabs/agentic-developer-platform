@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Source-owned requirements and CI evidence input, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "tenant_id", "project_id", "source_connection_id", "source_revision", "policy_revision", "produced_at"],
+  "properties": {
+    "schema_version": {"const": "source-evidence-v1"},
+    "kind": {"enum": ["requirements", "ci"]},
+    "tenant_id": {"$ref": "#/$defs/text"},
+    "project_id": {"$ref": "#/$defs/text"},
+    "source_connection_id": {"$ref": "#/$defs/text"},
+    "source_scope": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "source_system": {"enum": ["github", "gitlab"]},
+    "source_revision": {"$ref": "#/$defs/text"},
+    "policy_revision": {"$ref": "#/$defs/text"},
+    "produced_at": {"$ref": "#/$defs/time"},
+    "source_contract": {"const": "frozen-7299-fixture"},
+    "story": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "title", "brief", "source_url", "updated_at", "state", "snapshot"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"}, "title": {"$ref": "#/$defs/text"},
+        "brief": {"type": "string"}, "source_url": {"type": "string", "format": "uri", "pattern": "^https://"},
+        "updated_at": {"$ref": "#/$defs/time"}, "state": {"$ref": "#/$defs/text"},
+        "snapshot": {"$ref": "#/$defs/artifact"}
+      }
+    },
+    "criteria": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["key", "text", "scenarios"],
+        "properties": {
+          "key": {"$ref": "#/$defs/text"}, "text": {"$ref": "#/$defs/text"},
+          "scenarios": {
+            "type": "array", "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["key", "name", "action", "expected_result"],
+              "properties": {
+                "key": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/text"},
+                "action": {"$ref": "#/$defs/text"}, "expected_result": {"$ref": "#/$defs/text"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "subject_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "test_source_time": {"$ref": "#/$defs/time"},
+    "run_id": {"$ref": "#/$defs/text"},
+    "run_attempt": {"type": "integer", "minimum": 1},
+    "report": {"$ref": "#/$defs/artifact"},
+    "selection": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "evidence_only": {"type": "boolean"},
+    "report_details": {
+      "type": "object", "additionalProperties": false,
+      "required": ["descriptor", "job_id", "parser_version", "tool", "gaps"],
+      "properties": {
+        "descriptor": {"anyOf": [{"$ref": "report-evidence-v1.json"}, {"type": "null"}]},
+        "unsupported_format": {"type": "string", "maxLength": 64},
+        "job_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "parser_version": {"const": "adp-report-1"},
+        "tool": {
+          "type": "object", "additionalProperties": false,
+          "required": ["name", "version", "config_revision"],
+          "properties": {
+            "name": {"$ref": "#/$defs/text"}, "version": {"$ref": "#/$defs/text"},
+            "config_revision": {"$ref": "#/$defs/text"}
+          }
+        },
+        "gaps": {"type": "array", "maxItems": 10, "items": {"enum": [
+          "report_missing", "report_expired", "report_digest_mismatch", "report_limit_exceeded",
+          "unsafe_report", "malformed_report", "report_selection_mismatch", "report_subject_mismatch",
+          "unsupported_report", "report_incomplete", "coverage_denominator_unknown"
+        ]}},
+        "incident_report": {"$ref": "incident-report-v1.json"},
+        "security_findings": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "none": {"type": "integer", "minimum": 0}, "note": {"type": "integer", "minimum": 0},
+            "warning": {"type": "integer", "minimum": 0}, "error": {"type": "integer", "minimum": 0}
+          }
+        },
+        "gate": {
+          "type": "object", "additionalProperties": false, "required": ["gate_id", "decision"],
+          "properties": {
+            "gate_id": {"$ref": "#/$defs/text"},
+            "decision": {"enum": ["passed", "failed", "waived", "blocked", "pending"]}
+          }
+        }
+      }
+    },
+    "results": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["test_id", "attempt", "outcome"],
+        "properties": {
+          "test_id": {"$ref": "#/$defs/text"},
+          "attempt": {"type": "integer", "minimum": 1},
+          "outcome": {"enum": ["passed", "failed", "error", "skipped", "blocked", "cancelled"]}
+        }
+      }
+    },
+    "fixture_results": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["fixture_id", "outcome"],
+        "properties": {
+          "fixture_id": {"$ref": "#/$defs/text"},
+          "outcome": {"enum": ["error", "skipped"]}
+        }
+      }
+    },
+    "coverage": {
+      "type": "object", "additionalProperties": false, "required": ["covered", "total"],
+      "properties": {"covered": {"type": "integer", "minimum": 0}, "total": {"type": "integer", "minimum": 0}}
+    },
+    "deployment": {
+      "type": "object", "additionalProperties": false, "required": ["environment"],
+      "properties": {"environment": {"enum": ["development", "production"]}}
+    },
+    "incident": {
+      "type": "object", "additionalProperties": false, "required": ["restored_at"],
+      "properties": {"restored_at": {"anyOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]}}
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "time": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "artifact": {
+      "type": "object", "additionalProperties": false, "required": ["artifact_id", "version_id", "sha256"],
+      "properties": {
+        "artifact_id": {"$ref": "#/$defs/text"}, "version_id": {"$ref": "#/$defs/text"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  },
+  "oneOf": [
+    {"properties": {"kind": {"const": "requirements"}}, "required": ["source_contract", "story", "criteria"]},
+    {"properties": {"kind": {"const": "ci"}}, "required": ["subject_sha", "test_source_time", "run_id", "run_attempt", "report", "selection", "results"]}
+  ]
+}

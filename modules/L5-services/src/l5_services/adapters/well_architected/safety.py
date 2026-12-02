@@ -7,6 +7,7 @@ import re
 
 from datetime import UTC, datetime, timedelta
 
+from l5_services.adapters.well_architected.profile_contract import is_source_only_aggregation
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.workers.execution import AuthorityRevoked
@@ -145,7 +146,7 @@ async def verify_start_scope(sessions, source_client, archive_store, run, claim,
                 "field_errors": observed.get("fieldErrors")}
     fingerprint = hashlib.sha256(json.dumps(evidence, sort_keys=True, default=str).encode()).hexdigest()
     if (observed.get("arn") != profile_arn or contexts
-            or observed.get("aggregationConfiguration") != []
+            or not is_source_only_aggregation(observed.get("aggregationConfiguration"))
             or observed.get("executionRoleArn") != review.get("execution_role_ref", {}).get("record_id")
             or set(observed.get("pillars") or []) != set(review["pillars"])
             or observed.get("eligibleForArchitectureGeneration") is not True

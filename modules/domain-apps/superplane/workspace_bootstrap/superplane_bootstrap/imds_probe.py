@@ -1,12 +1,14 @@
 """Bounded IMDSv2 reachability probe. Emits no response bodies or tokens."""
 
+import errno
 import http.client
 import socket
 import sys
 
 
 def reachable(host):
-    conn = http.client.HTTPConnection(host, timeout=3)
+    # An explicit port keeps HTTPConnection from splitting a bare IPv6 literal.
+    conn = http.client.HTTPConnection(host, port=80, timeout=3)
     try:
         conn.request(
             "PUT",
@@ -25,7 +27,7 @@ def reachable(host):
         if any(c.isspace() for c in token):
             raise ValueError("invalid token response")
         conn.close()
-        conn = http.client.HTTPConnection(host, timeout=3)
+        conn = http.client.HTTPConnection(host, port=80, timeout=3)
         try:
             conn.request(
                 "GET",
@@ -38,6 +40,10 @@ def reachable(host):
         return True
     except (TimeoutError, socket.timeout, ConnectionRefusedError, ConnectionResetError):
         return False
+    except OSError as error:
+        if error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+            return False
+        raise
     finally:
         conn.close()
 

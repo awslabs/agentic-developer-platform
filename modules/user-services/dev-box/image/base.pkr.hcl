@@ -1,7 +1,7 @@
 packer {
   required_plugins {
     amazon = {
-      version = "~> 1.3"
+      version = "= 1.3.10"
       source  = "github.com/hashicorp/amazon"
     }
   }
@@ -24,14 +24,52 @@ variable "source_revision" {
 }
 
 variable "image_revision" { type = string }
+variable "guest_source_sha256" {
+  type = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.guest_source_sha256))
+    error_message = "Supply the verified complete guest source fingerprint."
+  }
+}
 variable "region" { type = string }
 variable "subnet_id" { type = string }
 variable "build_instance_profile" { type = string }
 variable "kms_key_id" { type = string }
 variable "security_group_id" {
-  description = "Security group for the temporary build instance; empty lets Packer create one. The self-managed build passes the module's SSM-only builder group."
+  description = "Exact platform builder security group; the image build does not create network rules."
   type        = string
-  default     = ""
+  validation {
+    condition     = can(regex("^sg-[0-9a-f]{8,17}$", var.security_group_id))
+    error_message = "Supply the platform image builder security group."
+  }
+}
+variable "environment" {
+  type = string
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,31}$", var.environment))
+    error_message = "Supply the platform environment name."
+  }
+}
+variable "build_caller" {
+  description = "STS UserId of the current build role session; IAM compares it to aws:userid."
+  type        = string
+}
+variable "source_root_device_name" {
+  description = "RootDeviceName read from the exact source AMI before this build."
+  type        = string
+  validation {
+    condition     = can(regex("^/dev/[A-Za-z0-9]+$", var.source_root_device_name))
+    error_message = "Supply the root device name from the selected source AMI."
+  }
+}
+
+locals {
+  builder_tags = {
+    "adp:component"      = "dev-box"
+    "adp:environment"    = var.environment
+    "adp:image-builder"  = "adp-${var.environment}-dev-box-image"
+    "adp:builder-caller" = var.build_caller
+  }
 }
 
 source "amazon-ebs" "dev_box" {
@@ -51,16 +89,28 @@ source "amazon-ebs" "dev_box" {
   ssh_interface               = "session_manager"
   ssh_username                = "ec2-user"
   iam_instance_profile        = var.build_instance_profile
-  security_group_ids          = var.security_group_id == "" ? null : [var.security_group_id]
-  encrypt_boot                = true
-  kms_key_id                  = var.kms_key_id
+  security_group_ids          = [var.security_group_id]
+  # Encrypt at launch and preserve it in CreateImage. Top-level encrypt_boot
+  # forces CopyImage in Amazon plugin 1.3.10, without atomic snapshot tags.
+  launch_block_device_mappings {
+    device_name           = var.source_root_device_name
+    encrypted             = true
+    kms_key_id            = var.kms_key_id
+    delete_on_termination = true
+  }
+  # Packer applies these in CreateKeyPair, RunInstances (including ENI/volume),
+  # and CreateImage (including snapshots), before any cleanup can be required.
+  run_tags        = local.builder_tags
+  run_volume_tags = local.builder_tags
+  snapshot_tags   = local.builder_tags
   ami_name                    = "adp-dev-box-${var.image_revision}-${var.source_revision}"
   ami_description             = "Clean Dev Box Linux base, source ${var.source_revision}"
-  tags = {
+  tags = merge(local.builder_tags, {
     "adp:component"       = "dev-box"
     "adp:source-revision" = var.source_revision
     "adp:image-revision"  = var.image_revision
-  }
+    "adp:guest-source-sha256" = var.guest_source_sha256
+  })
 }
 
 build {
@@ -79,11 +129,45 @@ build {
   }
   provisioner "shell" {
     inline = [
+      "sudo cloud-init status --wait",
       "sudo bash /tmp/adp-prepare-ssh.sh",
       "sudo install -d -m 0755 -o root -g root /opt/adp/crew",
       "sudo install -m 0700 -o root -g root /tmp/adp-publish-shell-model.py /opt/adp/crew/publish_shell_model.py",
       "sudo bash /tmp/adp-prepare-shell.sh",
       "rm -f /tmp/adp-prepare-ssh.sh /tmp/adp-prepare-shell.sh /tmp/adp-publish-shell-model.py",
+    ]
+  }
+  # Amazon plugin 1.3.10 cannot reliably recover an SSM tunnel after a guest
+  # reboot. Restart only sshd, then close this provisioner's verified SSH
+  # session; Packer reconnects with its own key through the live SSM tunnel.
+  provisioner "file" {
+    source      = "${path.root}/reconnect_ssh.py"
+    destination = "/tmp/adp-reconnect-ssh.py"
+  }
+  provisioner "shell" {
+    expect_disconnect = true
+    inline = [
+      "sudo python3 /tmp/adp-reconnect-ssh.py restart --connection \"$SSH_CONNECTION\"",
+    ]
+  }
+  provisioner "shell" {
+    inline_shebang = "/bin/sh -eu"
+    inline = [
+      "sudo python3 /tmp/adp-reconnect-ssh.py verify --connection \"$SSH_CONNECTION\"",
+      "sudo rm -f /tmp/adp-reconnect-ssh.py",
+      "sudo cloud-init status --wait",
+    ]
+  }
+  # Seal only after the new connection has proved the active hardened daemon.
+  provisioner "file" {
+    source      = "${path.root}/seal_image.py"
+    destination = "/tmp/adp-seal-image.py"
+  }
+  provisioner "shell" {
+    inline = [
+      # This is the last guest work; do not reboot after clearing launch keys.
+      "sudo python3 /tmp/adp-seal-image.py",
+      "sudo rm -f /tmp/adp-seal-image.py",
     ]
   }
   post-processor "manifest" {

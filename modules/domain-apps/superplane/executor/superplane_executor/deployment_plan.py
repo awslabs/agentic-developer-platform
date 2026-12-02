@@ -94,6 +94,13 @@ REGIONAL_BINDING_TUPLE = (
 )
 REGIONAL_BINDING_FIELDS = frozenset(REGIONAL_BINDING_TUPLE)
 REGIONAL_PROFILE_FIELDS = (GPU_PROFILE_FIELDS - REGIONAL_BINDING_FIELDS) | {"regions"}
+AWS_HYBRID_PROFILE_FIELDS = REGIONAL_PROFILE_FIELDS | {"hybrid"}
+NATIVE_AWS_PROFILE_FIELDS = (AWS_HYBRID_PROFILE_FIELDS - {"regions"}) | {
+    "aws_native_placement"
+}
+NEBIUS_PROFILE_FIELDS = (
+    GPU_PROFILE_FIELDS - {"image_id", "instance_profile", "vpc_name", "security_group"}
+) | {"compute_connection", "spot", "hybrid"}
 
 
 def compact(value):
@@ -120,7 +127,15 @@ def deployment_identity(org_id, workspace_id, request_id):
 
 
 def execution_steps(
-    org_id, workspace_id, allocation_id, action, *, node_bootstrap=False
+    org_id,
+    workspace_id,
+    allocation_id,
+    action,
+    *,
+    node_bootstrap=False,
+    cleanup=False,
+    direct=False,
+    provider="aws",
 ):
     name = (
         "sp-"
@@ -130,12 +145,26 @@ def execution_steps(
     )
     from .node_command_plan import actions as node_actions
 
-    actions = node_actions(action, node_bootstrap)
+    if provider not in {"aws", "nebius"}:
+        raise OperationRefused("unsupported compute provider")
+    actions = node_actions(action, node_bootstrap, cleanup=cleanup)
+    if provider == "nebius":
+        if node_bootstrap or action not in {"provision", "teardown"}:
+            raise OperationRefused("unsupported Nebius execution steps")
+        actions = (
+            ("launch", "delete_cluster")
+            if action == "provision"
+            else ("delete_cluster",)
+        )
+    if direct:
+        if action != "provision" or node_bootstrap or not cleanup:
+            raise OperationRefused("direct execution requires native bounded cleanup")
+        actions = ("launch", "delete_cluster")
     return compact(
         [
             {
                 "step_id": str(index),
-                "provider": "aws",
+                "provider": provider,
                 "operation_kind": value,
                 "target": name,
             }
@@ -183,6 +212,7 @@ def build_deployment_preview(
     model_options,
     workload_kind="serving",
     batch_options=None,
+    reusable_serving=False,
 ):
     """Build solely from explicit installed profile and canonical DB destination."""
     try:
@@ -193,6 +223,12 @@ def build_deployment_preview(
             PROFILE_FIELDS,
             GPU_PROFILE_FIELDS,
             REGIONAL_PROFILE_FIELDS,
+            AWS_HYBRID_PROFILE_FIELDS,
+            AWS_HYBRID_PROFILE_FIELDS | {"batch_parallelism"},
+            NATIVE_AWS_PROFILE_FIELDS,
+            NATIVE_AWS_PROFILE_FIELDS | {"batch_parallelism"},
+            NEBIUS_PROFILE_FIELDS,
+            NEBIUS_PROFILE_FIELDS | {"batch_parallelism"},
             REGIONAL_PROFILE_FIELDS | {"network"},
         ) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id):
             raise ValueError("unsupported profile")
@@ -207,12 +243,13 @@ def build_deployment_preview(
             or batch_options is not None
         ):
             raise ValueError("model options differ from reviewed profile")
-        # The current controller contract emits one serving replica. Do not
-        # approve multiple replicas and silently run fewer than were requested.
         if workload_kind == "serving" and (
-            type(model_options["replicas"]) is not int or model_options["replicas"] != 1
+            type(model_options["replicas"]) is not int
+            or model_options["replicas"] < 1
+            or model_options["replicas"] * model_options["gpu_per_replica"]
+            > profile["physical_gpus"]
         ):
-            raise ValueError("controller supports one serving replica")
+            raise ValueError("serving replicas exceed approved physical capacity")
         if workload_kind == "batch" and (
             model_options != {}
             or profile["model_options"] != {}
@@ -287,7 +324,9 @@ def build_deployment_preview(
                 allocation_id=allocation_id,
                 target=target,
             )
-        is_regional = "regions" in profile
+        is_nebius = "compute_connection" in profile
+        is_native_aws = "aws_native_placement" in profile
+        is_regional = "regions" in profile or is_native_aws
         shared_fields = (
             "cluster_arn",
             "endpoint",
@@ -297,13 +336,30 @@ def build_deployment_preview(
             "disk_size",
             "service_cidr",
             "certificate_authority",
-        ) + (() if is_regional else REGIONAL_BINDING_TUPLE)
+        ) + (
+            ("region", "compute_connection", "spot")
+            if is_nebius
+            else (() if is_regional else REGIONAL_BINDING_TUPLE)
+        )
         data = {key: profile[key] for key in shared_fields}
         certificate = data.pop("certificate_authority")
+        # Existing exact profiles retain their single-replica approval bytes.
+        # Reusable runtimes explicitly bind replicas even for one node, giving
+        # AWS and Nebius the same approved shared-memory serving contract.
+        if workload_kind == "serving" and (
+            model_options["replicas"] != 1 or reusable_serving
+        ):
+            data["serving_replicas"] = model_options["replicas"]
+        if (is_nebius or "hybrid" in profile) and "batch_parallelism" in profile:
+            data["batch_parallelism"] = profile["batch_parallelism"]
         if is_regional:
-            data["regions_sha256"] = document_digest(profile["regions"])
+            data["regions_sha256"] = document_digest(profile.get("regions", []))
+        if is_native_aws:
+            data["aws_native_placement"] = profile["aws_native_placement"]
         data.update(
-            version=4 if is_regional else (3 if "accelerators" in profile else 2),
+            version=5
+            if is_nebius
+            else (4 if is_regional else (3 if "accelerators" in profile else 2)),
             workload=workload,
             certificate_authority_sha256=hashlib.sha256(
                 certificate.encode()
@@ -311,7 +367,7 @@ def build_deployment_preview(
         )
         capacity_fields = (
             ("accelerators", "max_gpus_per_node", "cpus", "memory_gb")
-            if data["version"] in (3, 4)
+            if data["version"] in (3, 4, 5)
             else ("instance_type",)
         )
         data.update({key: profile[key] for key in capacity_fields})
@@ -333,7 +389,7 @@ def build_deployment_preview(
             "controller_profile_id": profile_id,
             "controller_profile_sha256": document_digest(profile),
             "allocation_id": allocation_id,
-            "provider": "aws",
+            "provider": "nebius" if is_nebius else "aws",
             "provider_account_id": profile["provider_account_id"],
             "max_resource_units": str(physical_gpus),
             "max_runtime_seconds": str(profile["max_runtime_seconds"]),
@@ -344,15 +400,39 @@ def build_deployment_preview(
                 allocation_id,
                 "provision",
                 node_bootstrap="node_bootstrap" in profile,
+                provider="nebius" if is_nebius else "aws",
             ),
             **reference,
         }
+        if is_nebius or "hybrid" in profile:
+            from .nebius_hybrid_plan import (
+                validate as validate_hybrid,
+                steps as hybrid_steps,
+            )
+
+            validate_hybrid(
+                profile["hybrid"], profile["node_count"], profile["cluster_arn"]
+            )
+            parameters["registered_hybrid"] = compact(profile["hybrid"])
+            if is_nebius:
+                parameters["registered_compute_connection"] = compact(
+                    profile["compute_connection"]
+                )
+            parameters["execution_steps"] = compact(
+                hybrid_steps(
+                    org_id,
+                    workspace_id,
+                    allocation_id,
+                    profile["node_count"],
+                    provider="nebius" if is_nebius else "aws",
+                )
+            )
         if "node_bootstrap" in profile:
             from .node_command_plan import PARAMETER, validate
 
             parameters[PARAMETER] = compact(validate(profile["node_bootstrap"]))
         if is_regional:
-            parameters["controller_regions"] = compact(profile["regions"])
+            parameters["controller_regions"] = compact(profile.get("regions", []))
         if "network" in profile:
             if set(profile["network"]) != {"cluster", "regions"}:
                 raise ValueError("closed network profile required")
@@ -379,6 +459,28 @@ def validate_request(request, target, *, org_id, workspace_id):
     )
     if json.loads(request.parameters.get("controller_plan", "{} ")).get("version") == 4:
         fields = fields | {"controller_regions"}
+        if "registered_hybrid" in request.parameters:
+            fields |= {"registered_hybrid"}
+    if json.loads(request.parameters.get("controller_plan", "{}")).get("version") == 5:
+        fields |= {"registered_compute_connection", "registered_hybrid"}
+    if "registered_spot" in request.parameters:
+        fields |= {
+            "registered_binding_sha256",
+            "registered_profile_sha256",
+            "registered_task_sha256",
+            "registered_profile_id",
+            "registered_regions",
+            "registered_spot",
+            "registered_deadline_utc",
+            "registered_retention",
+            "product_run_id",
+        }
+        if "registered_handoff_sha256" in request.parameters:
+            fields |= {"registered_handoff_sha256"}
+        if "registered_execution_mode" in request.parameters:
+            fields |= {"registered_execution_mode"}
+        if "registered_bootstrap" in request.parameters:
+            fields |= {"registered_bootstrap"}
     from .network_plan import PARAMETERS
 
     if PARAMETERS & set(request.parameters):
@@ -421,8 +523,28 @@ def teardown_request(
     parameters["max_resource_units"] = "0"
     parameters["max_cost_micros"] = "0"
     parameters["execution_steps"] = execution_steps(
-        org_id, workspace_id, parameters["allocation_id"], "teardown"
+        org_id,
+        workspace_id,
+        parameters["allocation_id"],
+        "teardown",
+        provider=parameters["provider"],
     )
+    if (
+        parameters.get("registered_execution_mode") == "issue-agent"
+        and parameters.get("registered_bootstrap") == "skypilot-hybrid"
+    ):
+        from .nebius_hybrid_plan import steps
+
+        parameters["execution_steps"] = compact(
+            steps(
+                org_id,
+                workspace_id,
+                parameters["allocation_id"],
+                json.loads(parameters["controller_plan"])["node_count"],
+                provider=parameters["provider"],
+                teardown=True,
+            )
+        )
     if cleanup_graph is not None:
         from .cleanup_graph import PARAMETER, canonical, read, steps
 

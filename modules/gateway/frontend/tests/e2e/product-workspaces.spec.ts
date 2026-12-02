@@ -122,7 +122,7 @@ async function install(page: Page) {
 for (const width of [1440, 1024, 768, 390, 320]) test(`product workspaces remain usable at ${width}px`, async ({ page }, info) => {
   const fixture = await install(page); await page.setViewportSize({ width, height: 1000 }); await page.goto(root);
   const nav = page.getByRole('navigation', { name: 'Product workspace', exact: true });
-  await expect(nav.getByRole('button')).toHaveText(['Overview', 'Build', 'Release', 'Operate', 'Insights', 'Agents', 'Context', 'Budget & spend']);
+  await expect(nav.getByRole('button')).toHaveText(['Profile', 'Build', 'Release', 'Operate', 'Insights', 'Agents', 'Knowledge', 'Architecture', 'Budget & spend']);
   await nav.getByRole('button', { name: 'Release', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Prepare', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open code scanning' })).toBeVisible();

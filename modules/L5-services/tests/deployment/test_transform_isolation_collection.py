@@ -19,6 +19,7 @@ from qualification_transform_isolation import (
 import qualification_transform_isolation as isolation
 from qualification_transform_journal import ReleaseJournal, digest
 from l5_services.adapters.transform import isolation_probe
+from l5_services.adapters.transform.pod_isolation import AdmittedNode
 
 
 TARGET = {"worker_revision": "worker-revision", "worker_code_sha256": "worker-code",
@@ -29,6 +30,7 @@ TARGET = {"worker_revision": "worker-revision", "worker_code_sha256": "worker-co
 CONTEXT = {"service": "transform", "environment": "dev", "source_revision": "c" * 40,
     "definition_revision": "d" * 40, "repository_id": "1", "run_id": "2", "run_attempt": "1",
     "contract_digest": "e" * 64, "correlation": "example-correlation"}
+TOPOLOGY = {"topology.kubernetes.io/region": "us-east-1", "topology.kubernetes.io/zone": "us-east-1a"}
 
 
 def output(selection):
@@ -42,12 +44,14 @@ class Kubernetes:
     def __init__(self, fault=None):
         self.pods, self.calls, self.outputs, self.fault = {}, [], {}, fault
         self.client = SimpleNamespace(close=lambda: None)
+        self.node = {"metadata": {"uid": TARGET["node_uid"], "name": TARGET["node_name"], "labels": {}},
+                     "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+        self.admit_topology = False
 
     def request(self, method, path, **kwargs):
         self.calls.append((method, path, kwargs))
         if path.startswith("/api/v1/nodes/"):
-            return {"metadata": {"uid": TARGET["node_uid"], "name": TARGET["node_name"], "labels": {}},
-                    "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+            return deepcopy(self.node)
         if "networkpolicies" in path:
             return {"metadata": {"name": "deny-all", "namespace": TARGET["namespace"], "uid": "policy-uid"},
                     "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}}
@@ -55,6 +59,12 @@ class Kubernetes:
             assert path.endswith("/pods")
             pod = deepcopy(kwargs["body"])
             pod["metadata"].update(uid="uid-" + str(len(self.pods)), resourceVersion="1")
+            if self.admit_topology:
+                pod["metadata"]["labels"].update(TOPOLOGY)
+            if self.fault == "unknown_topology": pod["metadata"]["labels"]["topology.kubernetes.io/unknown"] = "foreign"
+            if self.fault == "mismatched_topology": pod["metadata"]["labels"]["topology.kubernetes.io/zone"] = "foreign"
+            if self.fault == "foreign_owner": pod["metadata"]["labels"]["adp.dev/transform-isolation"] = "foreign"
+            if self.fault == "foreign_finalizer": pod["metadata"]["finalizers"] = ["foreign"]
             for key in ("hostNetwork", "hostPID", "hostIPC"):
                 pod["spec"].pop(key)  # Kubernetes omits false defaulted booleans.
             container = pod["spec"]["containers"][0]
@@ -106,8 +116,12 @@ def collection(monkeypatch, tmp_path):
         yield api, journal, evidence, InstalledIsolation(evidence, {}, environment={})
 
 
-def test_two_installed_image_probes_cleanup_and_original_criteria_remain_incomplete(collection):
+@pytest.mark.parametrize("topology", [False, True])
+def test_two_installed_image_probes_cleanup_and_original_criteria_remain_incomplete(collection, topology):
     api, journal, evidence, collector = collection
+    api.admit_topology = topology
+    if topology:
+        api.node["metadata"]["labels"].update(TOPOLOGY)
     collector.collect(phase="run")
     progress, = evidence.progress
     assert progress["outcome"] == "partial" and progress["remaining"] == REMAINING
@@ -123,10 +137,19 @@ def test_two_installed_image_probes_cleanup_and_original_criteria_remain_incompl
                for row in report[section])
     assert not report["observed_criteria"]
     assert len([row for row in journal.records if row["kind"] == "executor-isolation-cleanup"]) == 2
+    assert len([call for call in api.calls if call[1].startswith("/api/v1/nodes/")]) == 2
+    if topology:
+        outputs = [row["value"]["pod"] for row in journal.records if row["kind"] == "executor-isolation-output"]
+        assert len(outputs) == 2
+        assert all(all(pod["metadata"]["labels"][key] == value for key, value in TOPOLOGY.items()) for pod in outputs)
 
 
-def test_emit_reverifies_original_probes_and_absence_without_launching(collection):
+@pytest.mark.parametrize("topology", [False, True])
+def test_emit_reverifies_original_probes_and_absence_without_launching(collection, topology):
     api, journal, evidence, collector = collection
+    api.admit_topology = topology
+    if topology:
+        api.node["metadata"]["labels"].update(TOPOLOGY)
     collector.collect(phase="run")
     api.calls.clear()
     other = EvidenceSet(journal)
@@ -142,7 +165,7 @@ def test_emit_cannot_create_missing_original_observations(collection):
     assert {call[0] for call in api.calls} == {"GET"}
 
 
-@pytest.mark.parametrize("fault", ["foreign_image", "credential_env", "incomplete_probe"])
+@pytest.mark.parametrize("fault", ["foreign_image", "credential_env", "incomplete_probe", "foreign_finalizer"])
 def test_changed_or_failed_controls_never_gain_acceptance(collection, fault):
     api, _, evidence, collector = collection
     api.fault = fault
@@ -151,6 +174,72 @@ def test_changed_or_failed_controls_never_gain_acceptance(collection, fault):
     assert not evidence.verified()
     assert "never-print" not in json.dumps(evidence.progress)
     if fault == "incomplete_probe": assert not api.pods
+
+
+@pytest.mark.parametrize("fault", ["unknown_topology", "mismatched_topology", "foreign_owner", "missing_node_topology"])
+def test_probe_admission_requires_exact_owner_and_independent_node_topology(collection, fault):
+    api, journal, evidence, collector = collection
+    api.node["metadata"]["labels"].update(TOPOLOGY)
+    api.admit_topology = True
+    if fault == "missing_node_topology":
+        del api.node["metadata"]["labels"]["topology.kubernetes.io/zone"]
+    else:
+        api.fault = fault
+    collector.collect(phase="run")
+    assert evidence.progress[0]["outcome"] == "incomplete"
+    assert not any(row["kind"] == "executor-isolation-output" for row in journal.records)
+    assert not any(method in {"PATCH", "DELETE"} or path.endswith("/log") for method, path, _ in api.calls)
+
+
+@pytest.mark.parametrize("fault", ["name", "uid", "not_ready", "missing", "empty_topology"])
+def test_independent_node_fence_precedes_probe_topology_admission(collection, fault):
+    api, _, evidence, collector = collection
+    api.node["metadata"]["labels"].update(TOPOLOGY)
+    api.admit_topology = True
+    if fault in {"name", "uid"}:
+        api.node["metadata"][fault] = "foreign"
+    elif fault == "not_ready":
+        api.node["status"]["conditions"][0]["status"] = "False"
+    elif fault == "missing":
+        api.node = None
+    else:
+        api.node["metadata"]["labels"]["topology.kubernetes.io/zone"] = ""
+    collector.collect(phase="run")
+    assert evidence.progress[0]["outcome"] == "incomplete"
+    assert all(method == "GET" for method, _, _ in api.calls)
+
+
+def test_topology_drift_during_log_read_retains_original_uid_and_finalizer(collection):
+    api, journal, evidence, collector = collection
+    api.node["metadata"]["labels"].update(TOPOLOGY)
+    api.admit_topology = True
+    request = api.request
+
+    def mutate_after_log(method, path, **kwargs):
+        result = request(method, path, **kwargs)
+        if path.endswith("/log"):
+            api.pods[path.removesuffix("/log")]["metadata"]["labels"]["topology.kubernetes.io/zone"] = "foreign"
+        return result
+
+    api.request = mutate_after_log
+    collector.collect(phase="run")
+    assert evidence.progress[0]["outcome"] == "incomplete"
+    assert not any(row["kind"] == "executor-isolation-output" for row in journal.records)
+    assert not any(method in {"PATCH", "DELETE"} for method, _, _ in api.calls)
+    assert next(iter(api.pods.values()))["metadata"]["finalizers"] == [isolation.FINALIZER]
+
+
+def test_retained_probe_topology_cannot_be_reemitted_against_changed_node(collection):
+    api, journal, _, collector = collection
+    api.node["metadata"]["labels"].update(TOPOLOGY)
+    api.admit_topology = True
+    collector.collect(phase="run")
+    api.calls.clear()
+    api.node["metadata"]["labels"]["topology.kubernetes.io/zone"] = "foreign"
+    evidence = EvidenceSet(journal)
+    InstalledIsolation(evidence, {}, environment={}).collect(phase="emit")
+    assert evidence.progress[0]["outcome"] == "incomplete"
+    assert all(method == "GET" for method, _, _ in api.calls)
 
 
 def test_lost_create_response_reuses_exact_existing_pod(collection):
@@ -187,15 +276,31 @@ def test_unknown_termination_retains_finalizer_and_never_deletes(collection, mon
 
 
 @pytest.mark.parametrize("fault", ["hostNetwork", "automountServiceAccountToken", "image", "args", "lifecycle", "initContainers"])
-def test_pod_validation_refuses_workload_or_security_mutation(fault):
+@pytest.mark.parametrize("topology", [False, True])
+def test_pod_validation_refuses_workload_or_security_mutation(fault, topology):
     selection = {"protocol": PROTOCOL, "nonce": "a" * 64, "program_sha256": "b" * 64, "control_addresses": ["10.0.0.10"]}
     expected = pod_manifest(TARGET, TARGET["images"]["check"], "probe", "source", selection, "c" * 64)
     pod = deepcopy(expected)
     pod["metadata"].update(uid="pod-uid", resourceVersion="1")
+    if topology:
+        pod["metadata"]["labels"].update(TOPOLOGY)
+    node = AdmittedNode(TARGET["node_name"], TARGET["node_uid"], tuple(sorted(TOPOLOGY.items())))
     if fault in {"hostNetwork", "automountServiceAccountToken"}: pod["spec"][fault] = True
     elif fault == "initContainers": pod["spec"][fault] = [{"name": "extra"}]
     else: pod["spec"]["containers"][0][fault] = "changed"
-    with pytest.raises(ValueError): checked_pod(pod, expected)
+    with pytest.raises(ValueError): checked_pod(pod, expected, node=node)
+
+
+def test_probe_topology_requires_independent_node_authority():
+    selection = {"protocol": PROTOCOL, "nonce": "a" * 64, "program_sha256": "b" * 64, "control_addresses": ["10.0.0.10"]}
+    expected = pod_manifest(TARGET, TARGET["images"]["check"], "probe", "source", selection, "c" * 64)
+    pod = deepcopy(expected)
+    pod["metadata"].update(uid="pod-uid", resourceVersion="1")
+    pod["metadata"]["labels"].update(TOPOLOGY)
+    with pytest.raises(ValueError, match="admitted node topology"):
+        checked_pod(pod, expected)
+    node = AdmittedNode(TARGET["node_name"], TARGET["node_uid"], tuple(sorted(TOPOLOGY.items())))
+    assert checked_pod(pod, expected, node=node) == "pod-uid"
 
 
 @pytest.mark.parametrize("fault", ["nonce", "program_sha256", "native_calls", "qualified", "source_sha256", "missing_probe"])

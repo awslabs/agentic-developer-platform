@@ -2,7 +2,6 @@ package collection
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +37,8 @@ type ExportPolicyEnvelope struct {
 
 type ExportAuthority interface {
 	Authority
+	// Called concurrently for independent records; implementations must be safe
+	// for concurrent reads and must honor cancellation.
 	DeriveEvidence(context.Context, Source, QualifiedRef) (ExportPolicyEnvelope, error)
 }
 
@@ -122,26 +123,37 @@ func checkExportEnvelope(observation Observation, envelope ExportPolicyEnvelope)
 
 func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID string, sources []Source,
 	after string, maxItems, maxBytes int, authority ExportAuthority) (AuthorizedExportPage, error) {
+	return exportAuthorizedPage(ctx, cellID, sources, maxBytes, authority, func() (ExportPage, error) {
+		return loadSealedPage(ctx, reader, cellID, batchID, sources, after, maxItems, maxBytes)
+	})
+}
+
+func exportAuthorizedPage(ctx context.Context, cellID string, sources []Source, maxBytes int,
+	authority ExportAuthority, load func() (ExportPage, error)) (AuthorizedExportPage, error) {
 	if authority == nil || !validEvidenceSources(sources) {
 		return AuthorizedExportPage{}, ErrUnauthorized
 	}
 	bySource := make(map[string]Source, len(sources))
-	tools := make(map[string]bool, len(sources))
 	for _, source := range sources {
 		if source.CellID != cellID || source.GrantID == "" || source.Consumer == "" ||
 			!supportedEvidenceTool(source.Tool) || source.TenantID == "" || source.ProjectID == "" ||
 			source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
-			source.Consumer != sources[0].Consumer || tools[source.Tool] ||
+			source.Consumer != sources[0].Consumer ||
 			exportGrant(ctx, authority, source) != nil {
 			return AuthorizedExportPage{}, ErrUnauthorized
 		}
-		tools[source.Tool] = true
-		bySource[SourceCheckpointKey(source)] = source
+		base := source
+		base.FeedMode = ""
+		bySource[SourceCheckpointKey(base)] = source
 	}
 	if len(bySource) != len(sources) {
 		return AuthorizedExportPage{}, ErrUnauthorized
 	}
-	page, err := loadSealedPage(ctx, reader, cellID, batchID, sources, after, maxItems, maxBytes)
+	page, err := load()
+	if err != nil {
+		return AuthorizedExportPage{}, err
+	}
+	descriptors, err := deriveExportDescriptors(ctx, page, bySource, authority)
 	if err != nil {
 		return AuthorizedExportPage{}, err
 	}
@@ -150,33 +162,8 @@ func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID s
 	for index, item := range page.Items {
 		previousPage := result.Page
 		previousPolicies := len(result.Policies)
-		if item.Observation != nil {
-			observation := item.Observation
-			native := observation.SourceNativeKey
-			source, exists := bySource[SourceCheckpointKey(Source{CellID: native.CellID, TenantID: native.TenantID,
-				ProjectID: native.ProjectID, Tool: native.Tool, ConnectionID: native.ConnectionID, Scope: native.Scope})]
-			if !exists || observation.SourceRef != qualify(native, observation.SourceRevision) || observation.SubjectRef != observation.SourceRef ||
-				observation.SourceSnapshot.ManifestSHA256 != page.ManifestSHA256 {
-				return AuthorizedExportPage{}, ErrUnauthorized
-			}
-			envelope, err := authority.DeriveEvidence(ctx, source, observation.SubjectRef)
-			if err != nil || checkExportEnvelope(*observation, envelope) != nil {
-				return AuthorizedExportPage{}, ErrPolicy
-			}
-			observationBytes, err := json.Marshal(observation)
-			if err != nil {
-				return AuthorizedExportPage{}, ErrPolicy
-			}
-			observationHash := sha256.Sum256(observationBytes)
-			descriptor := ExportPolicyDescriptor{SchemaVersion: EvidencePolicyVersion,
-				ObservationSHA256: hex.EncodeToString(observationHash[:]), ItemSHA256: item.ItemSHA256, Envelope: envelope}
-			descriptorBytes, err := json.Marshal(descriptor)
-			if err != nil {
-				return AuthorizedExportPage{}, ErrPolicy
-			}
-			descriptorHash := sha256.Sum256(descriptorBytes)
-			descriptor.DescriptorSHA256 = hex.EncodeToString(descriptorHash[:])
-			result.Policies = append(result.Policies, descriptor)
+		if descriptors[index] != nil {
+			result.Policies = append(result.Policies, *descriptors[index])
 		}
 		result.Page.Items = append(result.Page.Items, item)
 		result.Page.Complete = page.Complete && index == len(page.Items)-1

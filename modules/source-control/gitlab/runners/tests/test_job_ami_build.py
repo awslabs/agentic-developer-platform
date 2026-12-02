@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 import tempfile
 import unittest
+import os
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/build_job_ami.py"
 spec = importlib.util.spec_from_file_location("job_ami_builder", SCRIPT)
@@ -21,10 +22,11 @@ class AmiBuildTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for path in ("bootstrap", "templates"):
+        for path in ("bootstrap", "templates", "image"):
             (self.root / path).mkdir()
         (self.root / "bootstrap/verify_images.py").write_text("synthetic image verifier")
         (self.root / "templates/job-user-data.sh.tftpl").write_text("synthetic host guard")
+        (self.root / "image/buildkit.py").write_text("synthetic rootless builder")
         self.verifier_hash = hashlib.sha256((self.root / "bootstrap/verify_images.py").read_bytes()).hexdigest()
         (self.root / "versions.lock.json").write_text(json.dumps({"image_verifier_sha256": self.verifier_hash}))
         self.config = {"account_id": "123456789012", "region": "us-east-1", "vpc_id": "vpc-00000000",
@@ -79,6 +81,81 @@ class AmiBuildTests(unittest.TestCase):
         expected = hashlib.sha256((self.images["images"]["job"] + "\n" + self.images["images"]["helper"] + "\n").encode()).hexdigest()
         self.assertEqual(values["images_sha256"], expected)
         self.assertEqual(values["bootstrap_sha256"], hashlib.sha256(b"synthetic host guard").hexdigest())
+
+    def endpoint_responses(self):
+        self.config["ssm_endpoint_ids"] = {"ssm": "vpce-00000001", "ssmmessages": "vpce-00000002"}
+        return {"VpcEndpoints": [{
+            "VpcEndpointId": endpoint_id, "VpcId": self.config["vpc_id"], "OwnerId": self.config["account_id"],
+            "VpcEndpointType": "Interface", "State": "available", "PrivateDnsEnabled": False,
+            "ServiceName": f"com.amazonaws.us-east-1.{service}",
+            "Tags": [{"Key": k, "Value": v} for k, v in {"Project": "adp", "Environment": "dev", "Module": "gitlab-runner-image-builder"}.items()],
+            "DnsEntries": [{"DnsName": f"{endpoint_id}-abcd.{service}.us-east-1.vpce.amazonaws.com"},
+                           {"DnsName": f"{endpoint_id}-abcd-us-east-1a.{service}.us-east-1.vpce.amazonaws.com"}],
+            "PolicyDocument": json.dumps({"Version": "2012-10-17", "Statement": [{
+                "Effect": "Allow", "Principal": "*", "Action": f"{service}:*", "Resource": "*",
+                "Condition": {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::123456789012:role/adp-dev-gitlab-runner-image-builder"}},
+            }]}),
+        } for service, endpoint_id in self.config["ssm_endpoint_ids"].items()]}
+
+    def test_builder_endpoint_overrides_are_exact_readonly_and_client_scoped(self):
+        calls, rows = [], self.endpoint_responses()
+        def call(*args):
+            calls.append(args)
+            return rows
+        endpoints = builder.verify_ssm_endpoints(self.config, call)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:2], ("ec2", "describe-vpc-endpoints"))
+        self.assertEqual(endpoints["ssm"], "vpce-00000001-abcd.ssm.us-east-1.vpce.amazonaws.com")
+        bootstrap = builder.ssm_bootstrap(self.config, endpoints)
+        self.assertNotIn("${", bootstrap)
+        self.assertNotIn("/etc/hosts", bootstrap)
+        self.assertEqual(builder.verify_ssm_endpoints({}), {})
+
+    def test_unbound_private_dns_foreign_or_substituted_endpoints_refuse(self):
+        changes = [{"PrivateDnsEnabled": True}, {"OwnerId": "000000000000"}, {"VpcId": "vpc-00000099"},
+                   {"State": "pending"}, {"ServiceName": "com.amazonaws.us-east-1.ecr.api"},
+                   {"Tags": []}, {"PolicyDocument": '{"Statement": []}'},
+                   {"DnsEntries": [{"DnsName": "attacker.example.test"}]}]
+        for change in changes:
+            rows = self.endpoint_responses()
+            rows["VpcEndpoints"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(builder.AmiBuildError):
+                builder.verify_ssm_endpoints(self.config, lambda *args: rows)
+        for endpoints in ({"ssm": "vpce-00000001"}, {"ssm": "vpce-00000001", "ssmmessages": "vpce-00000001"},
+                          {"ssm": "$(id)", "ssmmessages": "vpce-00000002"}):
+            with self.subTest(endpoints=endpoints), self.assertRaises(builder.AmiBuildError):
+                builder.source_inputs({**self.config, "ssm_endpoint_ids": endpoints}, self.images, self.root)
+
+    def test_bootstrap_writes_vendor_config_before_start_and_refuses_old_agent(self):
+        rows = self.endpoint_responses()
+        endpoints = builder.verify_ssm_endpoints(self.config, lambda *args: rows)
+        script = builder.ssm_bootstrap(self.config, endpoints)
+        directory, binaries = self.root / "ssm", self.root / "bin"
+        directory.mkdir(); binaries.mkdir()
+        (directory / "amazon-ssm-agent.json.template").write_text(json.dumps({"Ssm": {"HealthFrequencyMinutes": 5}}))
+        config_path, calls_path = directory / "amazon-ssm-agent.json", self.root / "calls"
+        (binaries / "amazon-ssm-agent").write_text('#!/bin/sh\nprintf "SSM Agent version: %s\\n" "$FIXTURE_AGENT_VERSION"\n')
+        (binaries / "systemctl").write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$FIXTURE_CALLS"\n'
+                                           'if [ "$1" = start ]; then test -f "$FIXTURE_CONFIG"; fi\n')
+        for path in binaries.iterdir(): path.chmod(0o700)
+        # Keep all writes and service commands in this disposable fixture.
+        script = script.replace('[[ $EUID == 0 ]]', 'true').replace('/etc/amazon/ssm', str(directory))
+        env = {**os.environ, "PATH": str(binaries) + ":" + os.environ["PATH"], "FIXTURE_CALLS": str(calls_path),
+               "FIXTURE_CONFIG": str(config_path)}
+        result = subprocess.run(["bash"], input=script, text=True, capture_output=True,
+                                env={**env, "FIXTURE_AGENT_VERSION": "3.3.40.0"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls_path.read_text().splitlines(), ["stop", "start"])
+        actual = json.loads(config_path.read_text())
+        self.assertEqual(actual["Ssm"], {"HealthFrequencyMinutes": 5, "Endpoint": "https://" + endpoints["ssm"]})
+        self.assertEqual(actual["Mgs"], {"Region": "us-east-1", "Endpoint": endpoints["ssmmessages"]})
+        self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
+        calls_path.unlink(); config_path.unlink()
+        result = subprocess.run(["bash"], input=script, text=True, capture_output=True,
+                                env={**env, "FIXTURE_AGENT_VERSION": "3.2.99.0"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls_path.read_text().splitlines(), ["stop"])
+        self.assertFalse(config_path.exists())
 
     def test_target_preflight_uses_only_reads(self):
         responses, calls = self.target_responses(), []
@@ -148,13 +225,13 @@ class AmiBuildTests(unittest.TestCase):
     def test_candidate_requires_provider_tags_encryption_owner_and_runtime(self):
         values = builder.source_inputs(self.config, self.images, self.root)
         tags = {"Module": "gitlab-runner-image-builder", "OperationId": self.config["operation_id"], "SourceRevision": "a" * 40}
-        for name in ("bootstrap", "images", "image-verifier"):
+        for name in ("bootstrap", "buildkit", "images", "image-verifier"):
             tags["adp:gitlab-runner:" + name + "-sha256"] = values[name.replace("-", "_") + "_sha256"]
         image = {"ImageId": "ami-00000001", "OwnerId": "123456789012", "State": "available", "Public": False,
                  "Architecture": "x86_64", "Tags": [{"Key": key, "Value": value} for key, value in tags.items()],
                  "BlockDeviceMappings": [{"Ebs": {"Encrypted": True}}]}
         manifest = {"builds": [{"artifact_id": "us-east-1:ami-00000001"}]}
-        runtime = {"image_check_after_docker_restart": True, "docker_engine_version": "25.0.0"}
+        runtime = {"buildkit_installed_verified": True, "image_check_after_docker_restart": True, "docker_engine_version": "25.0.0"}
         candidate = builder.verify_candidate(self.config, values, manifest, runtime, lambda *args: {"Images": [image]})
         self.assertEqual(candidate["image_id"], "ami-00000001")
         for change in ({"OwnerId": "000000000000"}, {"Public": True}, {"Tags": []},
@@ -211,7 +288,7 @@ class BuilderCleanupContainerTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 row = self.run_cleanup(mode)
                 self.assertNotEqual(row["returncode"], 0)
-                self.assertEqual(len(row["remaining"]), 11)
+                self.assertEqual(len(row["remaining"]), 12)
                 self.assertFalse(row["marker"])
                 self.assertFalse(row["fresh_machine_id_mountpoint"])
                 self.assertFalse(any(call[0] == "cloud-init" for call in row["calls"]))

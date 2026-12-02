@@ -65,6 +65,48 @@ def claim(kind="model", **kwargs):
     return OperationRequest(operation_id=uuid4(), request_digest="a" * 64, action="claim", kind=kind, **kwargs)
 
 
+@pytest.mark.parametrize("persona", ["product", "intent-refinement", "architect", "pm"])
+@pytest.mark.parametrize("authority", ["gitlab_event", "gate_decision"])
+def test_gitlab_persona_session_uses_its_provider_identity_and_independent_journal(admitted, persona, authority):
+    store, record, grant, env, file = admitted
+    selected = "agent-codex-" + persona
+    file.write_text(json.dumps({"schemaVersion": 1, "snapshots": [snapshot(persona)]}))
+    grant.authority = SimpleNamespace(kind=authority)
+    item = store._read("TENANT#tenant-a", "EXEC#github-run")
+    item["persona"] = {"S": selected}
+    item["gitlab_binding"] = {"S": json.dumps({"instance": "https://adp.example/gitlab", "personas": [selected]})}
+    store.client.put_item(TableName=store.table, Item=item)
+    env["ADP_CODEX_GITHUB_PERSONAS"] = ""
+    context = frozen_context(store, record, grant, env, now=NOW)
+    assert context["provider"] == "gitlab"
+    assert context["providerInstance"] == "https://adp.example/gitlab"
+    assert context["persona"] == selected
+    assert store._read("TENANT#tenant-a", "CODEX_GITHUB#github-run") is None
+    request = claim("report")
+    assert operation(store, record, request) == {"status": "admitted"}
+    operation(store, record, request.model_copy(update={"action": "settle", "result": "published"}))
+    with pytest.raises(ClientError):
+        operation(store, record, claim())
+    grant.authority.kind = "github_event"
+    with pytest.raises(ValueError, match="authority"):
+        frozen_context(store, record, grant, env, now=NOW)
+
+
+def test_gitlab_planning_receipts_cannot_alias_another_instance(admitted):
+    store, record, grant, env, _ = admitted
+    grant.authority = SimpleNamespace(kind="gitlab_event")
+    item = store._read("TENANT#tenant-a", "EXEC#github-run")
+    for index, instance in enumerate(["https://first.example/gitlab", "https://second.example/gitlab"]):
+        record.invocation_id = f"gitlab-run-{index}"
+        item["sk"] = {"S": f"EXEC#{record.invocation_id}"}
+        item["gitlab_binding"] = {"S": json.dumps({"instance": instance, "personas": ["agent-codex-architect"]})}
+        store.client.put_item(TableName=store.table, Item=item)
+        frozen_context(store, record, grant, env, now=NOW)
+        request = claim("planning", effect_key="story-create:audit")
+        assert operation(store, record, request) == {"status": "admitted"}
+        operation(store, record, request.model_copy(update={"action": "settle", "result": f"story-{index}"}))
+
+
 def test_effect_is_reserved_before_execution_and_unknown_result_blocks_replay(admitted):
     store, record, grant, env, _ = admitted
     frozen_context(store, record, grant, env, now=NOW)
@@ -185,3 +227,37 @@ def test_operations_story_freezes_actions_capabilities_only_with_feature_flag(ad
         "change.merge",
     ]
     assert json.loads(result["snapshot"]["definition"])["key"] == "gpt-operations-story"
+
+
+def test_gitlab_operations_scope_is_required_expiring_and_frozen(admitted):
+    from pathlib import Path
+
+    store, record, grant, env, file = admitted
+    catalogue = json.loads((Path(__file__).parents[2] / "src/agentauth/codex-github-catalogue.json").read_text())
+    file.write_text(json.dumps(catalogue))
+    grant.authority = SimpleNamespace(kind="gitlab_event")
+    item = store._read("TENANT#tenant-a", "EXEC#github-run")
+    item["persona"] = {"S": "agent-codex-operations"}
+    binding = {"instance": "https://adp.example/gitlab", "personas": ["agent-codex-operations"]}
+    item["gitlab_binding"] = {"S": json.dumps(binding)}
+    store.client.put_item(TableName=store.table, Item=item)
+    with pytest.raises(ValueError, match="scope"):
+        frozen_context(store, record, grant, env, now=NOW)
+    scope = {
+        "issue": 12,
+        "ref": "fixture",
+        "base_sha": "a" * 40,
+        "paths": ["docs/fix.txt"],
+        "retry_job_ids": [],
+        "acceptance_jobs": ["unit"],
+        "allow_merge": False,
+        "expires_at": (NOW + timedelta(minutes=10)).isoformat(),
+    }
+    binding["operations"] = scope
+    item["gitlab_binding"] = {"S": json.dumps(binding)}
+    store.client.put_item(TableName=store.table, Item=item)
+    context = frozen_context(store, record, grant, env, now=NOW)
+    assert context["operations"] == scope
+    assert context["deadlineMs"] == int((NOW + timedelta(minutes=10)).timestamp() * 1000)
+    with pytest.raises(ValueError):
+        frozen_context(store, record, grant, env, now=NOW + timedelta(minutes=11))

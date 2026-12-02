@@ -135,6 +135,7 @@ export function classify(error: unknown, endpoint: EndpointName): Unavailable {
   const shape = (error ?? {}) as ErrorShape;
   const status = typeof shape.status === 'number' ? shape.status : undefined;
   const message =
+    (endpoint === 'registerExistingCluster' && isRecord(shape.detail) && typeof shape.detail.message === 'string' && shape.detail.message) ||
     (typeof shape.message === 'string' && shape.message) ||
     (typeof shape.error === 'string' && shape.error) ||
     '';
@@ -320,15 +321,49 @@ function parseProvisioningProgress(raw: unknown): WorkspaceSummary['provisioning
       typeof raw.message !== 'string' || typeof raw.observed_at !== 'string' ||
       !Number.isFinite(Date.parse(raw.observed_at)) ||
       !(raw.current_step === null || typeof raw.current_step === 'string')) return null;
+  type Progress = NonNullable<WorkspaceSummary['provisioning_progress']>;
   const states = ['pending', 'running', 'waiting', 'completed', 'failed', 'paused', 'unknown'];
-  if (!raw.steps.every((step) => isRecord(step) && typeof step.id === 'string' &&
-      typeof step.label === 'string' && states.includes(step.state as string))) return null;
-  const steps = raw.steps as NonNullable<WorkspaceSummary['provisioning_progress']>['steps'];
-  if (new Set(steps.map((step) => step.id)).size !== steps.length ||
+  const date = (value: unknown) => value == null || (typeof value === 'string' && Number.isFinite(Date.parse(value)));
+  const number = (value: unknown) => value == null || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  const steps: Progress['steps'] = [];
+  const childIds = new Set<string>();
+  for (const step of raw.steps) {
+    if (!isRecord(step) || typeof step.id !== 'string' || typeof step.label !== 'string' ||
+        !states.includes(step.state as string) ||
+        !(step.substeps == null || (Array.isArray(step.substeps) && step.substeps.length <= 9))) return null;
+    const substeps: NonNullable<Progress['steps'][number]['substeps']> = [];
+    for (const child of step.substeps ?? []) {
+      if (!isRecord(child) || typeof child.id !== 'string' || childIds.has(child.id) ||
+          typeof child.label !== 'string' || !states.includes(child.state as string) ||
+          !(child.detail == null || (typeof child.detail === 'string' && child.detail.length <= 500)) ||
+          !date(child.started_at) || !date(child.completed_at) || !number(child.elapsed_seconds) ||
+          !number(child.completed_items) || !number(child.total_items)) return null;
+      if (child.completed_items != null || child.total_items != null) {
+        if (!Number.isInteger(child.completed_items) || !Number.isInteger(child.total_items) ||
+            (child.completed_items as number) > (child.total_items as number) || (child.total_items as number) > 1000) return null;
+      }
+      if (child.started_at && child.completed_at && Date.parse(child.completed_at as string) < Date.parse(child.started_at as string)) return null;
+      childIds.add(child.id);
+      substeps.push({ id: child.id, label: child.label, state: child.state as Progress['steps'][number]['state'],
+        detail: child.detail as string | null ?? null,
+        started_at: child.started_at as string | null ?? null, completed_at: child.completed_at as string | null ?? null,
+        elapsed_seconds: child.elapsed_seconds as number | null ?? null,
+        completed_items: child.completed_items as number | null ?? null, total_items: child.total_items as number | null ?? null });
+    }
+    steps.push({ id: step.id, label: step.label, state: step.state as Progress['steps'][number]['state'], substeps });
+  }
+  if (new Set(steps.map((step) => step.id)).size !== steps.length || childIds.size > 9 ||
       raw.total !== steps.length || raw.completed !== steps.filter((step) => step.state === 'completed').length ||
-      (raw.current_step !== null && !steps.some((step) => step.id === raw.current_step))) return null;
+      (raw.current_step !== null && !steps.some((step) => step.id === raw.current_step)) ||
+      (raw.current_substep != null && (typeof raw.current_substep !== 'string' || !childIds.has(raw.current_substep))) ||
+      !date(raw.last_progress_at) || !date(raw.execution_expires_at) ||
+      (raw.bootstrap_attempt != null && !['current', 'previous', 'unrecorded'].includes(raw.bootstrap_attempt as string))) return null;
   return { steps, completed: raw.completed as number, total: raw.total as number,
-    current_step: raw.current_step as string | null, message: raw.message, observed_at: raw.observed_at };
+    current_step: raw.current_step as string | null, message: raw.message, observed_at: raw.observed_at,
+    current_substep: raw.current_substep as string | null ?? null,
+    last_progress_at: raw.last_progress_at as string | null ?? null,
+    execution_expires_at: raw.execution_expires_at as string | null ?? null,
+    bootstrap_attempt: raw.bootstrap_attempt as Progress['bootstrap_attempt'] ?? 'unrecorded' };
 }
 
 export function parseWorkspace(raw: unknown): WorkspaceSummary | null {
@@ -430,8 +465,27 @@ export function parseConnection(raw: unknown): ProviderConnection | null {
 // The onboarding operations.
 // ---------------------------------------------------------------------------
 
-export function listWorkspaces(guard: ScopeGuard): Promise<Outcome<WorkspaceListResponse>> {
-  return call(guard, 'listWorkspaces', {}, undefined, parseWorkspaceList);
+export function listWorkspaces(guard: ScopeGuard, product?: { product_id: string; project_id: string }): Promise<Outcome<WorkspaceListResponse>> {
+  return call(guard, 'listWorkspaces', {}, undefined, raw => {
+    if (product && (!isRecord(raw) || raw.product_id !== product.product_id || raw.project_id !== product.project_id)) return null;
+    return parseWorkspaceList(raw);
+  }, product);
+}
+
+export interface ManagementWorkspaceRequest {
+  operation_id: string;
+  name: string;
+  product_id: string;
+  project_id: string;
+  placement: 'management';
+}
+
+export function createManagementWorkspace(guard: ScopeGuard, body: ManagementWorkspaceRequest) {
+  return call(guard, 'registerExistingCluster', {}, body, raw => {
+    if (!isRecord(raw) || raw.operation_id !== body.operation_id ||
+        typeof raw.workspace_id !== 'string' || typeof raw.status !== 'string') return null;
+    return { workspaceId: raw.workspace_id, status: raw.status };
+  });
 }
 
 export function getWorkspace(

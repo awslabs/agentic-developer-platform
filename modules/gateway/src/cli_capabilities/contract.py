@@ -342,6 +342,10 @@ OPERATIONS = (
     Operation("models.costs.read", summary="Read attributable persona/model costs"),
     Operation("models.policy.read", summary="Read platform model default and posture policy", platform_admin=True),
     Operation("models.policy.write", summary="Change platform defaults/posture with audited replay and rollback", platform_admin=True, mutates=True),
+    Operation("smart_endpoint.read", summary="Read the platform-wide Smart Endpoint status", platform_admin=True),
+    Operation("smart_endpoint.write", summary="Admit a platform-wide Smart Endpoint toggle", platform_admin=True, mutates=True),
+    Operation("smart_endpoint.self.read", summary="Read your own Smart Endpoint preference"),
+    Operation("smart_endpoint.self.write", summary="Set your own Smart Endpoint preference", mutates=True),
     Operation(
         "models.mapping.self.write",
         summary="Set or reset your own persona model mapping",
@@ -377,6 +381,12 @@ OPERATIONS = (
         mutates=True,
     ),
     Operation(
+        "knowledge.configuration.write",
+        summary="Configure an owned Product Context",
+        feature="FEATURE_KNOWLEDGE_ENABLED",
+        mutates=True,
+    ),
+    Operation(
         "flows.read",
         summary="Read AI-DLC delivery flows",
         feature="FEATURE_ORCHESTRATION_ENGINE_ENABLED",
@@ -399,6 +409,12 @@ OPERATIONS = (
         "connections.aws.read",
         summary="Read your own AWS connections",
         feature="FEATURE_CONNECTIONS_ENABLED",
+    ),
+    Operation(
+        "connections.aws.session",
+        summary="Issue temporary AWS credentials for a current product team member",
+        feature="FEATURE_CONNECTIONS_ENABLED",
+        mutates=True,
     ),
     Operation(
         "connections.aws.verify.write",

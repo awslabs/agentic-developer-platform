@@ -1,7 +1,14 @@
+import copy
 import datetime
 import importlib
+import json
 import os
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from modules.insights.tests.devlake_poc.test_s09_finalizer import FinalizerFixture
@@ -16,6 +23,7 @@ class CleanupFixture(FinalizerFixture):
         self.addCleanup(replacement.stop)
         self.images = {"api": {self.revision + "-api": self.digest,
                                "previous-good": "sha256:" + "d" * 64}, "worker": {}}
+        self.untagged = {"api": [], "worker": []}
         self.deletions = []
         self.interrupted = 0
         self.denied = 0
@@ -38,6 +46,8 @@ class CleanupFixture(FinalizerFixture):
             return {"images": [{"registryId": self.account, "repositoryName": "devlake-poc/" + component,
                                 "imageId": {"imageTag": tag, "imageDigest": images[tag]}}], "failures": []}
         if operation == "list-images":
+            if "tagStatus=UNTAGGED" in arguments:
+                return {"imageIds": [{"imageDigest": value} for value in self.untagged[component]]}
             inventory = [{"imageTag": name, "imageDigest": digest} for name, digest in images.items()]
             if self.wrong_inventory and tag in images:
                 inventory = [{"imageTag": name, "imageDigest": "sha256:" + "e" * 64 if name == tag else digest}
@@ -123,6 +133,156 @@ class ToolCleanupTest(CleanupFixture):
 
 
 class ArtifactRecoveryTest(CleanupFixture):
+    def rejected_delete(self, label, service, operation, *arguments):
+        if service == "ecr" and operation == "batch-delete-image":
+            response = {"imageIds": [], "failures": [{
+                "imageId": {"imageTag": self.revision + "-api"}, "failureCode": "KmsError",
+                "failureReason": "private provider diagnostic must not enter the ledger"}]}
+            return copy.deepcopy(getattr(self, "rejection_response", response))
+        return self.aws(label, service, operation, *arguments)
+
+    def test_native_rejection_survives_restart_and_independent_cleanup_observation(self):
+        with mock.patch.object(self.finalize, "aws", self.rejected_delete):
+            with self.assertRaises(ValueError):
+                self.artifacts.run("manual", "failure")
+        failures = self.record["artifacts"]["api"]["cleanup"].get("deletion_failures")
+        self.assertIsNotNone(failures, "native deletion rejection was discarded")
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0]["failure_code"], "KmsError")
+        self.assertEqual(failures[0]["attempt"], 1)
+        self.assertNotIn("private provider diagnostic", str(self.record))
+        self.assertNotIn("finalization_complete", self.record)
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "protected-fixture.json"
+            state.write_text(json.dumps({"record": self.record, "images": self.images}))
+            resumed = subprocess.run([sys.executable, "-c", textwrap.dedent("""
+                import json
+                import sys
+                from pathlib import Path
+                from modules.insights.tests.devlake_poc.test_s09_cleanup import CleanupFixture
+                fixture = CleanupFixture()
+                fixture.setUp()
+                try:
+                    state = json.loads(Path(sys.argv[1]).read_text())
+                    fixture.record, fixture.images = state["record"], state["images"]
+                    fixture.artifacts.run("manual")
+                    import infrastructure_source
+                    observed = infrastructure_source.finalized_cleanup(
+                        fixture.revision, read=fixture.finalize.get_registered,
+                        inspect=fixture.artifacts.inspect_image)
+                    print(json.dumps({"record": fixture.record, "observed": observed}))
+                finally:
+                    fixture.doCleanups()
+                """), str(state)], capture_output=True, text=True, timeout=30,
+                cwd=Path(__file__).resolve().parents[4])
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            restored = json.loads(resumed.stdout)
+        self.record, observed = restored["record"], restored["observed"]
+        recovery = observed["artifact_deletion_recovery"]
+        self.assertEqual(recovery["recovered_components"], ["api"])
+        self.assertEqual(recovery["failure_count"], 1)
+        self.assertEqual(self.record["artifacts"]["api"]["cleanup"]["attempts"], 2)
+        self.assertEqual(self.record["artifacts"]["api"]["cleanup"]["deletion_failures"], failures)
+        self.assertEqual(importlib.import_module("shared_state_source").cleanup_outcome(observed), "not-run")
+
+    def test_foreign_or_ambiguous_provider_response_cannot_supply_rejection_evidence(self):
+        baseline = copy.deepcopy(self.record)
+        valid = {"imageId": {"imageTag": self.revision + "-api"}, "failureCode": "KmsError"}
+        for response in (
+            {"imageIds": [], "failures": [{**valid, "imageId": {"imageTag": "foreign"}}]},
+            {"imageIds": [], "failures": [{**valid, "imageId": {
+                "imageTag": self.revision + "-api", "imageDigest": "sha256:" + "f" * 64}}]},
+            {"imageIds": [], "failures": [{**valid, "failureCode": "ImageNotFound"}]},
+            {"imageIds": [], "failures": [{**valid, "failureCode": []}]},
+            {"imageIds": [], "failures": [valid, valid]},
+            {"imageIds": [{"imageTag": self.revision + "-api"}], "failures": [valid]},
+        ):
+            with self.subTest(response=response):
+                self.record = copy.deepcopy(baseline)
+                self.rejection_response = response
+                with mock.patch.object(self.finalize, "aws", self.rejected_delete), self.assertRaises(ValueError):
+                    self.artifacts.run("manual", "failure")
+                self.assertNotIn("deletion_failures", self.record["artifacts"]["api"]["cleanup"])
+                self.assertNotIn("finalization_complete", self.record)
+
+    def test_rejection_requires_independent_present_image_readback(self):
+        def vanished(label, service, operation, *arguments):
+            response = self.rejected_delete(label, service, operation, *arguments)
+            if service == "ecr" and operation == "batch-delete-image":
+                self.images["api"].pop(self.revision + "-api")
+            return response
+
+        with mock.patch.object(self.finalize, "aws", vanished), self.assertRaisesRegex(ValueError, "readback"):
+            self.artifacts.run("manual", "failure")
+        self.assertNotIn("deletion_failures", self.record["artifacts"]["api"]["cleanup"])
+        self.artifacts.run("manual")
+        source = importlib.import_module("infrastructure_source")
+        observed = source.finalized_cleanup(self.revision, read=self.finalize.get_registered,
+                                           inspect=self.artifacts.inspect_image)
+        self.assertNotIn("artifact_deletion_recovery", observed)
+
+    def test_manifest_reference_rejection_with_exact_digest_is_recorded(self):
+        self.rejection_response = {"imageIds": [], "failures": [{
+            "imageId": {"imageTag": self.revision + "-api", "imageDigest": self.digest},
+            "failureCode": "ImageReferencedByManifestList"}]}
+        with mock.patch.object(self.finalize, "aws", self.rejected_delete), self.assertRaises(ValueError):
+            self.artifacts.run("manual", "failure")
+        failures = self.record["artifacts"]["api"]["cleanup"]["deletion_failures"]
+        self.assertEqual(failures[0]["failure_code"], "ImageReferencedByManifestList")
+        self.assertEqual(failures[0]["digest"], self.digest)
+
+    def test_failure_identity_and_chronology_are_revalidated_before_resume(self):
+        with mock.patch.object(self.finalize, "aws", self.rejected_delete), self.assertRaises(ValueError):
+            self.artifacts.run("manual", "failure")
+        baseline = copy.deepcopy(self.record)
+        for field, value in (("pilot_id", "foreign"), ("component", "worker"), ("tag", "foreign"),
+                             ("digest", "sha256:" + "f" * 64), ("attempt", 0), ("attempt", True),
+                             ("attempt", 2), ("verified_at", "2000-01-01T00:00:00Z"),
+                             ("verified_at", "2099-01-01T00:00:00Z"), ("failure_code", "invented"),
+                             ("checks", ["batch-delete-image"])):
+            with self.subTest(field=field, value=value):
+                self.record = copy.deepcopy(baseline)
+                self.record["artifacts"]["api"]["cleanup"]["deletion_failures"][0][field] = value
+                with self.assertRaisesRegex(ValueError, "deletion failure"):
+                    self.artifacts.run("manual")
+                self.assertEqual(self.deletions, [])
+        for value in (None, [], [baseline["artifacts"]["api"]["cleanup"]["deletion_failures"][0]] * 2):
+            self.record = copy.deepcopy(baseline)
+            self.record["artifacts"]["api"]["cleanup"]["deletion_failures"] = value
+            with self.assertRaisesRegex(ValueError, "deletion failure"):
+                self.artifacts.run("manual")
+
+    def test_multiple_rejections_remain_bounded_and_require_later_recovery(self):
+        for attempt in (1, 2):
+            with mock.patch.object(self.finalize, "aws", self.rejected_delete), self.assertRaises(ValueError):
+                self.artifacts.run("manual", "failure" if attempt == 1 else "probe")
+        self.artifacts.run("manual")
+        source = importlib.import_module("infrastructure_source")
+        observed = source.finalized_cleanup(self.revision, read=self.finalize.get_registered,
+                                           inspect=self.artifacts.inspect_image)
+        self.assertEqual(observed["artifact_deletion_recovery"]["failure_count"], 2)
+        self.record["artifacts"]["api"]["cleanup"]["attempts"] = 2
+        with self.assertRaisesRegex(ValueError, "later verified cleanup"):
+            source.finalized_cleanup(self.revision, read=self.finalize.get_registered,
+                                     inspect=self.artifacts.inspect_image)
+
+    def test_failure_record_lost_acknowledgement_does_not_duplicate_rejection(self):
+        original_save = self.finalize.save
+
+        def lost_ack(scope, previous, record):
+            original_save(scope, previous, record)
+            if record["artifacts"]["api"].get("cleanup", {}).get("deletion_failures"):
+                raise ValueError("failure checkpoint acknowledgement lost")
+
+        with mock.patch.object(self.finalize, "save", side_effect=lost_ack), \
+                mock.patch.object(self.finalize, "aws", self.rejected_delete), \
+                self.assertRaisesRegex(ValueError, "acknowledgement lost"):
+            self.artifacts.run("manual", "failure")
+        self.record = copy.deepcopy(self.record)
+        self.artifacts.run("manual")
+        self.assertEqual(len(self.record["artifacts"]["api"]["cleanup"]["deletion_failures"]), 1)
+        self.assertEqual(len(self.deletions), 1)
+
     def test_optional_intent_fences_abort_before_image_cleanup(self):
         from intent_ledger import connectors
 
@@ -240,6 +400,7 @@ class ArtifactRecoveryTest(CleanupFixture):
         self.assertEqual(artifact["cleanup"]["attempts"], 1)
         self.assertEqual(self.record["artifacts"]["api"]["cleanup"]["attempts"], 2)
         self.assertEqual(self.record["artifacts"]["api"]["receipt"]["outcome"], "absent")
+        self.assertNotIn("deletion_failures", self.record["artifacts"]["api"]["cleanup"])
         self.assertEqual(self.images["api"]["previous-good"], "sha256:" + "d" * 64)
 
     def test_wrong_digest_and_failed_cleanup_stop_at_bounded_retry(self):

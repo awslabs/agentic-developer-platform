@@ -44,6 +44,13 @@ func loadSealedPage(ctx context.Context, reader *sql.DB, cellID, batchID string,
 	for _, observation := range mapped {
 		byDigest[observation.SourceSnapshot.ItemSHA256] = observation
 	}
+	return sealedPage(batch, byDigest, after, maxItems, maxBytes)
+}
+
+func sealedPage(batch PreparedBatch, byDigest map[string]Observation, after string, maxItems, maxBytes int) (ExportPage, error) {
+	if maxItems < 1 || maxItems > MaxExportPageItems || maxBytes < 512 || maxBytes > MaxExportPageBytes {
+		return ExportPage{}, ErrBatch
+	}
 	start := 0
 	if after != "" {
 		start = -1
@@ -57,7 +64,7 @@ func loadSealedPage(ctx context.Context, reader *sql.DB, cellID, batchID string,
 			return ExportPage{}, ErrBatch
 		}
 	}
-	page := ExportPage{BatchID: batchID, ManifestSHA256: batch.ContentSHA256,
+	page := ExportPage{BatchID: batch.BatchID, ManifestSHA256: batch.ContentSHA256,
 		SchemaVersion: ObservationSchemaVersion, MappingVersion: ObservationSchemaVersion,
 		Items: make([]ExportItem, 0, maxItems)}
 	if len(batch.Items) == 0 {

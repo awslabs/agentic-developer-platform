@@ -3,8 +3,9 @@
 import asyncio
 import hashlib
 import json
+from contextlib import asynccontextmanager
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -64,6 +65,7 @@ class Price:
 
 @pytest.fixture
 async def model(client, runtime, monkeypatch):
+    monkeypatch.setattr(chat_model, "require_chat_scope", AsyncMock())
     monkeypatch.setattr("src.products.work_scope.attach_session_run", AsyncMock(return_value=None))
     run_hash = hashlib.sha256(b"run-user").hexdigest()
     pod = VerifiedPod(
@@ -252,6 +254,82 @@ async def test_owner_route_calls_provider_once_and_settles_measured_usage(model)
     stored = await model.redis.hget(model.target.key(), call["operation_id"])
     assert Decimal(stored.decode().split(":")[0]) == Decimal("0.01")
     assert "provider_request_id" not in receipt and "accounting_id" not in receipt
+
+
+@pytest.fixture
+async def project_redis():
+    async with fakeredis.aioredis.FakeRedis(decode_responses=True) as client:
+        yield client
+
+
+async def test_verified_chat_usage_releases_project_hold_without_double_charging(model, db_session, monkeypatch, project_redis):
+    from sqlalchemy import select
+
+    from pricing_policy import load_snapshot
+    from src.budget.project_budget import project_target
+    from src.shared.models.budget import BudgetSettlementReceipt, BudgetUsage
+    from src.usage.service import UsageService
+    from tests.pricing_policy.test_cost_oracles import _price
+
+    scope = SimpleNamespace(tenant_id="tenant", product_id="product", project_id="project", run_id="run-user", flow_id=None)
+    monkeypatch.setattr(model.reservations, "_client", project_redis)
+    model.reservations._register_scripts(project_redis)
+    monkeypatch.setattr("src.products.work_scope.attach_session_run", AsyncMock(return_value=scope))
+    target = project_target("tenant", "project")
+    await model.reservations.initialize_project_meter(target, Decimal(0))
+    model.context._budget_enforcement_enabled = False
+
+    async def observe(context, cost, *, request_id, run_id):
+        context._budget_admission_targets = [target]
+        context._run_scope_reservations = [target]
+        assert await model.reservations.observe(request_id, [target])
+        return SimpleNamespace(allowed=True)
+
+    @asynccontextmanager
+    async def accounting_session(**_):
+        yield db_session
+
+    model.enforcement.check_budget_hierarchy = AsyncMock(side_effect=observe)
+    monkeypatch.setattr(model.enforcement, "_get_session", accounting_session)
+    accounting_errors = []
+
+    async def write_usage(**kwargs):
+        try:
+            await UsageService(db_session).log_request(**kwargs)
+        except Exception as error:
+            accounting_errors.append(repr(error))
+            raise
+
+    model.service.usage_writer = write_usage
+    price = _price(load_snapshot(), "anthropic.claude-sonnet-5", total_input=4, output=2, api_format="anthropic")
+    assert price.confidence == "verified"
+
+    async def provider(**kwargs):
+        return {
+            "content": [{"type": "text", "text": "Measured answer"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 4, "output_tokens": 2},
+            "price": replace(price, org_id="tenant", request_id=kwargs["operation_id"], content_sha256=""),
+            "provider_request_id": "verified-provider-request",
+        }
+
+    model.provider.side_effect = provider
+    result = await execute(model)
+    assert result["reservation_status"] == "settled", accounting_errors
+    request_id = model.provider.await_args.kwargs["operation_id"]
+    receipt = await db_session.get(BudgetSettlementReceipt, ("tenant", request_id))
+    assert receipt.reservation_scope_keys == [target.key()]
+    snapshot = await model.reservations.snapshot(target, include_requests=True)
+    assert snapshot is not None and snapshot.total_usd == price.ledger_cost
+    assert request_id not in snapshot.request_amounts
+    assert await execute(model) == result
+    model.provider.assert_awaited_once()
+    ledger = await db_session.scalar(select(BudgetUsage).where(BudgetUsage.entity_type == "project", BudgetUsage.period_type == "run"))
+    assert ledger.request_count == 1 and ledger.total_cost_usd == price.ledger_cost
+    assert (await model.reservations.reserve("next-tool", Decimal(".1"), [target])).admitted
+    # A different unresolved request still fails closed.
+    assert await model.reservations.observe("unknown-other-request", [target])
+    assert await model.reservations.snapshot(target) is None
 
 
 @pytest.mark.parametrize("vector", DIGEST_VECTORS, ids=lambda vector: vector["name"])
@@ -788,3 +866,46 @@ async def test_ephemeral_assistant_reads_same_owner_memory_through_mounted_gatew
     assert b"Use concise answers" in chat_model_execution.quote_request.await_args.args[0]
     model.service.usage_writer.assert_awaited_once()
     assert model.launch.session_run_id is None
+
+
+@pytest.mark.parametrize("scope_decision", ["allow", "clarify", "redirect", "malformed"])
+@pytest.mark.parametrize("reasoning", [False, True])
+async def test_real_scope_gate_accounts_once_before_answer_or_tools(model, monkeypatch, scope_decision, reasoning):
+    from src.agentauth.chat_scope_guard import PREFIX, require_chat_scope
+
+    monkeypatch.setattr(chat_model, "require_chat_scope", require_chat_scope)
+    monkeypatch.setattr("src.agentauth.chat_scope_guard.selected_product", AsyncMock(return_value=None))
+    classifier = deepcopy(model.provider.return_value)
+    classifier["content"] = [{"type": "text", "text": json.dumps({"decision": scope_decision})}]
+    if reasoning:
+        classifier["content"].insert(0, {"type": "thinking", "thinking": "private classifier reasoning", "signature": "signed"})
+    model.provider.side_effect = [classifier, deepcopy(model.provider.return_value)]
+    first = await invoke(model)
+    expected_status = 200 if scope_decision == "allow" else 503 if scope_decision == "malformed" else 403
+    assert first.status_code == expected_status, first.text
+    assert "private classifier reasoning" not in first.text
+    if scope_decision in {"clarify", "redirect"}:
+        assert first.json()["detail"] == {"error": "chat_scope_" + scope_decision}
+    else:
+        assert '{"decision"' not in first.text
+    if scope_decision == "malformed":
+        failure = first.json()["detail"]
+        assert failure["error"] == "chat_scope_unavailable" and failure["reason"] == "invalid_decision"
+        assert failure["operation_id"].startswith(PREFIX)
+        assert model.service.journal._read("run-user", failure["operation_id"])["reservation_status"] == "settled"
+    calls = 2 if scope_decision == "allow" else 1
+    assert model.provider.await_count == model.service.usage_writer.await_count == calls
+    first_request = model.provider.await_args_list[0].kwargs["request"]
+    assert first_request["max_tokens"] == 1024 and "tools" not in first_request
+    assert "current_user" in first_request["messages"][0]["content"]
+    again = await invoke(model)
+    assert again.status_code == expected_status
+    assert model.provider.await_count == calls
+    assert (
+        model.service.journal._read("run-user", "call-1") is not None
+        if scope_decision == "allow"
+        else model.service.journal._read("run-user", "call-1") is None
+    )
+    collision = await invoke(model, operation_id=PREFIX + "spoof")
+    assert collision.status_code == 404
+    assert model.provider.await_count == calls

@@ -10,6 +10,7 @@ from tests.products.membership import add_team_member
 @pytest.fixture(autouse=True)
 def product_profile_enabled(monkeypatch):
     monkeypatch.setenv("BG_PRODUCT_PROFILE_ENABLED", "true")
+    monkeypatch.setenv("BG_PRODUCT_ONBOARDING_ENABLED", "true")
 
 
 def pytest_configure(config):

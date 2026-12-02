@@ -1,7 +1,7 @@
 import type { SecurityBinding, SecurityReadinessEntry } from './l5Services';
 
-export const isSecurityCapability = (capability: unknown): capability is 'threat_model' | 'code_review' =>
-  capability === 'threat_model' || capability === 'code_review';
+export const isSecurityCapability = (capability: unknown): capability is 'threat_model' | 'code_review' | 'vulnerability_remediation' =>
+  capability === 'threat_model' || capability === 'code_review' || capability === 'vulnerability_remediation';
 
 type ObservedBinding = SecurityBinding & { provider_identity?: { account_id?: string } };
 const observedRecently = (entry: SecurityReadinessEntry, now: number) => {
@@ -15,8 +15,12 @@ const observedRecently = (entry: SecurityReadinessEntry, now: number) => {
  * matrix. This only enables requesting admission; the server verifies again. */
 export function securityCapabilityReady(binding: ObservedBinding, capability: string, now = Date.now()): boolean {
   if (binding.state !== 'ready' || !Array.isArray(binding.gaps) || binding.gaps.length
-    || !Array.isArray(binding.readiness) || binding.readiness.length < 1 || binding.readiness.length > 2) return false;
-  const [registrationEntry, model] = binding.readiness;
+    || !Array.isArray(binding.readiness) || binding.readiness.length < 1 || binding.readiness.length > 3) return false;
+  const [registrationEntry] = binding.readiness;
+  const model = binding.readiness.find(item => ['threat_model', 'threat_model_outcome_unknown', 'threat_model_selection_required'].includes(item.kind ?? ''));
+  const continuum = binding.readiness.find(item => item.kind === 'continuum_integration');
+  if (binding.readiness.slice(1).some(item => !['threat_model', 'threat_model_outcome_unknown', 'threat_model_selection_required', 'continuum_integration'].includes(item.kind ?? ''))) return false;
+  if (binding.readiness.filter(item => item.kind === 'continuum_integration').length > 1 || binding.readiness.filter(item => item.kind?.startsWith('threat_model')).length > 1) return false;
   if (!registrationEntry || registrationEntry.kind !== 'code_review_source_registration'
     || !observedRecently(registrationEntry, now)) return false;
   if (binding.readiness.some(entry => !entry || (entry.state !== undefined && entry.state !== 'ready')
@@ -30,6 +34,7 @@ export function securityCapabilityReady(binding: ObservedBinding, capability: st
     || registration.bucket.includes('..') || typeof registration.service_role !== 'string'
     || !new RegExp(`^arn:aws:iam::${account}:role/[A-Za-z0-9_+=,.@/-]+$`).test(registration.service_role)) return false;
   if (capability === 'code_review') return true;
+  if (capability === 'vulnerability_remediation') return Boolean(continuum && observedRecently(continuum, now) && continuum.selection?.integration_ref.record_type === 'continuum_integration' && continuum.selection.integration_ref.source_connection_id === binding.connection_ref.source_connection_id);
   if (capability !== 'threat_model' || !model || model.kind !== 'threat_model' || !observedRecently(model, now)) return false;
   const reference = model.native_model_ref;
   const space = binding.native_resource_ref;

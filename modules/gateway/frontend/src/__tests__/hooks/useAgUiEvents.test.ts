@@ -440,6 +440,66 @@ describe('useAgUiEvents', () => {
     expect(messages.find(message => message.agUiMessageId === 'first')?.evidence).toMatchObject(evidence);
     expect(messages).toHaveLength(1);
   });
+
+  it('retains a Product architecture view reference and rejects malformed Product IDs', async () => {
+    const onMsg = vi.fn();
+    renderHook(() => useAgUiEvents({ conversation: makeConversation(), onMessagesChange: onMsg }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    act(() => getLastWs().simulateOpen());
+    act(() => getLastWs().simulateMessage(agUiFrame({
+      event_type: AgUiEventType.TEXT_MESSAGE_START, messageId: 'architecture', role: 'assistant',
+    })));
+    const product_answer = { sections: [{ claims: [] }],
+      architecture_view: { product_id: '10000000-0000-4000-8000-000000000001', source_ids: ['source-one'] },
+      coverage: { status: 'partial' }, truncation: { truncated: false } };
+    const deliver = (answer: unknown) => act(() => getLastWs().simulateMessage(agUiFrame({
+      event_type: AgUiEventType.CUSTOM, name: 'answer_evidence',
+      value: { messageId: 'architecture', evidence: { status: 'partial', product_answer: answer } },
+    })));
+    deliver(product_answer);
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.product_answer?.architecture_view).toEqual(product_answer.architecture_view);
+    deliver({ ...product_answer, architecture_view: { product_id: '../other-product' } });
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.status).toBe('unavailable');
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.product_answer).toBeUndefined();
+  });
+
+  it('accepts bounded cited Product evidence on the matching assistant message but discards malformed claims', async () => {
+    const onMsg = vi.fn();
+    const conversation = makeConversation();
+    renderHook(() => useAgUiEvents({ conversation, onMessagesChange: onMsg }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    act(() => getLastWs().simulateOpen());
+    act(() => getLastWs().simulateMessage(agUiFrame({
+      event_type: AgUiEventType.TEXT_MESSAGE_START, messageId: 'cited', role: 'assistant',
+    })));
+    const product_answer = {
+      sections: [{ claims: [{
+        text: 'Pinned fact', citation_id: 'a'.repeat(64), source_id: 'repo-one', kind: 'repository',
+        native_revision: 'rev-2', analyzed_revision: 'rev-2', evidence: [{ ref: 'https://example.test/source#L7' }],
+        corrections: [{ revision: 2, effective: { correction: 'Updated fact' }, conflicting_inference: true }],
+      }] }],
+      coverage: { status: 'partial', missing_sources: ['guide'], unavailable_services: [] },
+      mixed_revisions: [{ source_id: 'repo-one', revisions: ['rev-1', 'rev-2'] }],
+      truncation: { truncated: false },
+    };
+    act(() => getLastWs().simulateMessage(agUiFrame({
+      event_type: AgUiEventType.CUSTOM, name: 'answer_evidence',
+      value: { messageId: 'cited', evidence: { status: 'partial', product_answer } },
+    })));
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence).toMatchObject({ status: 'partial', product_answer: {
+      coverage: product_answer.coverage,
+      sections: [{ claims: [{ text: 'Pinned fact', evidence: [{ label: 'https://example.test/source#L7' }],
+        corrections: [{ revision: 2, summary: '{"correction":"Updated fact"}', conflicting_inference: true }] }] }],
+    } });
+    act(() => getLastWs().simulateMessage(agUiFrame({
+      event_type: AgUiEventType.CUSTOM, name: 'answer_evidence',
+      value: { messageId: 'cited', evidence: { status: 'ok', product_answer: {
+        ...product_answer, sections: [{ claims: [{ ...product_answer.sections[0].claims[0], citation_id: 'invalid' }] }],
+      } } },
+    })));
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.product_answer).toBeUndefined();
+    expect((onMsg.mock.lastCall?.[1] as ChatMessage[])[0].evidence?.status).toBe('unavailable');
+  });
   // ----- AG-UI: RUN_FINISHED -----
 
   it('handles RUN_FINISHED — finalizes streaming bubble', async () => {

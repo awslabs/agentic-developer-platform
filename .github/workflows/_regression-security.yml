@@ -6,7 +6,9 @@ permissions:
 jobs:
   scan:
     runs-on: arc-runner-org
-    timeout-minutes: 45
+    # Full-repository Semgrep needs time to finish all rules and publish its report.
+    # Keep the same scanner, rules, scope and findings gate; only its job budget differs.
+    timeout-minutes: ${{ matrix.tool == 'semgrep' && 120 || 45 }}
     strategy:
       fail-fast: false
       max-parallel: 2

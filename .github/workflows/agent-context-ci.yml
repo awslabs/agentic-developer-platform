@@ -6,14 +6,36 @@ on:
     paths:
       - '.github/workflows/agent-context-ci.yml'
       - '.github/workflows/agent-context-deploy.yml'
+      - '.github/workflows/agent-context-declaration-recovery.yml'
+      - '.github/workflows/agent-context-dns-repair.yml'
+      - '.github/workflows/agent-context-images-build.yml'
+      - '.github/workflows/agent-context-verb-ops.yml'
+      - '.github/workflows/agent-context-verify-dispatch.yml'
+      - 'modules/agent-context/deployment-policy.json'
       - 'modules/agent-context/deploy.sh'
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
+      - '.github/scripts/verify_scoped_plan.py'
+      - 'platform/scripts/upgrade-state.py'
+      - 'platform/scripts/upgrade-network.py'
+      - 'platform/scripts/capacity_subnets.py'
+      - 'platform/infra/modules/eks/outputs.tf'
+      - 'platform/infra/release-configuration.tf'
+      - 'config/release-defaults/preserved-inputs.json'
       - 'modules/agent-context/images/ingestion/**'
+      - 'modules/agent-context/images/context-mcp/**'
+      - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
+      - 'modules/agent-context/alembic/**'
+      - 'modules/agent-context/worker-door/**'
+      - 'modules/agent-context/terraform/**'
+      - 'codebuild/bs-agent-context-image.yml'
+      - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
+      - 'modules/gateway/tests/migrations/conftest_postgres.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
+      - 'modules/agent-context/eval/**'
       - 'modules/agent-context/tests/**'
       - 'modules/agent-context/pyproject.toml'
       - 'libs/python/adp-common/**'
@@ -30,14 +52,36 @@ on:
     paths:
       - '.github/workflows/agent-context-ci.yml'
       - '.github/workflows/agent-context-deploy.yml'
+      - '.github/workflows/agent-context-declaration-recovery.yml'
+      - '.github/workflows/agent-context-dns-repair.yml'
+      - '.github/workflows/agent-context-images-build.yml'
+      - '.github/workflows/agent-context-verb-ops.yml'
+      - '.github/workflows/agent-context-verify-dispatch.yml'
+      - 'modules/agent-context/deployment-policy.json'
       - 'modules/agent-context/deploy.sh'
       - 'modules/agent-context/manifests/**'
       - 'modules/agent-context/scripts/**'
+      - '.github/scripts/verify_scoped_plan.py'
+      - 'platform/scripts/upgrade-state.py'
+      - 'platform/scripts/upgrade-network.py'
+      - 'platform/scripts/capacity_subnets.py'
+      - 'platform/infra/modules/eks/outputs.tf'
+      - 'platform/infra/release-configuration.tf'
+      - 'config/release-defaults/preserved-inputs.json'
       - 'modules/agent-context/images/ingestion/**'
+      - 'modules/agent-context/images/context-mcp/**'
+      - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
+      - 'modules/agent-context/alembic/**'
+      - 'modules/agent-context/worker-door/**'
+      - 'modules/agent-context/terraform/**'
+      - 'codebuild/bs-agent-context-image.yml'
+      - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
+      - 'modules/gateway/tests/migrations/conftest_postgres.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
+      - 'modules/agent-context/eval/**'
       - 'modules/agent-context/pyproject.toml'
       - 'libs/python/adp-common/**'
       # Documentation-only changes do not start this workflow.
@@ -55,6 +99,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  worker-door:
+    name: Worker Door installer and PostgreSQL bootstrap
+    runs-on: arc-runner-org
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - name: Install isolated installer test dependencies
+        run: pip install pytest boto3 cryptography psycopg2-binary 'sqlalchemy[asyncio]>=2.0,<3.0' alembic asyncpg pyyaml 'pgserver==0.1.4'
+      - name: Verify actual plans, ownership and first-install database migrations
+        # Mandatory local PostgreSQL16 binary; no Docker daemon, cloud identity
+        # or test skip. The fixture documents its one pgcrypto DDL shim, so this
+        # CI check does not claim to verify extension installation on RDS.
+        run: python -m pytest modules/agent-context/worker-door/tests -q
+
+  door-image:
+    name: Door production dependencies
+    runs-on: arc-runner-org
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.16'
+
+      - name: Exercise Door with only production dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_dir=$(mktemp -d)
+          trap 'rm -rf "$runtime_dir"' EXIT
+          cp modules/agent-context/images/context-mcp/{requirements.txt,smoke.py} "$runtime_dir/"
+          cp -R modules/agent-context/{door,personal_context} "$runtime_dir/"
+          python -m venv "$runtime_dir/venv"
+          "$runtime_dir/venv/bin/pip" install -r "$runtime_dir/requirements.txt"
+          "$runtime_dir/venv/bin/pip" install --no-deps libs/python/adp-common
+          "$runtime_dir/venv/bin/python" -I "$runtime_dir/smoke.py"
+
   lint:
     name: Lint
     runs-on: arc-runner-org
@@ -95,7 +190,11 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: modules/agent-context/pyproject.toml
+          cache-dependency-path: |
+            modules/agent-context/pyproject.toml
+            modules/gateway/pyproject.toml
+            modules/L5-services/pyproject.toml
+            libs/python/adp-common/pyproject.toml
 
       - name: Install dependencies
         working-directory: modules/agent-context
@@ -108,10 +207,11 @@ jobs:
           pip install pytest pytest-asyncio httpx respx pydantic pydantic-settings asgi-lifespan \
             boto3 sqlalchemy fastapi 'mcp<2' requests pyyaml uvicorn defusedxml \
             psycopg2-binary pgserver python-hcl2 neo4j python-ulid \
+            'tree-sitter==0.25.2' 'tree-sitter-python==0.25.0' 'tree-sitter-typescript==0.23.2' \
             opentelemetry-sdk opentelemetry-exporter-otlp \
             opentelemetry-sdk-extension-aws opentelemetry-propagator-aws-xray \
             'playwright==1.63.0'
-          pip install '../../libs/python/adp-common[l5-consumers]'
+          pip install -e '../gateway' -e '../L5-services' '../../libs/python/adp-common[l5-consumers]'
 
       - name: Install Chromium for ingestion security regression
         run: python -m playwright install --with-deps chromium

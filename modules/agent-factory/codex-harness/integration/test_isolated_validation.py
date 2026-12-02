@@ -116,6 +116,31 @@ def test_changed_source_and_mutable_image_refused_before_container_creation(tmp_
     assert containers() == before
 
 
+def test_actual_temporary_storage_exceeds_old_limit_but_stays_bounded(tmp_path):
+    archive, digest = source(tmp_path)
+    before = containers()
+    # Exercise real tmpfs allocation: an 80 MiB fixture must fit, and a write
+    # beyond the fixed 256 MiB cap must still fail with the file capped there.
+    script = """set -eu
+dd if=/dev/zero of=/tmp/capacity bs=1048576 count=80 2>/dev/null
+[ "$(wc -c </tmp/capacity)" -eq 83886080 ]
+if dd if=/dev/zero of=/tmp/capacity bs=1048576 count=257 2>/dev/null; then
+    exit 91
+fi
+[ "$(wc -c </tmp/capacity)" -eq 268435456 ]
+rm /tmp/capacity
+printf 'temporary-capacity-bounded'
+"""
+    result = DockerValidationExecutor().run(
+        check=ValidationCheck("temporary_capacity", IMAGE, ("/bin/sh", "-c", script)),
+        archive=archive, archive_sha256=digest, commit="a" * 40,
+    )
+    assert result["status"] == "passed", result
+    assert result["output"] == "temporary-capacity-bounded"
+    assert containers() == before
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+
+
 def test_real_git_commit_is_validated_and_dirty_checkout_is_refused(tmp_path):
     repository = tmp_path / "repository"
     repository.mkdir()

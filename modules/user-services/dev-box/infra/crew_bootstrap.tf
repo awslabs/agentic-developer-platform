@@ -79,6 +79,7 @@ locals {
     "write_enrollment.py"       = filesha256("${path.module}/../image/write_enrollment.py")
     "write_host_certificate.py" = filesha256("${path.module}/../image/write_host_certificate.py")
     "verify_crew_ready.py"      = filesha256("${path.module}/../image/verify_crew_ready.py")
+    "renew_crew_lease.py"       = filesha256("${path.module}/../image/renew_crew_lease.py")
     "restore_crew_host.py"      = filesha256("${path.module}/../image/restore_crew_host.py")
     "checkpoint_crew_host.py"   = filesha256("${path.module}/../image/checkpoint_crew_host.py")
     "crew_checkpoint.py"        = filesha256("${path.module}/../../../agent-factory/agent/scripts/crew_checkpoint.py")

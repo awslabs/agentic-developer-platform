@@ -3,7 +3,10 @@
 import base64
 import hashlib
 import json
+import sys
 import time
+from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -75,12 +78,36 @@ def client():
         }
 
     app.add_api_route("/call", echo, methods=["POST"])
+    async def l5_echo(request: Request):
+        return {"l5_source": request.headers.get("x-adp-l5-source")}
+
+    app.add_api_route("/understanding/products/{product_id}/l5/{record_key}/records/{record_id}", l5_echo, methods=["GET"])
     app.add_api_route("/health", lambda: {"ok": True})
     mounted = FastAPI()
     mounted.add_api_route("/", echo, methods=["POST"])
     app.mount("/mcp", mounted)
     with TestClient(app) as client:
         yield client
+
+
+def test_l5_source_is_signed_for_one_product_and_path(client, identity):
+    product_id = "a" * 8 + "-" + "a" * 4 + "-" + "a" * 4 + "-" + "a" * 4 + "-" + "a" * 12
+    key = "b" * 64
+    path = f"/understanding/products/{product_id}/l5/{key}/records/item-one"
+    source = {"record_key": key, "binding_generation": 2, "configuration_revision": 3,
+              "contribution_hash": "c" * 64}
+    grant = token(identity, path, b"", method="GET", product_id=product_id, l5_source=source)
+    response = client.get(path, headers={"x-adp-door-identity": grant,
+                                         "x-adp-l5-source": json.dumps({**source, "contribution_hash": "d" * 64})})
+    assert response.status_code == 200
+    assert json.loads(response.json()["l5_source"]) == source
+    unauthorized = token(identity, path, b"", method="GET", product_id=product_id)
+    assert client.get(path, headers={"x-adp-door-identity": unauthorized,
+                                     "x-adp-l5-source": json.dumps(source)}).json()["l5_source"] == ""
+    other_path = path.replace("item-one", "item-two")
+    assert client.get(other_path, headers={"x-adp-door-identity": grant}).status_code == 401
+    wrong_scope = token(identity, path, b"", method="GET", product_id="d" * 36, l5_source=source)
+    assert client.get(path, headers={"x-adp-door-identity": wrong_scope}).status_code == 401
 
 
 @pytest.mark.parametrize("path", ["/call", "/mcp/"])
@@ -166,6 +193,41 @@ def test_signed_product_scope_replaces_forged_header(client, identity):
     assert response.status_code == 200
     assert response.json()["product"] == product
     assert client.post("/call", content=b"{}", headers={"x-adp-door-identity": signed}).status_code == 401
+
+
+@pytest.mark.parametrize("endpoint", ["items", "records"])
+@pytest.mark.parametrize("record_id", ["item-one", "product/source/native/revision"])
+def test_understanding_reader_uses_only_request_bound_product_identity(identity, monkeypatch, endpoint, record_id):
+    from door import understanding
+
+    app = FastAPI()
+    product = "00000000-0000-0000-0000-000000000001"
+    path = f"/understanding/products/{product}/{endpoint}/{record_id}"
+    encoded_path = f"/understanding/products/{product}/{endpoint}/" + quote(record_id, safe="")
+
+    @app.middleware("http")
+    async def authenticate(request, next):
+        denial = await auth.check_request_auth(request)
+        return denial if denial is not None else await next(request)
+
+    app.include_router(understanding.router)
+    monkeypatch.setitem(sys.modules, "door.server", SimpleNamespace(state=SimpleNamespace(db_pool="pool", acl_store="acl")))
+    calls = []
+
+    def read(pool, acl, principal, requested_product, item_id, *, kind="item"):
+        calls.append((pool, acl, principal.product_id, requested_product, item_id, kind))
+        return {"record_id": item_id}
+
+    monkeypatch.setattr(understanding, "read_record", read)
+    signed = token(identity, path=path, body=b"", method="GET", product_id=product)
+    with TestClient(app) as reader:
+        response = reader.get(encoded_path, headers={"x-adp-door-identity": signed, "x-product-id": "forged"})
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {"record_id": record_id}
+        assert calls == [("pool", "acl", product, product, record_id, "item" if endpoint == "items" else None)]
+        assert reader.get(encoded_path, headers={"x-product-id": product}).status_code == 401
+        assert reader.get(encoded_path + "-other", headers={"x-adp-door-identity": signed}).status_code == 401
 
 
 def test_key_rotation_missing_key_and_public_probe(client, identity, monkeypatch):

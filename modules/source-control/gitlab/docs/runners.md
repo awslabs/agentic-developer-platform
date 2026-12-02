@@ -93,6 +93,60 @@ shared registration-token path.
 
 ## Prepare the isolated image builder
 
+The maintained foundation driver prepares the independent builder, private
+TLS, CA-exporter and AMI-builder roots from the selected source. It checks the
+explicit AWS profile and operator role, uses each original encrypted backend,
+keeps plans and complete diagnostics private, and materializes the exact IAM
+documents and PassRole pairs for review. Planning does not apply resources.
+
+Create a private mode-0600 JSON configuration with `schema_version: 1`,
+`account_id`, `region`, `environment: "dev"`, `aws_profile`,
+`operator_role_arn` and the full `source_revision`. The CA-exporter stage also
+requires `trusted_operator_role_arns`; the image-builder stage optionally
+accepts `builder_network` with `vpc_id` and a list of the reviewed private
+`interface_endpoint_ids`. When private SSM/SSMMessages endpoints are absent,
+also set `private_ssm_subnet_id` to one exact private subnet; provide the
+existing ECR API/DKR endpoints in the list. The TLS stage requires `private_zone_name` and
+`gitlab_domain`. Do not put tokens or CA private keys in this file.
+
+```bash
+python3 modules/source-control/gitlab/scripts/prepare-runner-foundation.py \
+  --stage builder --config "$FOUNDATION_CONFIG" --work-dir "$FOUNDATION_PLAN"
+```
+
+Use a fresh private work directory for each plan. The other stage names are
+`tls`, `ca-exporter` and `image-builder`. Read `runner-foundation.json` and
+`access-prerequisites.private.json`, check live resource ownership and review
+the saved binary plan before its native apply. The planner refuses updates,
+deletes, replacements or unrelated resources; imported, unchanged prerequisites
+can be replanned. Creating these foundations does not complete CA export,
+registration, image qualification or Product CI acceptance.
+
+After the native plan review and exact prerequisite access are complete,
+execute the reviewed plan with its recorded hash:
+
+```bash
+python3 modules/source-control/gitlab/scripts/prepare-runner-foundation.py \
+  --config "$FOUNDATION_CONFIG" --execute \
+  --receipt "$FOUNDATION_PLAN/runner-foundation.json" \
+  --approved-plan-sha256 "$APPROVED_FOUNDATION_PLAN_SHA256"
+```
+
+Execution verifies the original source, provider lock, backend and plan bytes,
+refreshes the full plan, requires exactly the reviewed managed changes and
+checks creation ownership before applying. It retains the original state
+lineage and requires a final zero-change plan. A failed or partial execution
+requires original-state reconciliation and a fresh plan. These receipts report
+foundation completion separately from runner readiness.
+
+If the access owner provisions the exact IAM prerequisites, use the same
+receipt/hash with `--import-prerequisites "$IAM_IMPORTS"` instead of
+`--execute`. The mode-0600 import JSON contains `schema_version: 1` and an
+`imports` list of exact `address`/`id` objects from the reviewed plan. The
+driver verifies live trust, boundaries, tags, inline policies, attachments and
+instance-profile consumers before importing only those original IAM addresses.
+It then stops for a fresh plan; the old creation plan cannot be replayed.
+
 The platform's optional `enable_gitlab_runner_build` flag is **not** the
 approved setup path on an existing platform state. A targeted plan can still
 replace unrelated roles and alter the shared CodeBuild boundary. Do not apply
@@ -176,6 +230,34 @@ gh workflow run gitlab-runners-build.yml --ref main \
   -f account_id="$ACCOUNT_ID" -f region="$REGION"
 ```
 
+The installed-release operator path can use the same dedicated CodeBuild
+recipe without configuring a GitHub build workflow. Its private mode-0600 JSON
+config contains the foundation target/profile/source fields, a fixed
+`operation_id` UUID and `foundation_receipt` with the verified builder
+execution receipt's `path` and `sha256`. The selected source must be committed
+and reviewed through the deployment's native release gate.
+
+```bash
+python3 modules/source-control/gitlab/scripts/build-runner-images.py \
+  --config "$IMAGE_BUILD_CONFIG" --work-dir "$IMAGE_BUILD_WORK"
+# Review image-build.json and the immutable source archive hash before execution.
+python3 modules/source-control/gitlab/scripts/build-runner-images.py \
+  --config "$IMAGE_BUILD_CONFIG" --execute \
+  --receipt "$IMAGE_BUILD_WORK/image-build.json" \
+  --approved-source-sha256 "$REVIEWED_SOURCE_ARCHIVE_SHA256"
+```
+
+Preparation checks the exact project and immutable repositories, verifies or
+downloads the pinned connector, and archives only committed runner sources
+and their buildspec. Execution publishes verified bytes to an isolated source
+key and records the CodeBuild ID before polling. It verifies the actual ECR
+digests, recipe hashes and runtime checks from the private build receipt.
+An already-completed release can reuse its fully verified image receipt;
+partial tags or ambiguous starts require reconciliation. Use `--resume` with
+the original config and receipt only for a recorded running build. The receipt
+keeps AMI production and live qualification false; image publication alone
+cannot activate a manager or prove Product CI.
+
 The bootstrap image uses a complete wheel hash lock for CPython 3.12 on Linux
 x86_64. Its recipe gives the non-root process read access to the loader even
 when the build checkout has private file modes. Before publication, the build
@@ -239,13 +321,38 @@ builder security group with HTTPS egress only to those IPv4 addresses and the
 regional S3 prefix list. Omitting the input preserves an identity-only setup.
 Use the `builder_security_group_id` output in the private AMI configuration.
 
-Before applying, verify that the endpoint security groups already allow HTTPS
-from the builder subnet and that its route table reaches the regional S3
-endpoint. These remain shared platform prerequisites. Review the saved plan:
-adding networking to an existing builder identity should create only this
-module's security group, with no IAM or shared-network changes. Re-plan when
-endpoint interfaces change. Do not reuse a shared image-build group whose
-SSM-only egress prevents ECR authentication and pulls.
+The image-builder root reads the endpoint security groups before adding rules.
+When their existing rules allow HTTPS from the exact VPC CIDR, no retained-group
+rule is added. This includes ECR endpoints using the platform EKS group's
+source-owned VPC rule. Otherwise, bind the exact group IDs in
+`standalone_ingress_group_ids` only after verifying that each original source
+owner supports separate rules. An authoritative inline owner requires a fix
+through its own source; do not bind it to bypass that ownership check. The
+new standalone rule allows HTTPS only from the builder group. Existing groups
+and their other rules retain their original owners. Its optional
+`private_ssm_subnet_id` creates absent SSM/SSMMessages endpoints in one private,
+owned subnet, with an initially closed group and endpoint policies restricted
+to the image-builder role. These endpoints have private DNS disabled so they
+cannot redirect retained GitLab, devbox or other VPC clients to a builder-only
+policy. Set the private AMI config's `ssm_endpoint_ids` to the foundation's
+`builder_ssm_endpoint_ids` output. The AMI driver resolves and verifies their
+actual regional endpoint DNS names, ownership and policies through AWS. EC2
+user data configures only the disposable builder's `Ssm.Endpoint` and
+`Mgs.Endpoint` before Packer connects. It requires the base image's SSM agent
+to be at least 3.3.40.0, which supports using SSMMessages without EC2Messages.
+The new endpoint group omits inline ingress; its single standalone rule retains
+ownership across later plans. The platform's EKS group and dedicated endpoint
+group have different rule ownership, so always follow the actual endpoint
+attachments. An unrelated group's `ignore_changes` setting is not evidence
+for the group selected by the live plan.
+
+The native execution guard refuses existing
+endpoints outside the original state instead of adopting or replacing them.
+The builder still needs a route to regional S3. Review the full saved plan:
+network setup creates the exact groups, rules and selected endpoints without
+changing IAM or shared endpoint resources. Re-plan when endpoint interfaces
+change. Do not reuse a shared image-build group whose SSM-only egress prevents
+ECR authentication and pulls.
 
 ```bash
 python3 modules/source-control/gitlab/runners/scripts/prepare_ami_tools.py "$AMI_TOOLS"
@@ -265,7 +372,8 @@ job/helper digests with temporary authentication in `/run`, restarts Docker and
 checks its local image store, then bakes the host guard for enforcement before
 networking on subsequent boots. A builder-only shutdown service runs after the
 SSM agent stops and removes all SSM state, AWS/Docker credentials, provisioning
-and SSH host keys, and cloud-init state. Keep the active SSM unit unmasked during
+and SSH host keys, builder-only SSM endpoint configuration, and cloud-init state.
+Keep the active SSM unit unmasked during
 provisioning so its shutdown ordering remains intact. Cleanup masks it without
 reloading systemd only after verifying that the agent has stopped, then clears
 the machine ID explicitly for compatibility with AL2023's cloud-init 22.2.
@@ -281,6 +389,79 @@ encrypted private AMI candidate verified through EC2. It does not edit the
 release lock or mark cold-start qualification complete. A failed or ambiguous
 build requires inspection of its operation-tagged builder, AMI and snapshots
 before retry; an existing operation image is never deregistered automatically.
+
+After the candidate is produced, run its separate canonical boot check before
+populating the release lock. This closes the initial setup dependency: the
+check does not need registered groups, a manager, a populated `host_ami` lock
+entry or live-qualification evidence. It uses one private `t3.large` in the
+reviewed builder subnet/security group, with no instance profile, provisioning
+key or public IP. No PassRole or SSM session is needed. The installed firewall
+continues to block admission; the check never invokes `--allow`, writes a
+job-ready marker, starts SSM, changes routing or calls a GitLab API.
+
+Create a private mode-0600 JSON configuration containing `aws_profile`,
+`account_id`, `region`, `expected_role_arn`, `source_revision`, `cluster_name`,
+`vpc_id`, `subnet_id`, `security_group_id`, `ami_id`, `build_operation_id`, a
+**new** `operation_id`, `instance_profile: null`, and `backend` with the existing
+image-builder root's `bucket`, `key` and `region`. Use the candidate's actual
+build operation and final AMI, not the Packer intermediate image. The backend
+key is `dev/modules/gitlab-runner-image-builder/terraform.tfstate`. The checker
+currently supports the same dev build roots as the image procedure above.
+The source revision must match both the published build and checker checkout.
+Retain the candidate receipt and its exact runtime image receipt privately.
+
+```bash
+python3 modules/source-control/gitlab/runners/scripts/check_job_ami.py \
+  --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
+  --config "$AMI_CHECK_CONFIG" \
+  --build-receipt "$AMI_BUILD_WORK/build-receipt.json" \
+  --build-sha256 "$APPROVED_AMI_BUILD_RECEIPT_SHA256" \
+  --images "$IMAGE_RECEIPT" --images-sha256 "$IMAGE_RECEIPT_SHA256" \
+  --output "$AMI_CHECK_WORK"
+
+# Review plan.private.json, its source bindings, launch and exact cleanup scope.
+# Only after native approval of its printed SHA-256:
+python3 modules/source-control/gitlab/runners/scripts/check_job_ami.py \
+  --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
+  --plan "$AMI_CHECK_WORK/plan.private.json" --plan-sha256 "$APPROVED_AMI_CHECK_PLAN_SHA256" \
+  --execute
+```
+
+The AMI build receipt carries hashes of the builder's machine ID and public
+SSH host keys. On the new boot, cloud-init generates a new machine identity,
+host keys and its own current-instance cache. The checker distinguishes those
+from retained builder files: before any Docker action it checks the real
+shutdown scrub marker, no builder credentials/SSM state/endpoint override or
+provisioning keys, SSM still masked, changed identity fingerprints and only the
+current cloud-init instance. It then checks the installed digest verifier,
+exact local image addresses and real UID-10001 helper cache-init/job writes,
+both before and after Docker restart. It waits at most 90 seconds for ordinary
+Docker/firewall boot readiness without starting or repairing failed units.
+It sends only bounded non-secret evidence
+to the EC2 console. Missing, truncated, conflicting, stale or incorrectly
+bound console evidence fails the check; provider request IDs and timestamps
+must also match the current instance and operator poll time.
+
+The driver records the exact instance and root volume, terminates that instance
+after success or failure, and verifies automatic disk deletion plus retained
+AMI/foundation and unchanged original backend. It never deletes snapshots,
+rebuilds an image, removes residue to pass a check, or replays an ambiguous
+launch. If interrupted, inspect its private receipts and use the same plan and
+checksum with `--cleanup`; that reconciles only the operation's original client
+token and owned resources and never promotes an earlier host result. A missing
+response from `RunInstances` does not
+prove no instance exists. Do not create another operation to avoid resolving it.
+
+Only a fully verified receipt sets `post_snapshot_boot_verified: true`.
+`live_qualified` stays false. Retain that receipt for the operator's separate
+release-lock/compatibility review; actual GitLab transfers, manager admission,
+cold-start enforcement and Product CI qualification remain required.
+
+The endpoint override fields are supported by the upstream
+[SSM client](https://github.com/aws/amazon-ssm-agent/blob/3.3.40.0/agent/ssm/service.go)
+and [session endpoint resolver](https://github.com/aws/amazon-ssm-agent/blob/3.3.40.0/agent/session/config/config.go).
+The builder uses these client settings with TLS verification intact; it does
+not rewrite VPC DNS or the host's `/etc/hosts`.
 
 The protected AMI workflow performs this same operation separately from image
 publication so an AMI retry does not rebuild immutable image tags. First review
@@ -379,12 +560,16 @@ separate variables file. Keep the private backend consistent with the plan.
 gh workflow run gitlab-runners-apply.yml --ref main \
   -f source_revision="$SOURCE_REVISION" \
   -f account_id="$ACCOUNT_ID" -f region="$REGION" -f environment=dev \
+  -f deployment_scope="${DEPLOYMENT_SCOPE:-legacy}" \
   -f approved_plan_sha256="$APPROVED_PLAN_SHA256" \
   -f adp_correlation="$ADP_CORRELATION" \
   -f adp_source_revision="$SOURCE_REVISION" \
   -f adp_definition_revision="$ADP_DEFINITION_REVISION" \
   -f adp_contract_digest="$ADP_CONTRACT_DIGEST"
 ```
+
+Set `DEPLOYMENT_SCOPE=account` when using the reviewed account-suffixed GitHub
+environment; omitted selectors preserve the existing legacy environment.
 
 The protected infrastructure environment must also supply
 `GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST`, matching its accepted contract input.
@@ -484,11 +669,40 @@ the `run_id`/`targets` JSON documented below, not the JSON itself.
 The journal belongs in an operator-owned mode-0700 directory. Preserve the
 same config, journal and UUID after any failure.
 
+For an independent fixture child, both registrar and dispatch configs also
+contain `qualification_parent` with the approved parent's `group_id`, its
+canonical qualification `tenant_id`, and the new child's `run_id`. The child
+tenant is exactly `gitlab-runner-qualification/<run UUID>/a` or `/b`. Both
+parent and child must have the canonical paths/descriptions and only the
+service owner in direct and inherited membership. The parent remains a
+top-level qualification group; ordinary product tenants cannot be used as
+fixture parents. Registration records retain this binding through retries,
+activation and revocation. Product registration still requires a top-level
+tenant and does not accept this option together with product scope.
+
+The fixture Terraform stack also takes `qualification_parent` with the exact
+parent `group_id` (a string) and `tenant_id`. It reads `group_tenant_bindings`
+from the original account's `dev/modules/gitlab-runners/terraform.tfstate`,
+requires that parent binding to match, and excludes every retained group from
+fixture ownership. Apply the original stack's new non-secret ownership output
+before planning fixtures. There are no predefined parent or product group IDs.
+The private acceptance fixture records the same parent with an integer
+`group_id`, plus the full `retained_group_ids` list. Final verification rereads
+the original state and each parent/child group's canonical path, private
+visibility and exclusive service-owner membership before accepting cleanup.
+
+Pass the same private release lock and approved checksum used for the runner
+deployment. The dispatcher checks its bytes before any GitLab mutation and
+binds the checksum into the journal; changing the lock requires a new reviewed
+scope. The incomplete checked-in release lock is not a dispatch input.
+
 After the existing live gate and trusted host collector are ready:
 
 ```bash
 python3 modules/source-control/gitlab/tests/acceptance/dispatch.py \
   --config "$DISPATCH_CONFIG" --journal "$DISPATCH_JOURNAL" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --aws-profile "$OPERATOR_PROFILE" --prepare
 ```
 
@@ -501,6 +715,8 @@ changes the reviewed SHA. Push events cannot launch this API-only suite. Then:
 ```bash
 python3 modules/source-control/gitlab/tests/acceptance/dispatch.py \
   --config "$DISPATCH_CONFIG" --journal "$DISPATCH_JOURNAL" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --aws-profile "$OPERATOR_PROFILE" --dispatch
 ```
 
@@ -911,7 +1127,7 @@ and the operational binding inputs
 `adp_correlation`, `adp_source_revision`, `adp_definition_revision`,
 `adp_contract_digest`. The last three bind the accepted source SHA, actual
 workflow definition SHA, and approved v2 contract digest. The protected
-`adp-gitlab-deploy-dev` environment supplies `ADP_DEPLOY_ROLE_ARN`,
+selected environment supplies `ADP_DEPLOY_ROLE_ARN`, `ADP_DEPLOY_REGION`,
 `GITLAB_RUNNERS_STATE_BUCKET`, `GITLAB_RUNNERS_RELEASE_LOCK_SHA256`,
 `GITLAB_QUALIFICATION_RUN_ID`, `GITLAB_QUALIFICATION_BUNDLE_SHA256`, and
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_JSON`,
@@ -930,8 +1146,27 @@ reviewed run and bundle binding from the protected environment. The OIDC deploym
 scoped private bundle read, live provider and GitLab secret readback, and
 evidence-store publication permissions; the runner needs private GitLab/EKS
 
+The dispatch selector `deployment_scope` defaults to `legacy`, retaining
+`adp-gitlab-deploy-dev`. Select `account` to use
+`adp-gitlab-deploy-dev-<account_id>` with the matching
+[deployment identity](../deployment/README.md). The environment must already
+exist and permit exactly the `main` branch. Registration, runner activation,
+qualification, fixture registration and namespace checks share this selector;
+each validates the environment before scheduling an AWS-authenticated job.
+The fixture and namespace workflows default `region` to `us-east-1`; supply it
+explicitly for other regions. Existing legacy callers may omit the selector.
+
 
 ### Product runner activation through native delivery
+
+Set a group's `job_endpoints` entry to `{}` to discover a current interface
+belonging to the shared private GitLab ALB during planning. An explicit
+`gitlab_eni_id` remains available for a reviewed pin, but AWS can replace ALB
+interfaces. Refresh the complete runner plan before dispatch. Endpoint
+replacement updates the existing HTTPS `/32` egress rule, launch-template boot
+configuration and manager host mapping together; retain the existing pause,
+drain, source, saved-plan and exact IAM gates. Never replay an older plan after
+an endpoint disappears or changes.
 
 After foundation resources and their exact IAM policies are reconciled, the
 protected `gitlab-runners-apply.yml` retrieves the reviewed activation plan and
@@ -942,12 +1177,31 @@ actual ASG and launch-template identifiers, approved CA version/hash, and the
 reviewed product smoke branch/commit. The deployment role uses its existing
 exporter delegation for CA readback. Keep tokens out of configuration and logs.
 
+For account scope, set `"deployment_scope": "account"` and
+`"github_environment": "adp-gitlab-deploy-dev-<account_id>"` in
+`GITLAB_RUNNER_CONFIG_JSON` and every used registration, fixture, namespace and
+manager-integration configuration. Manager dispatch forwards `deployment_scope`
+and requires the signed workflow context and retained operation receipt to
+match. Existing legacy configurations may omit both fields. A published RC
+also needs the same pair in its reviewed
+[protected RC allowance](protected-registration-workflow.md#test-an-unmerged-release-candidate).
+
 The workflow permits only manager Helm/ConfigMap changes; IAM, foundation,
 instance or destructive changes must be reconciled before activation. It uses
 the registrar lifecycle inside the current job to promote, roll out, verify and
-unpause the manager. It then preserves Developer membership while enabling CI,
-verifies the exact product runner assignment, runs the reviewed smoke commit,
-checks its artifact and waits for all owned job instances to disappear. Seven
+unpause the manager. It then enables CI for the bound current Product human,
+preserving their existing Developer (30) or Maintainer (40) access and every
+project membership. ADP's current Product member and lead roles map to
+Maintainer. The registrar reads the selected user before and after enablement
+and rejects inactive users, administrators and bots; the selected user must
+differ from the service owner. This provider check supplements the reviewed
+ADP human binding and does not infer human provenance from a username or role.
+Owner (50), weaker roles, missing or duplicate selected membership and any
+membership change fail verification. The receipt records the actual role read back from
+GitLab. Activation verifies the exact product runner assignment and uses the
+protected registrar to run the reviewed smoke commit; it does not impersonate
+the selected Product member. It checks the artifact and waits for all owned job
+instances to disappear. Seven
 versioned observations feed the accepted delivery contract. A source merge or
 an infrastructure-only foundation apply cannot produce that receipt.
 
@@ -976,7 +1230,8 @@ Its cache bucket, cache endpoint security group and reconciler role receive a
 run suffix. Group-specific managers, roles and ASGs use the new GitLab group
 IDs. The normal product input omits this option and keeps its resource names.
 Never enable it on the product backend, import product resources into the
-fixture backend, or use product group 37 or parent 106 as fixture groups.
+fixture backend, or use an existing product group or the approved parent as
+a fixture group.
 Keep `deployment_role_arn=null` so this stack cannot own the existing EKS
 access entry. Any namespace access must be reviewed in its existing owner.
 

@@ -37,8 +37,9 @@ from .config import (
     require,
     verify_cluster_dns,
 )
-from .image_provenance import ImageProvenance
+from .image_provenance import ImageProvenance, reused_image_sources
 from .manifests import bootstrap_job, migration_job, render
+from .release_fence import ReleaseFence
 
 sys.path.insert(0, str(MODULE / "infra/scripts"))
 from domain_ownership import validate_plan  # noqa: E402
@@ -47,22 +48,38 @@ from domain_ownership import validate_plan  # noqa: E402
 class Commands:
     def call(self, args, *, data=None, env=None, timeout=120, allow_failure=False):
         try:
-            result = subprocess.run(
-                args,
-                input=data,
-                text=True,
-                capture_output=True,
-                timeout=timeout,
-                env={
-                    k: v
-                    for k, v in (os.environ if env is None else env).items()
-                    if k
-                    not in {
-                        "SUPERPLANE_VERIFICATION_TOKEN",
-                        "SUPERPLANE_DATABASE_ADMIN_URL",
-                    }
-                },
-            )
+            with contextlib.ExitStack() as stack:
+                transport = {"input": data}
+                if (
+                    data is not None
+                    and Path(args[0]).name == "aws"
+                    and ("--cli-input-json", "file:///dev/stdin") in zip(args, args[1:])
+                ):
+                    # AWS CLI v2 opens its JSON input more than once. A pipe is
+                    # exhausted after the first read; an anonymous private file
+                    # can be reopened without exposing credentials in argv.
+                    stream = stack.enter_context(
+                        tempfile.TemporaryFile(mode="w+", encoding="utf-8")
+                    )
+                    stream.write(data)
+                    stream.seek(0)
+                    transport = {"stdin": stream}
+                result = subprocess.run(
+                    args,
+                    **transport,
+                    text=True,
+                    capture_output=True,
+                    timeout=timeout,
+                    env={
+                        k: v
+                        for k, v in (os.environ if env is None else env).items()
+                        if k
+                        not in {
+                            "SUPERPLANE_VERIFICATION_TOKEN",
+                            "SUPERPLANE_DATABASE_ADMIN_URL",
+                        }
+                    },
+                )
         except (OSError, subprocess.TimeoutExpired):
             raise Refusal(
                 f"{Path(args[0]).name} unavailable or timed out; stage did not complete"
@@ -87,6 +104,8 @@ def atomic(path: Path, value: dict) -> None:
 
 
 class Installer:
+    recovery_journal = None
+
     def __init__(
         self,
         env,
@@ -237,19 +256,29 @@ class Installer:
 
     def save(self):
         atomic(self.receipt_path, self.receipt)
+        if self.recovery_journal is not None:
+            self.recovery_journal.save()
 
-    def phase(self, name, action):
-        self.receipt["stage"] = name
+    def phase(self, name, action, *, record_completed=True, preserve_stage=False):
+        if not preserve_stage:
+            self.receipt["stage"] = name
         self.save()
         try:
             self.verify_deployment_identity()
+            if self.receipt.get("promotion"):
+                ReleaseFence(self).guard()
             result = action()
         except Exception:
             self.receipt["status"] = "failed"
             self.save()
+            if self.receipt.get("promotion"):
+                ReleaseFence(self).record()
             raise
-        self.receipt["completed"].append(name)
+        if record_completed:
+            self.receipt["completed"].append(name)
         self.save()
+        if self.receipt.get("promotion"):
+            ReleaseFence(self).record()
         return result
 
     @property
@@ -402,32 +431,9 @@ class Installer:
         )
 
     def verify_image_sources(self):
-        evidence = {}
-        for name in self.image_components[:-1]:
-            revision = self.lock["image_sources"][name]["source_revision"]
-            if revision == self.lock["source_revision"]:
-                continue
-            if name == "superplane-executor":
-                require(
-                    revision == self.lock["source_revision"],
-                    "Executor must be built from the exact release revision, including shared contracts",
-                )
-            path = "modules/domain-apps/superplane/src/" + name
-            trees = [
-                self.commands.call(
-                    ["git", "-C", str(MODULE), "rev-parse", sha + ":" + path]
-                ).stdout.strip()
-                for sha in (revision, self.lock["source_revision"])
-            ]
-            require(
-                len(trees[0]) == 40 and trees[0] == trees[1],
-                "Image build context differs from installation source: " + name,
-            )
-            evidence[name] = {
-                "built_revision": revision,
-                "build_context_tree": trees[0],
-            }
-        self.receipt["reused_image_sources"] = evidence
+        self.receipt["reused_image_sources"] = reused_image_sources(
+            self.lock, self.image_components[:-1], self.commands, MODULE
+        )
         self.save()
 
     def registry_provenance(self, name):
@@ -539,12 +545,17 @@ class Installer:
         self.controller_profiles()
 
     def controller_profiles(self, probe=None):
-        from .controller_profiles import VERIFY_PROGRAM, policy, verify_result
+        from .controller_profiles import (
+            VERIFY_PROGRAM,
+            policy,
+            policy_environment,
+            verify_result,
+        )
 
         encoded = policy(self.env)
         if encoded is None:
             return
-        values = {"SUPERPLANE_INSTALLATION_PROFILES": encoded}
+        values = policy_environment(encoded)
         if probe is not None:
             result = probe.run(
                 "superplane-api", ["python", "-c", VERIFY_PROGRAM], values=values
@@ -558,8 +569,7 @@ class Installer:
                     "--network=none",
                     "--entrypoint",
                     "python",
-                    "--env",
-                    "SUPERPLANE_INSTALLATION_PROFILES",
+                    *[arg for key in values for arg in ("--env", key)],
                     image(self.lock, "superplane-api"),
                     "-c",
                     VERIFY_PROGRAM,
@@ -1037,6 +1047,76 @@ class Installer:
                 " enforcement capability cannot be confirmed",
             )
 
+    def backup_evidence(self, instance=None, *, now=None):
+        database = self.env["database"]
+        require(
+            bool(database.get("backup_id")), "A selected database backup is required"
+        )
+        if instance is None:
+            instances = self.json(
+                self.aws(
+                    "rds",
+                    "describe-db-instances",
+                    "--db-instance-identifier",
+                    database["identifier"],
+                )
+            )["DBInstances"]
+            require(len(instances) == 1, "Database instance identity is ambiguous")
+            instance = instances[0]
+        require(
+            instance.get("DBInstanceIdentifier") == database["identifier"]
+            and instance.get("DbiResourceId")
+            and instance.get("DBInstanceStatus") == "available",
+            "Selected database instance is unavailable or was replaced",
+        )
+        snapshots = self.json(
+            self.aws(
+                "rds",
+                "describe-db-snapshots",
+                "--db-snapshot-identifier",
+                database["backup_id"],
+            )
+        )["DBSnapshots"]
+        require(
+            len(snapshots) == 1
+            and snapshots[0].get("DBSnapshotIdentifier") == database["backup_id"]
+            and snapshots[0].get("Status") == "available"
+            and snapshots[0].get("DBInstanceIdentifier") == database["identifier"]
+            and snapshots[0].get("DbiResourceId") == instance["DbiResourceId"],
+            "Restorable backup does not match the selected database",
+        )
+        snapshot = snapshots[0]
+        try:
+            created = datetime.fromisoformat(
+                snapshot["SnapshotCreateTime"].replace("Z", "+00:00")
+            )
+        except (KeyError, AttributeError, ValueError):
+            raise Refusal("Restorable backup has no valid creation time") from None
+        observed = now or datetime.now(UTC)
+        require(
+            created.tzinfo is not None
+            and timedelta(0) <= observed - created <= timedelta(hours=24),
+            "Restorable backup is stale or dated in the future",
+        )
+        evidence = {
+            "identifier": snapshot["DBSnapshotIdentifier"],
+            "source_identifier": database["identifier"],
+            "source_resource_id": instance["DbiResourceId"],
+            "created_at": created.isoformat(),
+        }
+        previous = self.receipt.get("backup_evidence")
+        require(
+            previous is None
+            or all(previous.get(key) == value for key, value in evidence.items()),
+            "Restorable backup changed since the release was prepared",
+        )
+        self.receipt["backup_evidence"] = {
+            **evidence,
+            "verified_at": observed.isoformat(),
+        }
+        self.save()
+        return evidence
+
     def database(self):
         roles = {
             urlsplit(value).username
@@ -1057,20 +1137,7 @@ class Installer:
         )["DBInstances"]
         require(len(instances) == 1, "Database instance identity is ambiguous")
         endpoint = instances[0]["Endpoint"]
-        backup = self.json(
-            self.aws(
-                "rds",
-                "describe-db-snapshots",
-                "--db-snapshot-identifier",
-                self.env["database"]["backup_id"],
-            )
-        )["DBSnapshots"]
-        require(
-            len(backup) == 1
-            and backup[0]["Status"] == "available"
-            and backup[0]["DBInstanceIdentifier"] == self.env["database"]["identifier"],
-            "Restorable backup does not match the selected database",
-        )
+        self.backup_evidence(instances[0])
         for key, schema in (
             ("runtime-url", self.env["database"]["schema"]),
             ("migration-url", self.env["database"]["schema"]),
@@ -1238,10 +1305,12 @@ class Installer:
 
     def terraform(self):
         tf = self.directory / "terraform"
-        from .terraform_sources import stage_control_plane
         from .image_build_ownership import preserve_domain_builds, runtime_plan
+        from .terraform_sources import stage_control_plane
 
         stage_control_plane(tf, self.lock)
+        from .management_workspace import actor_roles
+
         variables = {
             "environment": self.env["environment"],
             "account_id": self.env["account_id"],
@@ -1253,6 +1322,7 @@ class Installer:
             "jwt_secret_name": self.env["secrets"]["observation"],
             "cors_allowed_origins": [self.env["origin"]],
             "api_producer_role": self.env.get("api_producer_role"),
+            "management_workspace_actor_roles": actor_roles(self.env),
             "lifecycle_observation_regions": self.env.get(
                 "lifecycle_observation", {}
             ).get("regions", []),
@@ -1356,6 +1426,8 @@ class Installer:
         # credential scope.  These are deferred in control-plane-only mode because
         # the workspace cluster does not yet exist at this stage.
         stages = ["target", "management_network_policy", "images", "secrets"]
+        if self.env.get("skypilot_request_state"):
+            stages.append("skypilot_request_state")
         if not self.control_plane_only:
             stages.append("workspace")
         stages.extend(["database", "gateway"])
@@ -1368,6 +1440,11 @@ class Installer:
             self.phase(name, getattr(self, name))
         self.receipt["status"] = "preflight-passed"
         self.save()
+
+    def skypilot_request_state(self):
+        from .skypilot_state import preflight
+
+        self.receipt["skypilot_request_state"] = preflight(self)
 
     def api_adapter_prerequisites(self):
         from .adapter_staging import snapshot
@@ -1562,6 +1639,17 @@ class Installer:
 
             present = previous is not None
             recovery_args = force_args(self, doc, previous)
+            if self.receipt.get("promotion"):
+                ReleaseFence(self).guard()
+            if self.recovery_journal is not None:
+                self.receipt["pending_object"] = {
+                    "kind": doc["kind"],
+                    "name": doc["metadata"]["name"],
+                    "namespace": doc["metadata"].get("namespace"),
+                    "prior_uid": doc["metadata"].get("uid"),
+                    "document_sha256": digest(doc),
+                }
+                self.save()
             # Conditional apply fences both replacement and ownership-label races.
             # Create is essential for absent objects: apply could adopt a concurrent one.
             current = self.json(
@@ -1602,6 +1690,7 @@ class Installer:
                     "uid": current["metadata"]["uid"],
                 }
             )
+            self.receipt.pop("pending_object", None)
             self.save()
 
     def foundations(self):
@@ -1612,19 +1701,27 @@ class Installer:
                 d
                 for d in self.docs
                 if not managed(self.env, d)
-                and d["kind"]
-                in {
-                    "Namespace",
-                    "ServiceAccount",
-                    "NetworkPolicy",
-                    "ConfigMap",
-                    "Service",
-                    "PodDisruptionBudget",
-                    "ScaledJob",
-                    "TriggerAuthentication",
-                    "Role",
-                    "RoleBinding",
-                }
+                and (
+                    d["kind"]
+                    in {
+                        "Namespace",
+                        "ServiceAccount",
+                        "NetworkPolicy",
+                        "ConfigMap",
+                        "Service",
+                        "PodDisruptionBudget",
+                        "ScaledJob",
+                        "TriggerAuthentication",
+                        "Role",
+                        "RoleBinding",
+                    }
+                    or (
+                        self.env.get("management_workspace")
+                        and d["kind"] in {"ClusterRole", "ClusterRoleBinding"}
+                        and d["metadata"]["name"]
+                        == "superplane-management-allocation-nodes"
+                    )
+                )
             ]
         )
         mappings = [
@@ -1811,8 +1908,15 @@ class Installer:
         )
 
     def migrate(self):
+        require(
+            bool(self.receipt.get("remote_lock")),
+            "Migration requires the retained exclusive installation lock",
+        )
+        self.backup_evidence()
         job = migration_job(self.env, self.lock, self.run_id)
         if self.existing(job) is None:
+            if self.receipt.get("promotion"):
+                ReleaseFence(self).guard()
             self.apply([job])
         self.wait_job(job)
         self.receipt["migration"] = {
@@ -1884,8 +1988,130 @@ class Installer:
             "legacy_migration": False,
         }
 
-    def rollout(self):
-        if self.env.get("credential_controller"):
+    def rollout(self, selected=None, *, observe_only=False):
+        worker_binding = None
+        worker_paused = (
+            "false"
+            if observe_only
+            and self.receipt.get("adapter_stage", {}).get("state")
+            == "activated-and-verified"
+            else "true"
+        )
+        require(
+            not observe_only or selected is not None,
+            "Only scoped rollout can be reconciled",
+        )
+        deployments = [d for d in self.docs if d["kind"] == "Deployment"]
+        if selected is not None:
+            require(
+                isinstance(selected, (list, tuple, set))
+                and bool(selected)
+                and set(selected)
+                <= {
+                    "api",
+                    "controller",
+                    "monitor",
+                    "executor",
+                    "paid-worker",
+                    "skypilot",
+                    "domain",
+                },
+                "Scoped rollout requires selected domain components",
+            )
+            names = {
+                "api": "superplane-api",
+                "controller": "superplane-controller",
+                "monitor": "superplane-platform-monitor",
+                "executor": "superplane-controller",
+                "skypilot": "skypilot-api",
+            }
+            wanted = (
+                set(names.values())
+                if "domain" in selected
+                else {names[component] for component in selected if component in names}
+            )
+            if "paid-worker" in selected or (
+                "domain" in selected and self.env.get("paid_worker")
+            ):
+                require(self.env.get("paid_worker"), "Paid worker is not configured")
+                worker = next(
+                    d
+                    for d in self.docs
+                    if d["kind"] == "ScaledJob"
+                    and d["metadata"]["name"] == "superplane-paid-worker"
+                )
+                require(
+                    worker["metadata"]["annotations"]["autoscaling.keda.sh/paused"]
+                    == worker_paused,
+                    "Scoped paid worker rollout must remain paused",
+                )
+                if self.env["paid_worker"]["mode"] in {
+                    "native-lifecycle",
+                    "native-controller",
+                }:
+                    binding = next(
+                        doc
+                        for doc in self.docs
+                        if doc["kind"] == "ConfigMap"
+                        and doc["metadata"]["name"] == "superplane-paid-worker-binding"
+                    )
+                    installed = self.existing(binding)
+                    require(
+                        installed is not None
+                        and installed["metadata"].get("labels", {}).get(LABEL)
+                        == self.owner,
+                        "Scoped worker binding requires an existing owned ConfigMap",
+                    )
+                    if observe_only:
+                        require(
+                            installed.get("data") == binding["data"],
+                            "Recovered worker binding differs from the release",
+                        )
+                    else:
+                        worker_binding = binding
+                deployments.append(worker)
+            deployments = [
+                d
+                for d in deployments
+                if d["metadata"]["name"] in wanted or d["kind"] == "ScaledJob"
+            ]
+            require(deployments, "Scoped rollout has no selected installed components")
+            if "skypilot-api" in wanted and self.receipt.get("skypilot_migration"):
+                bootstrap = next(
+                    doc
+                    for doc in self.docs
+                    if doc["kind"] == "ConfigMap"
+                    and doc["metadata"]["name"] == "skypilot-config"
+                )
+                existing = self.existing(bootstrap)
+                require(
+                    existing is not None
+                    and existing["metadata"].get("labels", {}).get(LABEL) == self.owner,
+                    "SkyPilot bootstrap must be an existing owned object",
+                )
+                if observe_only:
+                    require(
+                        existing.get("data") == bootstrap["data"],
+                        "Recovered SkyPilot bootstrap differs from the release",
+                    )
+                else:
+                    self.apply([bootstrap])
+            for doc in deployments:
+                current = self.existing(doc)
+                require(
+                    current is not None
+                    and current["metadata"].get("labels", {}).get(LABEL) == self.owner,
+                    "Scoped rollout requires existing owned objects",
+                )
+                if doc["kind"] == "ScaledJob":
+                    require(
+                        current["metadata"]
+                        .get("annotations", {})
+                        .get("autoscaling.keda.sh/paused")
+                        == worker_paused,
+                        "Scoped rollout cannot change an active paid worker",
+                    )
+        if selected is None and self.env.get("credential_controller"):
             from .credential_controller import registration_job
 
             job = registration_job(self.env, self.lock, self.run_id)
@@ -1900,27 +2126,125 @@ class Installer:
                 ],
                 "live_workspace_execution_verified": False,
             }
-        self.apply([d for d in self.docs if d["kind"] == "Deployment"])
-        for doc in self.docs:
-            if doc["kind"] != "Deployment":
-                continue
-            self.kube(
-                "rollout",
-                "status",
-                "deployment/" + doc["metadata"]["name"],
-                "-n",
-                doc["metadata"]["namespace"],
-                f"--timeout={self.env['timeout_seconds']}s",
-                timeout=self.env["timeout_seconds"] + 30,
-            )
+        if self.receipt.get("promotion"):
+            ReleaseFence(self).guard()
+        if not observe_only:
+            if worker_binding is not None:
+                self.apply([worker_binding])
+            self.apply(deployments)
+        observed = {}
+        for doc in deployments:
+            if doc["kind"] == "Deployment":
+                self.kube(
+                    "rollout",
+                    "status",
+                    "deployment/" + doc["metadata"]["name"],
+                    "-n",
+                    doc["metadata"]["namespace"],
+                    f"--timeout={self.env['timeout_seconds']}s",
+                    timeout=self.env["timeout_seconds"] + 30,
+                )
             current = self.existing(doc)
-            expected = doc["spec"]["template"]["spec"]["containers"][0]["image"]
+
+            def pod(value):
+                if doc["kind"] == "ScaledJob":
+                    return value["spec"]["jobTargetRef"]["template"]["spec"]
+                return value["spec"]["template"]["spec"]
+
+            def images(value):
+                return {
+                    container["name"]: container["image"]
+                    for field in ("containers", "initContainers")
+                    for container in pod(value).get(field, [])
+                }
+
+            expected = images(doc)
             require(
-                current["spec"]["template"]["spec"]["containers"][0]["image"]
-                == expected
-                and current.get("status", {}).get("availableReplicas", 0) >= 1,
+                current is not None
+                and current["metadata"].get("labels", {}).get(LABEL) == self.owner
+                and images(current) == expected
+                and (
+                    current.get("status", {}).get("availableReplicas", 0) >= 1
+                    if doc["kind"] == "Deployment"
+                    else current["metadata"]
+                    .get("annotations", {})
+                    .get("autoscaling.keda.sh/paused")
+                    == worker_paused
+                ),
                 "Rollout does not match the release or is unavailable",
             )
+            observed[doc["metadata"]["name"]] = expected
+        if observe_only:
+            require(
+                observed
+                and (
+                    self.receipt.get("rollout_images") is None
+                    or observed == self.receipt["rollout_images"]
+                ),
+                "Recovered rollout differs from the recorded release",
+            )
+            self.receipt["rollout_images"] = observed
+        else:
+            self.receipt["rollout_images"] = observed
+
+    def scoped_release(self, selected, token):
+        require(
+            bool(self.receipt.get("remote_lock"))
+            and (
+                self.receipt.get("migration", {}).get("schema")
+                == self.lock["schema"]["observed"]["head"]
+                or selected is not None
+                and "api" not in selected
+                and bool(self.receipt.get("promotion"))
+                and self.receipt.get("schema_readback", {}).get("revision")
+                == self.lock["schema"]["observed"]["head"]
+                and self.receipt["schema_readback"].get("schema")
+                == self.env["database"]["schema"]
+                and self.receipt["schema_readback"].get("database")
+                == self.env["database"]["database"]
+            ),
+            "Scoped release requires the retained lock and completed migration or verified schema",
+        )
+        require(bool(token), "Scoped release requires an ADP verification token")
+        from .runtime_readiness import activate, prepare_rollout, restore_activation
+
+        activated = restore_activation(self) if self.receipt.get("promotion") else False
+        if self.receipt.get("promotion") and not activated:
+            prepare_rollout(self)
+        rollout_selected = (
+            sorted(set(selected) | {"api"})
+            if selected is not None and self.receipt.get("promotion")
+            else selected
+        )
+        if "rollout" in self.receipt["completed"]:
+            self.phase(
+                "rollout",
+                lambda: self.rollout(rollout_selected, observe_only=True),
+                record_completed=False,
+            )
+        elif self.receipt.get("stage") == "rollout":
+            self.phase(
+                "rollout", lambda: self.rollout(rollout_selected, observe_only=True)
+            )
+        else:
+            self.phase("rollout", lambda: self.rollout(rollout_selected))
+        self.receipt["status"] = "planned"
+        self.save()
+        if self.receipt.get("promotion") and not activated:
+            activate(self, token)
+        self.phase(
+            "private-verification",
+            self.private_services,
+            record_completed="private-verification" not in self.receipt["completed"],
+        )
+        self.phase(
+            "verification",
+            lambda: self.verify(token),
+            record_completed="verification" not in self.receipt["completed"],
+        )
+
+    def begin_promotion(self, selected):
+        return ReleaseFence(self).claim(selected)
 
     def pending_route(self):
         pending = self.receipt.get("pending_route")
@@ -2298,11 +2622,19 @@ class Installer:
             and database.get("schema") == self.env["database"]["schema"],
             "Running API does not use the migrated domain schema",
         )
+        if self.receipt.get("skypilot_migration"):
+            from .skypilot_upgrade import check
+
+            require(
+                check(self, deployed_candidate=True)
+                == self.receipt["skypilot_migration"],
+                "SkyPilot state changed during rollout",
+            )
         self.receipt["private_verification"] = {
             "api_adp_auth": True,
             "monitor_authenticated_receiver_read": True,
             "controller_manager_ready": True,
-            "workspace_execution_ready": not self.control_plane_only,
+            "workspace_execution_ready": False,
             "controller_profiles_validated": profiles is not None,
             "serving_workload_ready": False,
             "skypilot_authenticated_health": True,
@@ -2327,7 +2659,8 @@ class Installer:
                 runtime.get("mode")
                 == (
                     "full"
-                    if self.env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+                    if self.env.get("paid_worker", {}).get("mode")
+                    in {"native-lifecycle", "native-controller"}
                     else "management"
                 )
                 and runtime.get("release_id") == self.release
@@ -2497,10 +2830,15 @@ class Installer:
                 ),
                 "authenticated_status": 200,
                 "authenticated": True,
+                "workspace_execution_ready": False,
                 "private_routes_denied": True,
                 "ungranted_workspace_denied": True,
                 "live_workload_parity": "not evaluated",
             }
+            from .runtime_readiness import observe, verify
+
+            observe(self)
+            verify(self, base, token)
         else:
             deadline = time.monotonic() + self.env["timeout_seconds"]
             while True:
@@ -2672,16 +3010,13 @@ class Installer:
                     self.phase(
                         "adapter-stage-verification", lambda: verify(self, token)
                     )
-                    if (
-                        not self.control_plane_only
-                        or self.env.get("paid_worker", {}).get("mode")
-                        == "native-lifecycle"
+                    if not self.control_plane_only or lifecycle_worker.enabled(
+                        self.env
                     ):
                         self.phase("adapter-activation", lambda: activate(self))
                 self.phase("private-verification", self.private_services)
                 if self.env.get("api_adapters") and (
-                    not self.control_plane_only
-                    or self.env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+                    not self.control_plane_only or lifecycle_worker.enabled(self.env)
                 ):
                     from .adapter_staging import verify_active
 

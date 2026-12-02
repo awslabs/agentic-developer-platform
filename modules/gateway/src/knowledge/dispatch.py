@@ -187,6 +187,8 @@ async def dispatch_ingestion(
     *,
     installation_id: int | None = None,
     product_id: str | None = None,
+    context_plan: dict | None = None,
+    context_attempt_id: str | None = None,
 ) -> bool:
     """Phase 1: inline SQS publish for a registered asset.
 
@@ -222,6 +224,18 @@ async def dispatch_ingestion(
     except SourceAdmissionError:
         return False
 
+    if asset_type == "repo" and not source_ref.startswith(("https://github.com/", "git@github.com:")):
+        # Generic URL syntax is not a GitLab grant. Bulk imports, manual URLs
+        # and queue producers cannot bypass native Product source registration.
+        authorized = await db.scalar(
+            text("""SELECT EXISTS (SELECT 1 FROM knowledge_assets
+            WHERE id=CAST(:asset AS uuid) AND tenant_id=:tenant AND product_id=:product
+            AND source_ref=:source AND owner_sub IS NULL AND project_id IS NULL
+            AND product_source->>'provider'='gitlab' AND product_source->>'service_id'='knowledge-ingestion')"""),
+            {"asset": asset_id, "tenant": tenant_id, "product": product_id, "source": source_ref},
+        )
+        if not authorized:
+            return False
     # Build the SQS message
     message: dict[str, Any] = {
         "source": extract_source_identifier(source_ref, asset_type),
@@ -242,7 +256,7 @@ async def dispatch_ingestion(
     # Persist the exact generation and grant digest before making the message
     # visible. A retry/reindex supersedes older grants; caller fields are checked
     # against the already-authorized row before any publication.
-    attempt_id = str(uuid.uuid4())
+    attempt_id = context_attempt_id or str(uuid.uuid4())
     try:
         grant = mint_ingestion_grant(asset_id=asset_id, tenant_id=tenant_id, attempt_id=attempt_id)
     except GrantError:
@@ -251,7 +265,9 @@ async def dispatch_ingestion(
     binding = await db.execute(
         text("""
         UPDATE knowledge_assets
-        SET ingestion_attempt_id = CAST(:attempt_id AS uuid), callback_grant_sha256 = :digest
+        SET ingestion_attempt_id = CAST(:attempt_id AS uuid), callback_grant_sha256 = :digest,
+            metadata = CASE WHEN CAST(:plan AS jsonb) IS NULL THEN metadata
+                ELSE COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('context_plan', CAST(:plan AS jsonb)) END
         WHERE id = :id AND status = 'registered'
           AND ingestion_attempt_id IS NULL AND callback_grant_sha256 IS NULL
           AND tenant_id IS NOT DISTINCT FROM :tenant_id AND source_ref = :source_ref
@@ -267,6 +283,7 @@ async def dispatch_ingestion(
             "source_ref": source_ref,
             "owner_sub": owner_sub,
             "product_id": product_id,
+            "plan": json.dumps({**context_plan, "attempt_id": attempt_id}) if context_plan else None,
         },
     )
     if binding.fetchone() is None:

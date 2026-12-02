@@ -16,20 +16,22 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
-@pytest.fixture
-def recovery(tmp_path, monkeypatch):
+@pytest.fixture(params=["well_architected", "transform"])
+def recovery(tmp_path, monkeypatch, request):
+    service = request.param
+    service_root = service.replace("_", "-")
     config = {"schema_version": 1, "environment": "test", "account_id": "000000000000",
               "region": "us-east-1", "role_arn": "arn:aws:iam::000000000000:role/adp-test-l5-trusted-deployment",
               "state_bucket": "example-state", "platform": dict.fromkeys(MODULE.DEPLOY.COMMON, "example"),
-              "services": {"well_architected": {"worker_factory": MODULE.LIFECYCLE.FACTORIES["well_architected"],
+              "services": {service: {"worker_factory": MODULE.LIFECYCLE.FACTORIES[service],
                                                 "worker_environment": {"PRIVATE_DEPENDENCY": "private-value"}}}}
     config["platform"].update(gateway_api_arn="arn:aws:execute-api:us-east-1:000000000000:example/*/*/internal/*",
                                rds_connect_arn="arn:aws:rds-db:us-east-1:000000000000:dbuser:db-example/adp_l5_worker",
                                agent_registry_table_name="example-registry")
-    desired = MODULE.expected_documents(config, {"RoleId": "example-role-id"})
+    desired = MODULE.expected_documents(config, {"RoleId": "example-role-id"}, service)
     before = MODULE.legacy_documents(desired)
-    variables = {**config["services"]["well_architected"]["worker_environment"],
-                 "L5_SERVICE_ID": "well_architected", "L5_WORKER_FACTORY": MODULE.LIFECYCLE.FACTORIES["well_architected"],
+    variables = {**config["services"][service]["worker_environment"],
+                 "L5_SERVICE_ID": service, "L5_WORKER_FACTORY": MODULE.LIFECYCLE.FACTORIES[service],
                  "L5_RDS_CONNECT_ARN": config["platform"]["rds_connect_arn"], "L5_WORK_QUEUE_URL": "example-queue"}
     runtime = {"worker": {"Environment": {"Variables": variables}, "CodeSha256": "old-code", "RevisionId": "revision-1"},
                "repair": {"Environment": {"Variables": variables}, "CodeSha256": "old-code", "RevisionId": "revision-2"},
@@ -39,14 +41,14 @@ def recovery(tmp_path, monkeypatch):
     for address in desired:
         if address == MODULE.POLICY:
             field = "policy"
-            attributes = {"name": "adp-test-l5-well-architected-repair", "role": "adp-test-l5-well-architected-repair"}
+            attributes = {"name": f"adp-test-l5-{service_root}-repair", "role": f"adp-test-l5-{service_root}-repair"}
         else:
             field = "item"
             attributes = {"table_name": "example-registry", "hash_key": "agent_id", "id": "example-item"}
         plan["resource_changes"].append({"address": address, "mode": "managed", "change": {
             "actions": ["update"], "before": {**attributes, field: json.dumps(before[address])},
             "after": {**attributes, field: json.dumps(desired[address])}, "after_unknown": {}}})
-    args = SimpleNamespace(action="apply", environment="test", region="us-east-1", role_arn=config["role_arn"],
+    args = SimpleNamespace(action="apply", service=service, environment="test", region="us-east-1", role_arn=config["role_arn"],
                            bucket="example-release", source_sha="a" * 40, gateway_wheel_sha256="b" * 64,
                            manifest_version="immutable-manifest", reviewed_plan_digest="")
     calls = []
@@ -55,7 +57,8 @@ def recovery(tmp_path, monkeypatch):
     monkeypatch.setattr(MODULE.LIFECYCLE, "manifest_for", lambda *args: ("pinned/workers.zip", "version-1", "digest"))
     monkeypatch.setattr(MODULE.LIFECYCLE, "scope_readback", lambda *args: calls.append(("scope_readback", args)))
 
-    def observe(_):
+    def observe(_, selected_service):
+        assert selected_service == service
         value = copy.deepcopy(initial)
         if applied:
             value["documents"] = copy.deepcopy(desired)
@@ -75,12 +78,12 @@ def recovery(tmp_path, monkeypatch):
         return ""
 
     monkeypatch.setattr(MODULE.DEPLOY, "terraform", terraform)
-    return SimpleNamespace(config=config, initial=initial, desired=desired, plan=plan, args=args,
+    return SimpleNamespace(config=config, service=service, service_root=service_root, initial=initial, desired=desired, plan=plan, args=args,
                            calls=calls, applied=applied, terraform=terraform, observe=observe, directory=tmp_path)
 
 
 def review_digest(recovery):
-    values = MODULE.DEPLOY.variables(recovery.config, MODULE.SERVICE, {
+    values = MODULE.DEPLOY.variables(recovery.config, recovery.service_root, {
         "worker_artifact_bucket": recovery.args.bucket, "worker_artifact_key": "pinned/workers.zip",
         "worker_artifact_version": "version-1", "worker_artifact_sha256": "digest"})
     return MODULE.plan_review_digest(recovery.plan, recovery.args, values, recovery.initial)
@@ -96,8 +99,8 @@ def run(recovery, reviewed=True):
 
 def test_applies_the_single_verified_saved_plan_and_reads_back_scope(recovery):
     receipt = run(recovery)
-    operations = [(name, arguments[0]) for name, arguments, *_ in recovery.calls if name == MODULE.SERVICE]
-    assert operations == [(MODULE.SERVICE, operation) for operation in ("init", "plan", "show", "apply")]
+    operations = [(name, arguments[0]) for name, arguments, *_ in recovery.calls if name == recovery.service_root]
+    assert operations == [(recovery.service_root, operation) for operation in ("init", "plan", "show", "apply")]
     assert len(recovery.applied) == 1
     assert {item["address"] for item in receipt["changes"]} == {MODULE.POLICY, MODULE.REGISTRY}
     assert receipt["result"] == "reconciled" and receipt["runtime_unchanged"] and receipt["installed_scope_verified"]
@@ -105,10 +108,10 @@ def test_applies_the_single_verified_saved_plan_and_reads_back_scope(recovery):
     assert recovery.calls[-1][0] == "scope_readback"
     assert "private-value" not in json.dumps(receipt)
     for name, arguments, *_ in recovery.calls:
-        if name == MODULE.SERVICE:
+        if name == recovery.service_root:
             assert not any("-target" in arg or "-lock=false" in arg for arg in arguments)
     backend = json.loads((recovery.directory / "backend.json").read_text())
-    assert backend["use_lockfile"] and backend["key"] == "l5-services/test/us-east-1/well-architected/terraform.tfstate"
+    assert backend["use_lockfile"] and backend["key"] == f"l5-services/test/us-east-1/{recovery.service_root}/terraform.tfstate"
 
 
 def test_plan_mode_never_applies_or_calls_scope_probe(recovery):
@@ -140,6 +143,39 @@ def test_review_digest_ignores_only_session_data_and_timestamps(recovery):
     assert review_digest(recovery) == original
     recovery.initial["runtime"]["worker"]["RevisionId"] = "different-runtime"
     assert review_digest(recovery) != original
+
+
+def test_review_digest_cannot_be_reused_for_another_service(recovery):
+    original = review_digest(recovery)
+    recovery.args.service = "transform" if recovery.service == "well_architected" else "well_architected"
+    assert review_digest(recovery) != original
+
+
+def test_another_services_schedule_route_fails_before_apply(recovery):
+    other = "transform" if recovery.service == "well_architected" else "well_architected"
+    change = recovery.plan["resource_changes"][0]["change"]
+    policy = json.loads(change["after"]["policy"])
+    policy["Statement"][-1]["Resource"][-1] = MODULE.expected_documents(
+        recovery.config, {"RoleId": "example-role-id"}, other)[MODULE.POLICY]["Statement"][-1]["Resource"][-1]
+    change["after"]["policy"] = json.dumps(policy)
+    with pytest.raises(MODULE.ReconciliationRejected, match="exact reviewed schedule scope"):
+        run(recovery)
+    assert not recovery.applied
+
+
+def test_unsupported_service_fails_before_aws_or_terraform(recovery):
+    recovery.args.service = "finops"
+    with pytest.raises(MODULE.ReconciliationRejected, match="Only WA and Transform"):
+        MODULE.reconcile(recovery.args, recovery.config, recovery.directory, {})
+    assert not recovery.calls
+
+
+def test_private_configuration_must_preserve_installed_environment_before_planning(recovery):
+    recovery.config["services"][recovery.service]["worker_environment"]["PRIVATE_DEPENDENCY"] = "stale-value"
+    with pytest.raises(MODULE.ReconciliationRejected, match="installed service configuration"):
+        run(recovery)
+    assert [call[0] for call in recovery.calls] == ["identity"]
+    assert not recovery.applied
 
 
 @pytest.mark.parametrize("already_current", [(MODULE.POLICY,), (MODULE.REGISTRY,), (MODULE.POLICY, MODULE.REGISTRY)])
@@ -216,8 +252,8 @@ def test_existing_excess_permissions_are_not_preserved_under_a_narrow_delta(reco
 def test_pre_apply_recheck_rejects_concurrent_changes(recovery, monkeypatch, field):
     reads = []
 
-    def observe(config):
-        value = recovery.observe(config)
+    def observe(config, service):
+        value = recovery.observe(config, service)
         if reads:
             if field == "runtime":
                 value["runtime"]["worker"]["CodeSha256"] = "concurrent-code"
@@ -235,8 +271,8 @@ def test_pre_apply_recheck_rejects_concurrent_changes(recovery, monkeypatch, fie
 
 
 def test_post_apply_runtime_change_does_not_report_success(recovery, monkeypatch):
-    def observe(config):
-        value = recovery.observe(config)
+    def observe(config, service):
+        value = recovery.observe(config, service)
         if recovery.applied:
             value["runtime"]["mapping"] = "Enabled"
         return value
@@ -255,7 +291,7 @@ def test_ambient_terraform_flags_cannot_bypass_lock_scope_or_backend(recovery, m
     monkeypatch.setenv("L5_INFRA_CONFIG_JSON", "private-values")
     run(recovery)
     for service, arguments, *extra in recovery.calls:
-        if service == MODULE.SERVICE:
+        if service == recovery.service_root:
             environment = extra[0]
             assert environment["TF_WORKSPACE"] == "default"
             assert not any(key.startswith(("TF_CLI_ARGS", "TF_VAR_")) for key in environment)
@@ -287,14 +323,14 @@ def test_immutable_artifact_failure_prevents_planning(recovery, monkeypatch):
 @pytest.mark.parametrize("fault", [None, "enabled", "unhealthy", "foreign_role", "changed_mapping"])
 def test_real_observer_uses_only_read_apis_and_requires_paused_owned_runtime(recovery, monkeypatch, fault):
     account = recovery.config["account_id"]
-    worker, repair = MODULE.LIFECYCLE.functions("test", "well_architected")
+    worker, repair = MODULE.LIFECYCLE.functions("test", recovery.service)
     calls = []
 
     def aws(service, action, *arguments):
         calls.append((service, action))
         if (service, action) == ("lambda", "list-event-source-mappings"):
             return {"EventSourceMappings": [{"UUID": "example-mapping",
-                    "EventSourceArn": f"arn:aws:sqs:us-east-1:{account}:adp-test-l5-well-architected-work"}]}
+                    "EventSourceArn": f"arn:aws:sqs:us-east-1:{account}:adp-test-l5-{recovery.service_root}-work"}]}
         if (service, action) == ("lambda", "get-function-configuration"):
             name = arguments[1]
             return {"FunctionArn": f"arn:aws:lambda:us-east-1:{account}:function:{name}",
@@ -325,20 +361,21 @@ def test_real_observer_uses_only_read_apis_and_requires_paused_owned_runtime(rec
     monkeypatch.setattr(actual.LIFECYCLE, "aws", aws)
     if fault:
         with pytest.raises(actual.ReconciliationRejected):
-            actual.observe(recovery.config)
+            actual.observe(recovery.config, recovery.service)
     else:
-        observed = actual.observe(recovery.config)
+        observed = actual.observe(recovery.config, recovery.service)
         assert observed["desired"] == recovery.desired
         assert observed["documents"] == recovery.initial["documents"]
     assert calls and all(action.startswith(("get-", "list-", "describe-")) for _, action in calls)
 
 
-def test_command_removes_private_temporary_inputs_and_emits_safe_failure_receipt(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("service", ["well_architected", "transform"])
+def test_command_removes_private_temporary_inputs_and_emits_safe_failure_receipt(tmp_path, monkeypatch, capsys, service):
     private = "private-protected-input"
     monkeypatch.setenv("L5_INFRA_CONFIG_JSON", json.dumps({"private": private}))
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     receipt_path = tmp_path / "receipt.json"
-    monkeypatch.setattr(sys, "argv", ["reconcile-wa-schedule-scope.py", "apply", "--environment", "test",
+    monkeypatch.setattr(sys, "argv", ["reconcile-wa-schedule-scope.py", "apply", "--service", service, "--environment", "test",
         "--region", "us-east-1", "--role-arn", "example", "--bucket", "example-release", "--source-sha", "a" * 40,
         "--gateway-wheel-sha256", "b" * 64, "--manifest-version", "immutable", "--receipt", str(receipt_path)])
     directories = []
@@ -355,6 +392,9 @@ def test_command_removes_private_temporary_inputs_and_emits_safe_failure_receipt
     monkeypatch.setattr(MODULE, "reconcile", failure)
     assert MODULE.main() == 1
     receipt = json.loads(receipt_path.read_text())
+    assert receipt["service"] == service
+    expected_operation = "reconcile-wa-schedule-scope" if service == "well_architected" else "reconcile-transform-schedule-scope"
+    assert receipt["action"] == expected_operation
     assert receipt["result"] == "failed" and receipt["stage"] == "terraform_apply" and receipt["apply_started"]
     assert not receipt["apply_finished"]
     assert private not in json.dumps(receipt) and private not in capsys.readouterr().out
@@ -366,6 +406,7 @@ def test_shared_workflow_keeps_reconciliation_protected_and_separate_from_lifecy
     workflow = yaml.load((ROOT / ".github/workflows/l5-services-worker-lifecycle.yml").read_text(), Loader=yaml.BaseLoader)
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert inputs["reconciliation_mode"]["default"] == "plan"
+    assert {"reconcile-wa-schedule-scope", "reconcile-transform-schedule-scope"} <= set(inputs["operation"]["options"])
     job = workflow["jobs"]["lifecycle"]
     assert job["if"] == "github.ref == 'refs/heads/main'"
     assert job["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
@@ -376,11 +417,16 @@ def test_shared_workflow_keeps_reconciliation_protected_and_separate_from_lifecy
         command = step.get("run", "")
         if 'test "$SERVICE" = well_architected' in command:
             assert index < identity and 'git merge-base --is-ancestor "$SOURCE_SHA" HEAD' in command
+            assert '"$OPERATION" == reconcile-wa-schedule-scope' in command
+            assert '"$OPERATION" == reconcile-transform-schedule-scope' in command
+            assert 'test "$SERVICE" = transform' in command
         if "reconcile-wa-schedule-scope.py" in command:
-            assert index > identity and step["if"] == "inputs.operation == 'reconcile-wa-schedule-scope'"
+            assert index > identity and step["if"] == "inputs.operation == 'reconcile-wa-schedule-scope' || inputs.operation == 'reconcile-transform-schedule-scope'"
             assert step["env"]["DEPLOY_ROLE"] == "${{ vars.ADP_L5_DEPLOY_ROLE_ARN }}"
+            assert step["env"]["SERVICE"] == "${{ inputs.service }}"
+            assert '--service "$SERVICE"' in command
             commands.append(command)
         if 'worker-lifecycle.py "$OPERATION"' in command:
-            assert step["if"] == "inputs.operation != 'reconcile-wa-schedule-scope'"
+            assert step["if"] == "inputs.operation != 'reconcile-wa-schedule-scope' && inputs.operation != 'reconcile-transform-schedule-scope' && inputs.operation != 'dispatch-transform-candidate'"
     assert len(commands) == 1
     assert not any(text in commands[0] for text in ("publish-workers", "resume", "rollout", "playwright", "deploy-infra.py apply"))

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+from datetime import datetime
 
 from botocore.exceptions import ClientError
 
@@ -44,12 +45,17 @@ class TaskSourceStaging:
             raise TaskStoreError("Staged source differs from Task authority")
         return row
 
-    def stage(self, identity, archive):
+    def stage(self, identity, archive, *, preparation=None, owner=None):
         binding, key = self._binding(identity)
         prior = self.read(identity)
         if prior is not None:
             return prior
         content = archive.content
+        if preparation is not None:
+            preparation.check(identity, owner)
+            if archive.commit_sha != owner.get("selected_commit"):
+                raise TaskStoreError("Provider archive differs from selected source commit")
+        pinned = binding["repository_binding"]["binding"].get("source_revision")
         if (
             not isinstance(content, bytes)
             or not 0 < len(content) <= MAX_ARCHIVE_BYTES
@@ -57,6 +63,8 @@ class TaskSourceStaging:
             or archive.offset != 0
             or hashlib.sha256(content).hexdigest() != archive.digest
             or not re.fullmatch(r"[a-f0-9]{40}", archive.commit_sha)
+            or pinned is not None
+            and archive.commit_sha != pinned
         ):
             raise TaskStoreError("Provider archive does not match its complete receipt")
         object_key = "tasks/sources/" + payload_digest(binding) + "/" + archive.digest
@@ -76,6 +84,12 @@ class TaskSourceStaging:
         if current != binding:
             raise TaskStoreError("Task source authority changed during staging")
         task = self.repository.read_task(identity.task_id)
+        if (
+            not task
+            or task["state"] not in {"accepted", "queued", "running", "waiting_for_input"}
+            or self.repository._clock() >= datetime.fromisoformat(task["deadline_at"].replace("Z", "+00:00"))
+        ):
+            raise TaskStoreError("Task no longer admits source staging")
         row = {
             "event_id": task_ops_partition(identity.task_id),
             "arrived_at": key,
@@ -96,12 +110,24 @@ class TaskSourceStaging:
                     "ConditionCheck": {
                         "TableName": self.repository.table_name,
                         "Key": _serialize({"event_id": task_partition(identity.task_id), "arrived_at": "META"}),
-                        "ConditionExpression": "#version = :version AND runtime_attempt_id = :attempt",
-                        "ExpressionAttributeNames": {"#version": "version"},
-                        "ExpressionAttributeValues": _serialize({":version": int(task["version"]), ":attempt": identity.runtime_attempt_id}),
+                        "ConditionExpression": (
+                            "#version = :version AND runtime_attempt_id = :attempt AND #state = :state "
+                            "AND deadline_at = :deadline AND deadline_at > :now"
+                        ),
+                        "ExpressionAttributeNames": {"#version": "version", "#state": "state"},
+                        "ExpressionAttributeValues": _serialize(
+                            {
+                                ":version": int(task["version"]),
+                                ":attempt": identity.runtime_attempt_id,
+                                ":state": task["state"],
+                                ":deadline": task["deadline_at"],
+                                ":now": self.repository._clock().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            }
+                        ),
                     }
                 },
                 *self.repository._authority_condition_checks(snapshot=task, runtime_attempt_id=identity.runtime_attempt_id),
+                *([preparation.owner_fence(owner)] if preparation is not None else []),
             ]
         )
         return self.read(identity)

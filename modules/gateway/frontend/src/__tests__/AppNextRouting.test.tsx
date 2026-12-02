@@ -55,9 +55,10 @@ vi.mock('@/hooks/useAccessStatus', () => ({
 // A plain member. The full predicate set `Navigation` calls, because the
 // current-UI routes below render the real MainLayout: an incomplete stub would
 // crash the sidebar and be indistinguishable from a routing regression.
+const adminState = vi.hoisted(() => ({ platform: false }));
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => ({
-    isPlatformAdmin: () => false,
+    isPlatformAdmin: () => adminState.platform,
     isOrgAdmin: () => false,
     isDeptAdmin: () => false,
     canViewBudgets: () => false,
@@ -79,6 +80,7 @@ const page = (testId: string) => ({
 
 vi.mock('@/pages/Login', () => page('page-login'));
 vi.mock('@/pages/AgentRunDashboard', () => page('page-runs'));
+vi.mock('@/pages/admin/SmartEndpoint', () => page('page-smart-endpoint'));
 vi.mock('@/pages/AgentActivity', () => page('page-activity'));
 vi.mock('@/pages/BudgetSpend', () => ({
   default: () => {
@@ -137,6 +139,7 @@ describe('App.tsx production routing for /next — Issue #5079', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     previewPage.suspended = false;
+    adminState.platform = false;
   });
 
   describe('a stalled preview retains a current-UI escape', () => {
@@ -267,5 +270,19 @@ describe('App.tsx production routing for /next — Issue #5079', () => {
       expect(await screen.findByTestId('page-home')).toBeInTheDocument();
       expect(screen.queryByTestId('page-agent-models')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('Smart Endpoint route in the production App tree', () => {
+  it('redirects a non-platform admin to the dashboard rather than loading the page', async () => {
+    renderApp('/admin/smart-endpoint');
+    expect(await screen.findByTestId('page-runs')).toBeInTheDocument();
+    expect(screen.queryByTestId('page-smart-endpoint')).not.toBeInTheDocument();
+  });
+
+  it('loads the page for a platform admin', async () => {
+    adminState.platform = true;
+    renderApp('/admin/smart-endpoint');
+    expect(await screen.findByTestId('page-smart-endpoint')).toBeInTheDocument();
   });
 });

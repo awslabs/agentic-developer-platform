@@ -68,6 +68,8 @@ def api(session, monkeypatch):
     )
     from src.internal import credential_routes, github_oauth, jira_provider
 
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=lambda: ("123", "fixture-key")))
+    monkeypatch.setattr(github_oauth, "_github_oauth_record", lambda: {"client_id": "legacy", "client_secret": "fixture-secret"})
     monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
     monkeypatch.setattr(
         github_oauth, "observe_github_user", AsyncMock(return_value=github_oauth.GithubObservation("213", ("read:user",), {"id": 213}))
@@ -500,6 +502,7 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
     setup.settings = SimpleNamespace(
         oauth_workload_name="adp-tools-dev-oauth-user",
         atlassian_identity_compatibility_verified=True,
+        atlassian_metadata_sha256=config_revision,
     )
     setup.atlassian_mcp_status.return_value = {"status": "ready"}
     app.dependency_overrides[get_oauth_setup] = lambda: setup
@@ -517,6 +520,7 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
         "get_settings",
         lambda: SimpleNamespace(
             atlassian_identity_compatibility_verified=True,
+            atlassian_metadata_sha256=config_revision,
             oauth_workload_name="adp-tools-dev-oauth-user",
         ),
     )
@@ -583,6 +587,7 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
     identity.get_resource_oauth2_token.side_effect = resource_token
     identity.get_workload_access_token_for_user_id.side_effect = lambda **kwargs: {"workloadAccessToken": "workload-" + kwargs["userId"]}
     methods = []
+    display_names = False
 
     class Provider:
         def __init__(self, *, deadline):
@@ -615,6 +620,9 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
             resources = [{"id": "site-2", "scopes": ["read:confluence:agent-interface", "search:confluence:agent-interface"]}]
             if token != "bob-token-sentinel":
                 resources.append({"id": "site-1", "scopes": ["read:jira:agent-interface", "search:jira:agent-interface"]})
+            if display_names:
+                for resource in resources:
+                    resource.update(name="Engineering", url="https://engineering.atlassian.net")
             return {"result": {"structuredContent": {"resources": resources}}}
 
     async def provider(token, settings):
@@ -736,6 +744,28 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
             }
         ),
     )
+
+    # A consumed attempt stays consumed. Its existing grant can independently
+    # refresh display-only data, including after the owner selects a site.
+    from src.shared.identity.atlassian_readiness import observation_digest
+
+    display_names = True
+    saved_binding = await session.get(OAuthConnectionBinding, result.json()["id"])
+    digest_before = observation_digest(saved_binding)
+    refreshed = client.post("/auth/connections/atlassian-mcp/refresh", json={"connection_revision": selected.json()["revision"]})
+    assert refreshed.status_code == 200, refreshed.text
+    assert len(sdk_calls) == 5 and "forceAuthentication" not in sdk_calls[-1]
+    assert sdk_calls[-1]["scopes"] == list(atlassian_mcp_routes.SCOPES)
+    assert saved_binding.selected_site_id == "site-1" and observation_digest(saved_binding) == digest_before
+    assert {site["name"] for site in refreshed.json()["site_details"]} == {"Engineering"}
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["status"] == "ready"
+    assert "transient-token-sentinel" not in str(saved_binding.display_metadata)
+    saved_binding.revision = "newer-connection"
+    await session.commit()
+    with TestClient(adapter_app, raise_server_exceptions=False) as adapter_client:
+        stale = adapter_client.post("/internal/v1/tool-adapters/observe", json=signed_requests[-1], headers=private_headers)
+        assert stale.status_code == 503
+    assert len(sdk_calls) == 5
 
 
 @pytest.mark.asyncio
@@ -1736,6 +1766,52 @@ async def test_github_app_consent_wires_installation_evidence_to_box_mint(api, s
     await session.commit()
     denied = client.post("/auth/connections/oauth/github/token")
     assert denied.status_code == 409 and denied.json()["detail"]["error"] == "github_reconnect_required"
+    assert app_observe.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment_app_id", ["", "456"])
+async def test_ui_registered_app_consent_and_mint_use_live_app_with_blank_or_stale_environment(api, session, monkeypatch, environment_app_id):
+    from src.crew import github_access
+    from src.internal import github_oauth
+
+    monkeypatch.setenv(github_access.SWITCH, "true")
+    monkeypatch.setattr(
+        github_oauth,
+        "get_settings",
+        lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user", github_app_id=environment_app_id),
+    )
+    current_app = {"id": "123"}
+    monkeypatch.setattr(github_oauth, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=lambda: (current_app["id"], "fixture-key")))
+    monkeypatch.setattr(github_oauth, "_github_oauth_record", lambda: {"app_id": "123", "client_id": "Iv1fixture", "client_secret": "fixture-secret"})
+    legacy = AsyncMock(side_effect=AssertionError("An App token must not use OAuth scope-header validation"))
+    monkeypatch.setattr(github_oauth, "observe_github_user", legacy)
+    app_observe = AsyncMock(
+        return_value=github_oauth.GithubObservation(
+            "213",
+            (),
+            {"id": 213, "login": "alice-gh"},
+            ({"kind": "github_app_user", "schema_version": 1, "app_id": 123, "installation_ids": [42], "account_id": "213"},),
+        )
+    )
+    monkeypatch.setattr(github_oauth, "observe_github_app_user", app_observe)
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/github/start", json={"repository_access": True})
+    assert started.status_code == 200, started.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == []
+    connected = client.post("/auth/connections/oauth/return", json={"state": started.json()["state"], "session_uri": started.json()["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    credential = (await session.execute(select(UserCredential))).scalar_one()
+    assert credential.scopes == {"github_app_grant": {"schema_version": 1, "repository_access": True}}
+    minted = client.post("/auth/connections/oauth/github/token")
+    assert minted.status_code == 200 and minted.json()["login"] == "alice-gh"
+    legacy.assert_not_awaited()
+    assert app_observe.await_count == 2
+
+    # A new platform App invalidates the old binding even if an old environment
+    # value or OAuth secret still names its previous App.
+    current_app["id"] = "789"
+    assert client.post("/auth/connections/oauth/github/token").status_code == 409
     assert app_observe.await_count == 2
 
 

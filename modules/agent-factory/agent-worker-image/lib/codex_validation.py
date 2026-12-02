@@ -27,6 +27,11 @@ from lib.codex_source_limits import MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES, MAX_VA
 # requires the registry-qualified form; neither form admits mutable tags.
 IMMUTABLE_IMAGE_PATTERN = r"(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[1-9][0-9]{0,4})?/(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*@)?sha256:[a-f0-9]{64}"
 
+# Fixed host policy, never a model/check option. Multiple database fixtures can
+# outlive their processes until session cleanup; all tmpfs use still counts
+# against the unchanged container memory limit.
+VALIDATION_TMP_BYTES = 256 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class ValidationCheck:
@@ -258,7 +263,7 @@ class DockerValidationExecutor(RepositoryValidationExecutor):
                     f"--memory-swap={check.memory_mb}m",
                     f"--cpus={check.cpus}",
                     "--tmpfs=/work:rw,nosuid,nodev,size=536870912,mode=1777",
-                    "--tmpfs=/tmp:rw,nosuid,nodev,size=67108864,mode=1777",
+                    f"--tmpfs=/tmp:rw,nosuid,nodev,size={VALIDATION_TMP_BYTES},mode=1777",
                     "--mount",
                     f"type=bind,source={source},target=/input/source.tar,readonly",
                     "--workdir=/work",
@@ -373,6 +378,7 @@ class DockerValidationExecutor(RepositoryValidationExecutor):
                                 "uid": 65534,
                                 "memory_mb": check.memory_mb,
                                 "cpus": check.cpus,
+                                "tmp_bytes": VALIDATION_TMP_BYTES,
                             }
                         )
                     ).hexdigest(),

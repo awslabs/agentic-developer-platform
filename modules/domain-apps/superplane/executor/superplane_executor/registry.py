@@ -12,6 +12,7 @@ from uuid import UUID
 from harness_jobs.execution_rpc import admitted_steps
 from harness_jobs.identity import OperationRefused
 from harness_jobs.store import OperationStore
+from superplane_contracts.registered_request import is_registered_aws_request
 
 from .authority import read_token
 from .handoff import bound_operation, live_handoff
@@ -68,10 +69,15 @@ class AssignmentRegistry:
         lease = operation.grant.lease
         # Shared admission retains the domain UUID; ADP run tenancy is mapped by Gateway.
         # Never reinterpret the original admitted tenant as a Gateway run tenant.
-        async with self.domain_pool.acquire() as connection:
+        async with (
+            self.domain_pool.acquire() as connection,
+            self.execution_pool.acquire() as operation_connection,
+        ):
             from .deployment_registry import require_deployment_registration
 
-            await require_deployment_registration(connection, operation)
+            await require_deployment_registration(
+                connection, operation, operation_connection=operation_connection
+            )
             row = await connection.fetchrow(
                 """
                 SELECT w.id::text AS workspace_id, w.org_id::text AS domain_org_id,
@@ -84,17 +90,51 @@ class AssignmentRegistry:
                   JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id
                   JOIN observation_leases l ON l.scope='controller_management/' || o.id::text
                  WHERE w.id::text=$1 AND o.id::text=$2
-                   AND (w.status IN ('Ready','active') OR ($4='teardown' AND w.status IN ('Teardown','retired')))
-                   AND c.status IN ('Ready','Active')
+                   AND (w.status IN ('Ready','active') OR ($4='teardown' AND w.status IN ('Teardown','retired'))
+                        OR ($5 AND w.status='registered'))
+                   AND (c.status IN ('Ready','Active') OR ($5 AND c.status='registered'))
                    AND l.holder=$3 AND l.expires_at > clock_timestamp()
                 """,
                 lease.workspace_id,
                 lease.org_id,
                 holder,
                 operation.request.action,
+                is_registered_aws_request(operation.request.parameters),
             )
             if row is not None:
+                if is_registered_aws_request(operation.request.parameters):
+                    from .registered_target import require_current
+
+                    binding = await require_current(
+                        connection,
+                        operation.request,
+                        org_id=lease.org_id,
+                        workspace_id=lease.workspace_id,
+                    )
+                    if (row["cluster_arn"], row["endpoint"], row["namespace"]) != (
+                        binding["cluster_arn"],
+                        binding["endpoint"],
+                        binding["namespace"],
+                    ):
+                        raise OperationRefused("registered execution target changed")
                 row = dict(row)
+                if is_registered_aws_request(operation.request.parameters):
+                    from .registered_target import require_current
+
+                    binding = await require_current(
+                        connection,
+                        operation.request,
+                        org_id=lease.org_id,
+                        workspace_id=lease.workspace_id,
+                    )
+                    if (row["cluster_arn"], row["endpoint"], row["namespace"]) != (
+                        binding["cluster_arn"],
+                        binding["endpoint"],
+                        binding["namespace"],
+                    ):
+                        raise OperationRefused("registered execution target changed")
+                    row["namespace_uid"] = binding["namespace_uid"]
+                    row["registered_binding"] = binding
                 shared = row.pop("shared_cluster_id")
                 if shared is not None:
                     from .member_target import credential_target

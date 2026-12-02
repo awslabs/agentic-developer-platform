@@ -73,7 +73,7 @@ class TerraformEnvironmentTest(unittest.TestCase):
             result = subprocess.run(["terraform", f"-chdir={infra}", *arguments],
                                     env=environment, capture_output=True, text=True, timeout=180)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("6 passed, 0 failed", result.stdout)
+        self.assertIn("7 passed, 0 failed", result.stdout)
 
 
 if __name__ == "__main__":

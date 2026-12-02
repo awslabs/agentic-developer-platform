@@ -144,3 +144,100 @@ def test_interrupt_has_structured_unknown_outcome(monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "pending"
     assert result["detail"]["outcome"] == "unknown"
+
+
+def test_nebius_tenant_metadata_uses_existing_vault_schema_and_preserves_private_file(tmp_path):
+    from src.auth.vault_schemas import CredentialCreate
+
+    value = '{"subject-credentials":{"type":"JWT","private-key":"fixture-only"}}\n'
+    secret = tmp_path / "credentials.json"
+    secret.write_text(value)
+    secret.chmod(0o600)
+    client = Mock()
+    client.request.return_value = {**row(), "service": "nebius", "credential_type": "config_file"}
+    result = vault.execute(
+        args(
+            "credential",
+            "add",
+            "--service",
+            "nebius",
+            "--label",
+            "gpu-cloud",
+            "--type",
+            "config_file",
+            "--operation-id",
+            ID,
+            "--nebius-tenant-id",
+            "tenant-example",
+            "--value-file",
+            str(secret),
+            "--yes",
+        ),
+        client,
+    )
+    method, path, body = client.request.call_args.args
+    parsed = CredentialCreate.model_validate(body)
+    assert (method, path) == ("PUT", "/auth/credentials/" + ID)
+    assert parsed.scopes == {"nebius_tenant_id": "tenant-example"}
+    assert parsed.value == value
+    assert parsed.scope_hint == "user"
+    assert "fixture-only" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    "service,kind,tenant",
+    [
+        ("aws", "config_file", "tenant-example"),
+        ("nebius", "api_key", "tenant-example"),
+        ("nebius", "bearer", "tenant with spaces"),
+        ("nebius", "bearer", ""),
+    ],
+)
+def test_nebius_tenant_option_refuses_other_services_or_invalid_material_before_read(monkeypatch, service, kind, tenant):
+    client = Mock()
+    monkeypatch.setattr(vault, "read_value", Mock(side_effect=AssertionError("secret read")))
+    with pytest.raises(vault.common.CliError):
+        vault.execute(
+            args(
+                "credential",
+                "add",
+                "--service",
+                service,
+                "--label",
+                "gpu-cloud",
+                "--type",
+                kind,
+                "--operation-id",
+                ID,
+                "--nebius-tenant-id",
+                tenant,
+                "--yes",
+            ),
+            client,
+        )
+    client.request.assert_not_called()
+
+
+def test_nebius_dry_run_has_only_tenant_metadata_and_never_reads_secret(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(vault, "read_value", Mock(side_effect=AssertionError("secret read")))
+    result = vault.execute(
+        args(
+            "credential",
+            "add",
+            "--service",
+            "nebius",
+            "--label",
+            "gpu-cloud",
+            "--type",
+            "bearer",
+            "--operation-id",
+            ID,
+            "--nebius-tenant-id",
+            "tenant-example",
+            "--dry-run",
+        ),
+        client,
+    )
+    assert result["detail"]["metadata"]["scopes"] == {"nebius_tenant_id": "tenant-example"}
+    client.request.assert_not_called()

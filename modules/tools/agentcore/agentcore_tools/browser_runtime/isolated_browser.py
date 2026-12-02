@@ -110,7 +110,8 @@ class ProcessActor:
             code=code,
             cleanup=self.close_result,
             browser_start_unattempted=bool(
-                self.failure and self.failure.get("browser_start_unattempted") is True
+                self.session_id is None and self.failure
+                and self.failure.get("browser_start_unattempted") is True
             ),
         )
 
@@ -207,7 +208,7 @@ class ProcessActor:
             )
             error.cleanup = self.close_result
             error.browser_start_unattempted = (
-                self.failure.get("browser_start_unattempted") is True
+                self.session_id is None and self.failure.get("browser_start_unattempted") is True
             )
             return error
         return self._error(
@@ -292,34 +293,39 @@ class ProcessActor:
 
 
 def worker():
-    import select
-    from functools import partial
-    from playwright.sync_api import sync_playwright
-    from bedrock_agentcore.tools.browser_client import BrowserClient
-    from agentcore_tools.browser_runtime.browser_guard import open_guarded_browser
-    from agentcore_tools.browser_runtime.native_browser import open_native_browser
-    from agentcore_tools.browser_runtime.case_capture import recorded_browser
-    from agentcore_tools.browser_runtime.investigation_browser import BrowserInvestigation
-
     protocol = sys.stdout
     sys.stdout = sys.stderr  # Libraries cannot corrupt the JSON transport.
     current = "start"
     browser = None
+    start_attempted = False
 
     def emit(value):
         protocol.write(json.dumps(value) + "\n")
         protocol.flush()
 
-    class TrackedClient(BrowserClient):
-        def start(self, *args, **kwargs):
-            sid = super().start(*args, **kwargs)
-            emit({"event": "session", "session_id": sid})
-            return sid
-
-    def checkpoint(packet):
-        emit({"event": "checkpoint", "id": current, "packet": packet})
-
     try:
+        import select
+        from functools import partial
+        from playwright.sync_api import sync_playwright
+        from bedrock_agentcore.tools.browser_client import BrowserClient
+        from agentcore_tools.browser_runtime.browser_guard import open_guarded_browser
+        from agentcore_tools.browser_runtime.native_browser import open_native_browser
+        from agentcore_tools.browser_runtime.case_capture import recorded_browser
+        from agentcore_tools.browser_runtime.investigation_browser import BrowserInvestigation
+
+        class TrackedClient(BrowserClient):
+            def start(self, *args, **kwargs):
+                nonlocal start_attempted
+                # An SDK error or lost response after this boundary cannot prove
+                # that AWS did not start a session, even if no ID was returned.
+                start_attempted = True
+                sid = super().start(*args, **kwargs)
+                emit({"event": "session", "session_id": sid})
+                return sid
+
+        def checkpoint(packet):
+            emit({"event": "checkpoint", "id": current, "packet": packet})
+
         initial = json.loads(sys.stdin.readline(32769))
         with sync_playwright() as playwright:
             opener = partial(
@@ -382,9 +388,9 @@ def worker():
                 "id": current,
                 "message": str(error)[:500],
                 "reason_code": getattr(error, "reason_code", None),
-                "browser_start_unattempted": getattr(
-                    error, "browser_start_unattempted", False
-                ),
+                # Only this fixed private worker observes the actual SDK-call
+                # boundary. Never trust an exception's own no-start annotation.
+                "browser_start_unattempted": not start_attempted,
             }
         )
     finally:

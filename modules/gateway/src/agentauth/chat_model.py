@@ -36,8 +36,11 @@ from src.agentauth.chat_data_routes import runtime as sandbox_runtime
 from src.agentauth.chat_delivery import ChatDeliveryRelay
 from src.agentauth.chat_history_store import ChatHistoryStore
 from src.agentauth.chat_model_execution import ChatModelExecution, CrewModelIdentity
-from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response
+from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response, released_text_batches
 from src.agentauth.chat_persona_prompt import RenderedPrompt, render_system_prompt
+from src.agentauth.chat_product_release import product_answer_release, retain_product_answer, retained_product_answer
+from src.agentauth.chat_scope_guard import PREFIX as SCOPE_OPERATION_PREFIX
+from src.agentauth.chat_scope_guard import require_chat_scope
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_user_turn import load_user_turn, verify_user_turn
 from src.agentauth.external_roots import root_store
@@ -643,12 +646,34 @@ async def sandbox_model_invoke(
             raise ChatAuthorizationRefusedError("chat model lease changed")
         await run_in_threadpool(_accepted_turn, authority, launch)
 
+    if body.operation_id.startswith(SCOPE_OPERATION_PREFIX):
+        raise ChatAuthorizationRefusedError("reserved chat operation namespace")
+    _, accepted_reference = await run_in_threadpool(_accepted_turn, authority, launch)
+    await require_chat_scope(
+        authority=authority,
+        launch=launch,
+        reference=accepted_reference,
+        service=ChatModelExecution(authority, db),
+        model_id=result["model_policy"]["decision"]["resolved_model_id"],
+        authorize=authorize,
+        crew_identity=crew_identity,
+    )
     base_request = body.request.model_dump(exclude_none=True)
     model_request, memory_coverage = await recalled_model_request(body, authority, services[1], token, launch, base_request)
     recalled_kwargs = {"recalled_request": model_request} if model_request is not base_request else {}
     relay = await ChatDeliveryRelay.create(authority, launch, body.operation_id, authorize) if body.deliver_response else None
     if relay is not None and body.evidence is not None:
         relay.evidence = body.evidence.document()
+    release = None
+    if body.evidence is not None and body.evidence.product_answer is not None:
+        await run_in_threadpool(retain_product_answer, authority, launch, body.evidence.product_answer.model_dump(exclude_unset=True))
+    product_answer = await run_in_threadpool(
+        retained_product_answer,
+        authority,
+        launch,
+    )
+    if product_answer is not None:
+        release = partial(product_answer_release, authority, launch, db, product_answer)
 
     if request.headers.get("accept") == MEDIA_TYPE:
         await authorize()
@@ -662,10 +687,18 @@ async def sandbox_model_invoke(
             authorize=authorize,
             **recalled_kwargs,
             on_event=relay.model_event if relay else None,
+            release=release,
         )
 
         response.headers["X-ADP-Memory-Coverage"] = memory_coverage
         return response
+    held_events = []
+
+    async def hold_event(event):
+        if len(held_events) >= 16_000:
+            raise ChatAuthorizationUnavailableError("model event count exceeds bound")
+        held_events.append(event)
+
     receipt = await ChatModelExecution(authority, db).execute(
         crew_identity=crew_identity,
         launch=launch,
@@ -674,8 +707,14 @@ async def sandbox_model_invoke(
         request=base_request,
         authorize=authorize,
         **recalled_kwargs,
-        on_event=relay.model_event if relay else None,
+        on_event=hold_event if release is not None else relay.model_event if relay else None,
     )
+    if release is not None and receipt["status"] == "confirmed" and receipt["reservation_status"] == "settled":
+        async with release():
+            await authorize()
+            for event in released_text_batches(held_events):
+                if relay is not None:
+                    await relay.model_event(event)
     await authorize()
     return JSONResponse(receipt, headers={"Cache-Control": "no-store", "X-ADP-Memory-Coverage": memory_coverage})
 

@@ -15,6 +15,7 @@ Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Name = Annotated[str, Field(min_length=1, max_length=512)]
+MAX_ADAPTER_DOCUMENT_BYTES = 65536  # Same bound as the authenticated release envelope.
 CHAT_MANIFEST_KEYS = frozenset(
     {
         "scaledjob/chat-agent-worker",
@@ -235,7 +236,7 @@ class ReleaseArtifact(StrictEvidence):
                 if document is None:
                     raise ValueError("adapter release requires both expected documents")
                 payload = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-                if len(payload) > 24 * 1024 or hashlib.sha256(payload).hexdigest() != self.assets[name]:
+                if len(payload) > MAX_ADAPTER_DOCUMENT_BYTES or hashlib.sha256(payload).hexdigest() != self.assets[name]:
                     raise ValueError("adapter expected document is oversized or differs from its reviewed hash")
             if self.compatibility is not None:
                 self._validate_adapter_compatibility()

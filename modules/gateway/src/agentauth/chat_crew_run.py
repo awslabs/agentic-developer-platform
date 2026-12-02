@@ -523,6 +523,7 @@ class CrewRunStore:
         run_id: str,
         lease_expires_at: int,
         now: int,
+        deployment_id: str | None = None,
     ) -> None:
         row = self.read_run(run_id)
         if (
@@ -538,8 +539,12 @@ class CrewRunStore:
             or row.get("target_ref") != target_ref
             or row.get("lease_expires_at", 0) <= now
             or lease_expires_at <= now
+            or (deployment_id is not None and row.get("deployment_id") != deployment_id)
         ):
             raise CrewRunConflictError("host lease is no longer current")
+        previous_expiry = int(row["lease_expires_at"])
+        if previous_expiry > lease_expires_at:
+            raise CrewRunConflictError("host lease renewal cannot shorten a newer lease")
         marker = {"event_id": f"crew-lease#{tenant_id}#{session_id}#{lease_generation}", "arrived_at": "crew"}
         owner_marker = {"event_id": f"crew-owner#{tenant_id}#{user_id}", "arrived_at": "crew"}
         try:
@@ -550,7 +555,12 @@ class CrewRunStore:
                             "TableName": self.table.name,
                             "Key": {"event_id": run_id, "arrived_at": row["arrived_at"]},
                             "UpdateExpression": "SET lease_expires_at = :expires, expires_at = :ttl",
-                            "ConditionExpression": "#kind = :crew AND #status = :active AND lease_expires_at > :now AND target_ref = :target",
+                            "ConditionExpression": (
+                                "#kind = :crew AND #status = :active AND lease_expires_at = :previous AND lease_expires_at > :now "
+                                "AND target_kind = :target_kind AND target_ref = :target AND tenant_id = :tenant "
+                                "AND user_id = :user AND root_human_id = :user AND session_id = :session AND lease_generation = :generation"
+                                + (" AND deployment_id = :deployment" if deployment_id is not None else "")
+                            ),
                             "ExpressionAttributeNames": {"#kind": "kind", "#status": "status"},
                             "ExpressionAttributeValues": {
                                 ":crew": "crew",
@@ -559,6 +569,13 @@ class CrewRunStore:
                                 ":ttl": lease_expires_at + 86400,
                                 ":now": now,
                                 ":target": target_ref,
+                                ":previous": previous_expiry,
+                                ":target_kind": "ec2-instance",
+                                ":tenant": tenant_id,
+                                ":user": user_id,
+                                ":session": session_id,
+                                ":generation": lease_generation,
+                                **({":deployment": deployment_id} if deployment_id is not None else {}),
                             },
                         }
                     },
@@ -567,8 +584,9 @@ class CrewRunStore:
                             "TableName": self.table.name,
                             "Key": marker,
                             "UpdateExpression": "SET expires_at = :ttl",
-                            "ConditionExpression": "run_id = :run",
-                            "ExpressionAttributeValues": {":ttl": lease_expires_at + 86400, ":run": run_id},
+                            "ConditionExpression": "run_id = :run AND #status = :active",
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {":ttl": lease_expires_at + 86400, ":run": run_id, ":active": "active"},
                         }
                     },
                     *(

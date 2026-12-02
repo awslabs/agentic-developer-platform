@@ -9,8 +9,6 @@ import pytest
 from fastapi import HTTPException
 from harness_jobs.execution import audit, record_intent
 from harness_jobs.execution_plan import admitted_steps, step_key
-from harness_jobs.leases import acquire
-from harness_jobs.store import _record
 from harness_jobs.identity import (
     OperationRefused,
     ResolvedPrincipal,
@@ -18,15 +16,14 @@ from harness_jobs.identity import (
     encode_payload,
     payload_digest,
 )
+from harness_jobs.leases import acquire
 from harness_jobs.recovery import sweep_scoped_expired_leases
+from harness_jobs.store import _record
 
+from app.routers.dispatch_recovery import call
 from app.services.operation_approvals import ApprovalDenied
 from app.services.provider_recovery import SettledBootstrapRecoveryService
-from app.routers.dispatch_recovery import call
 from tests.reauthorization_schema import migration
-from tests.test_provider_reauthorization_postgres import (
-    planning_recovery as planning_recovery,
-)
 from tests.test_dispatch_reauthorization_postgres import recovery as recovery
 from tests.test_lifecycle_api_postgres import (
     installation_postgres_url as installation_postgres_url,
@@ -34,17 +31,13 @@ from tests.test_lifecycle_api_postgres import (
 from tests.test_lifecycle_api_postgres import ledger as ledger
 from tests.test_lifecycle_api_postgres import lifecycle as lifecycle
 from tests.test_lifecycle_api_postgres import pytestmark  # noqa: F401
-
-
-@pytest.mark.parametrize(
-    "fault",
-    [None, "changed-closure", "changed-budget", "changed-assumption", "rejected"],
+from tests.test_provider_reauthorization_postgres import (
+    planning_recovery as planning_recovery,
 )
-@pytest.mark.parametrize("legacy_terms", [False, True])
-@pytest.mark.parametrize("same_cap", [False, True])
-@pytest.mark.parametrize("assumption", [False, True])
-async def test_distinct_approver_restores_only_reviewed_budget(
-    recovery, fault, legacy_terms, same_cap, assumption, monkeypatch
+
+
+async def prepare_settled_bootstrap(
+    recovery, monkeypatch, *, same_cap=False, assumption=False
 ):
     context, _, workspace_id, initial, _ = recovery
     source = _record(initial)
@@ -153,8 +146,7 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         operation = dict(await db.fetchrow("SELECT * FROM harness_operations"))
         budget = dict(await db.fetchrow("SELECT * FROM operation_budget_reservations"))
         if assumption:
-            from harness_jobs import bootstrap_provenance_assumption
-            from harness_jobs import settled_bootstrap
+            from harness_jobs import bootstrap_provenance_assumption, settled_bootstrap
 
             closure = await settled_bootstrap.read(
                 db,
@@ -167,6 +159,28 @@ async def test_distinct_approver_restores_only_reviewed_budget(
                 "CLOSURE_SHA256",
                 settled_bootstrap.digest(closure),
             )
+    return context, workspace_id, operation, original, budget
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [None, "changed-closure", "changed-budget", "changed-assumption", "rejected"],
+)
+@pytest.mark.parametrize("legacy_terms", [False, True])
+@pytest.mark.parametrize("same_cap", [False, True])
+@pytest.mark.parametrize("assumption", [False, True])
+async def test_distinct_approver_restores_only_reviewed_budget(
+    recovery, fault, legacy_terms, same_cap, assumption, monkeypatch
+):
+    (
+        context,
+        workspace_id,
+        operation,
+        original,
+        budget,
+    ) = await prepare_settled_bootstrap(
+        recovery, monkeypatch, same_cap=same_cap, assumption=assumption
+    )
     service = SettledBootstrapRecoveryService(context.sessions, context.composition)
     key = str(uuid.uuid4())
     if legacy_terms:
@@ -206,6 +220,10 @@ async def test_distinct_approver_restores_only_reviewed_budget(
             assert ticket["provenance_assumption"]["executed_stdin_verified"] is False
             assert (
                 "not captured in protected audit evidence" in ticket["recovery_scope"]
+            )
+            assert (
+                "Protected audit omits the applied payload"
+                not in ticket["recovery_scope"]
             )
         assert ticket["runtime_amendment"]["kind"] == (
             "bootstrap-runtime-reauthorization-v1"
@@ -280,8 +298,138 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         assert not await db.fetchval("SELECT count(*) FROM harness_provider_retries")
 
 
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "claimed-proof",
+        "different-closure",
+        "duplicate-session",
+        "environment-claimed-proof",
+    ],
+)
+async def test_runtime_bound_diagnostic_attestation_requires_its_exact_native_decision(
+    recovery, monkeypatch, fault
+):
+    from harness_jobs import bootstrap_diagnostic_attestation as attestation
+    from harness_jobs import settled_bootstrap
+
+    (
+        context,
+        workspace_id,
+        operation,
+        original,
+        budget,
+    ) = await prepare_settled_bootstrap(recovery, monkeypatch, same_cap=True)
+    async with context.connections.connect() as db:
+        closure = await settled_bootstrap.read(
+            db,
+            operation,
+            dict(await db.fetchrow("SELECT * FROM harness_operation_leases")),
+            dict(await db.fetchrow("SELECT * FROM harness_provider_call_intent")),
+        )
+    value = {
+        **{k: "a" * 64 for k in attestation.DIGEST_FIELDS},
+        "closure_sha256": settled_bootstrap.digest(closure),
+        "kind": attestation.KIND,
+        "classification": attestation.CLASSIFICATION,
+        "executed_stdin_verified": False,
+        "local_programs_reviewed_as_read_only": True,
+        "environment_assumption": {
+            "kind": attestation.ENVIRONMENT_KIND,
+            "executed_payload_verified": False,
+            "installation_id": "a" * 24,
+            "archive_sha256": "b" * 64,
+            "configmap_sha256": "c" * 64,
+            "maintenance_sha256": "d" * 64,
+        },
+        "stdin_records": [
+            {
+                "audit_id": f"00000000-0000-4000-8000-{i:012d}",
+                "program_sha256": f"{i:064x}",
+            }
+            for i in range(7)
+        ],
+    }
+    if fault == "claimed-proof":
+        value["executed_stdin_verified"] = True
+    elif fault == "different-closure":
+        value["closure_sha256"] = "b" * 64
+    elif fault == "duplicate-session":
+        value["stdin_records"].append(value["stdin_records"][0])
+    elif fault == "environment-claimed-proof":
+        value["environment_assumption"]["executed_payload_verified"] = True
+    service = SettledBootstrapRecoveryService(context.sessions, context.composition)
+    with context.actor(workspace_id=workspace_id):
+        if fault:
+            with pytest.raises(ApprovalDenied):
+                await service.request(
+                    workspace_id,
+                    expected_version=operation["version"],
+                    idempotency_key=str(uuid.uuid4()),
+                    max_runtime_seconds=10800,
+                    provenance_assumption=value,
+                )
+        else:
+            ticket = await service.request(
+                workspace_id,
+                expected_version=operation["version"],
+                idempotency_key=str(uuid.uuid4()),
+                max_runtime_seconds=10800,
+                provenance_assumption=value,
+            )
+            assert ticket["provenance_assumption"] == value
+            assert (
+                "7 historical diagnostic scripts as an assumption"
+                in ticket["recovery_scope"]
+            )
+            assert (
+                "Protected audit omits the applied payload" in ticket["recovery_scope"]
+            )
+            assert (
+                "not captured in protected audit evidence" in ticket["recovery_scope"]
+            )
+    async with context.connections.connect() as db:
+        assert dict(await db.fetchrow("SELECT * FROM harness_operations")) == operation
+        assert dict(await db.fetchrow("SELECT * FROM operation_approvals")) == original
+        assert (
+            dict(await db.fetchrow("SELECT * FROM operation_budget_reservations"))
+            == budget
+        )
+        assert not await db.fetchval("SELECT count(*) FROM harness_provider_retries")
+        if fault:
+            assert not await db.fetchval(
+                "SELECT count(*) FROM operation_reauthorizations"
+            )
+            return
+        terms = json.loads(
+            await db.fetchval("SELECT amendment_json FROM operation_reauthorizations")
+        )
+        assert terms["provenance_assumption"] == value
+    with context.actor("approver", workspace_id):
+        result = await service.decide(
+            workspace_id, ticket["reauthorization_id"], "allowed-once"
+        )
+        assert result["decided_by"] == "approver"
+    async with context.connections.connect() as db:
+        assert dict(await db.fetchrow("SELECT * FROM harness_operations")) == operation
+        assert not await db.fetchval("SELECT count(*) FROM harness_provider_retries")
+        current = dict(await db.fetchrow("SELECT * FROM operation_budget_reservations"))
+        assert current["state"] == "confirmed"
+        assert all(
+            current[k] == budget[k]
+            for k in (
+                "max_resource_units",
+                "max_runtime_seconds",
+                "max_cost_micros",
+                "reservation_id",
+            )
+        )
+
+
 def test_same_cap_terms_cannot_authorize_an_ordinary_unstarted_bootstrap():
     from types import SimpleNamespace
+
     from app.services.provider_recovery import UnstartedBootstrapRecoveryService
 
     terms = {

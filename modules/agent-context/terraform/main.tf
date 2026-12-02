@@ -273,6 +273,7 @@ module "images_build" {
   state_bucket                = "adp-terraform-state-${data.aws_caller_identity.current.account_id}"
   codebuild_service_role_arns = data.terraform_remote_state.platform.outputs.agent_context_codebuild_role_arns
   common_tags                 = var.tags
+  image_names                 = var.image_names
 }
 
 # =============================================================================

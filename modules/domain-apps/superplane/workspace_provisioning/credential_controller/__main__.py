@@ -88,9 +88,9 @@ class Bridge:
                     "JOIN clusters c ON c.id=m.cluster_id AND c.org_id=m.org_id "
                     "WHERE m.org_id::text=$1 AND m.workspace_id::text=$2 AND m.cluster_id::text=$3 "
                     "AND m.generation=$4 AND m.namespace_uid=$5 AND c.eks_cluster_arn=$6 AND c.endpoint=$7 "
-                    "AND ($8 OR (m.state='active' AND w.status IN ('Ready','active') "
+                    "AND ($8 OR (m.state='active' AND w.status IN ('Ready','active','registering','registered') "
                     "AND w.cluster_id=m.cluster_id AND w.shared_cluster_id=m.cluster_id "
-                    "AND w.namespace_name=m.namespace AND c.sharing_enabled AND c.status IN ('Ready','Active') "
+                    "AND w.namespace_name=m.namespace AND c.sharing_enabled AND c.status IN ('Ready','Active','registered') "
                     "AND ($9=false OR c.platform_eligible))))",
                     member.org_id,
                     member.workspace_id,
@@ -137,7 +137,7 @@ async def candidates(connection, authority, after=None):
             "AND m.state IN ('active','removed') "
             "AND (m.state='active' OR EXISTS(SELECT 1 FROM membership_credentials k WHERE k.membership_id=m.id AND k.state<>'revoked')) "
             "AND ($3::uuid IS NULL OR m.id>$3::uuid) "
-            "AND (m.state<>'active' OR w.status NOT IN ('Ready','active') OR "
+            "AND (m.state<>'active' OR w.status NOT IN ('Ready','active','registering','registered') OR "
             "EXISTS(SELECT 1 FROM membership_credentials k WHERE k.membership_id=m.id "
             "AND k.state<>'revoked' AND (k.state<>'active' OR k.expires_at<=clock_timestamp()+interval '5 minutes')) "
             "OR NOT EXISTS(SELECT 1 FROM membership_credentials k WHERE k.membership_id=m.id AND k.scope='reader' AND k.state='active') "
@@ -191,7 +191,7 @@ def reconcile_member(authority, row, bridge):
             projector.client.client.close()
 
 
-async def register(pool, authority):
+async def register(pool, authority, *, prepare_management=False):
     """Explicit installer mode; runtime DSN must lack these registry write rights."""
     source = await asyncio.to_thread(source_identity, authority)
     with tempfile.TemporaryDirectory(prefix="sp-credential-install-") as directory:
@@ -220,6 +220,10 @@ async def register(pool, authority):
                 raise BootstrapRefused("installed projection identity differs")
     async with pool.acquire() as connection:
         async with connection.transaction():
+            if prepare_management:
+                from .management_setup import prepare
+
+                await prepare(connection, authority, issuer)
             match = await connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM clusters WHERE org_id::text=$1 AND id::text=$2 "
                 "AND sharing_enabled AND eks_cluster_arn=$3 AND endpoint=$4)",
@@ -254,8 +258,9 @@ async def register(pool, authority):
 async def main():
     import asyncpg
 
-    install = sys.argv[1:] == ["--register"]
-    if sys.argv[1:] not in ([], ["--register"]):
+    prepare_management = sys.argv[1:] == ["--register-management"]
+    install = sys.argv[1:] in (["--register"], ["--register-management"])
+    if sys.argv[1:] not in ([], ["--register"], ["--register-management"]):
         raise BootstrapRefused("unknown credential controller command")
     config = json.loads(read_file("SUPERPLANE_CREDENTIAL_CONTROLLER_CONFIG"))
     if not isinstance(config, list) or not 1 <= len(config) <= 64:
@@ -281,8 +286,23 @@ async def main():
     )
     try:
         if install:
+            management_authorities = {
+                authority.authority_id
+                for authority in authorities
+                if authority.document["target"]
+                == authority.document["management_target"]
+            }
+            if prepare_management and not management_authorities:
+                raise BootstrapRefused(
+                    "management registration requires a same-cluster authority"
+                )
             for authority in authorities:
-                await register(pool, authority)
+                await register(
+                    pool,
+                    authority,
+                    prepare_management=prepare_management
+                    and authority.authority_id in management_authorities,
+                )
             return
         async with pool.acquire() as connection:
             await require_runtime_database_role(connection)

@@ -118,34 +118,32 @@ async def test_membership_writer_waits_for_admission_without_changing_historical
             for headers in ({}, {"Authorization": "Bearer invalid-fixture"}, {"Authorization": "Bearer unprivileged-fixture"}):
                 denied = await client.put("/admin/organizations/tenant-2/users/root-b", json={"role": "dept_admin"}, headers=headers)
                 assert denied.status_code in {401, 403}
-        client = client_for(engine, make_context("admin-sub", "tenant-2", is_admin=True))
-        client._transport.app.dependency_overrides.pop(get_current_user)
-        admission_task = asyncio.create_task(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "before-membership"))
-        await asyncio.wait_for(entered.wait(), 3)
-        async with client, engine.connect() as observer:
-            await observer.execution_options(isolation_level="AUTOCOMMIT")
-            mutation_task = asyncio.create_task(change_membership())
+            admission_task = asyncio.create_task(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "before-membership"))
+            await asyncio.wait_for(entered.wait(), 3)
+            async with engine.connect() as observer:
+                await observer.execution_options(isolation_level="AUTOCOMMIT")
+                mutation_task = asyncio.create_task(change_membership())
 
-            async def wait_for_membership_lock():
-                while not await observer.scalar(
-                    text(
-                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-                        "WHERE datname = current_database() AND wait_event_type = 'Lock' "
-                        "AND query LIKE 'INSERT INTO tenant_memberships%' "
-                        "AND :admission_pid = ANY(pg_blocking_pids(pid)))"
-                    ),
-                    {"admission_pid": admission_pid},
-                ):
-                    if mutation_task.done():
-                        response = await mutation_task
-                        pytest.fail(f"membership write completed without waiting: {response.status_code}")
-                    await asyncio.sleep(0.01)
+                async def wait_for_membership_lock():
+                    while not await observer.scalar(
+                        text(
+                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                            "WHERE datname = current_database() AND wait_event_type = 'Lock' "
+                            "AND query LIKE 'INSERT INTO tenant_memberships%' "
+                            "AND :admission_pid = ANY(pg_blocking_pids(pid)))"
+                        ),
+                        {"admission_pid": admission_pid},
+                    ):
+                        if mutation_task.done():
+                            response = await mutation_task
+                            pytest.fail(f"membership write completed without waiting: {response.status_code}")
+                        await asyncio.sleep(0.01)
 
-            await asyncio.wait_for(wait_for_membership_lock(), 3)
-            assert not mutation_task.done()
-            release.set()
-            await asyncio.wait_for(admission_task, 3)
-            assert (await asyncio.wait_for(mutation_task, 3)).status_code == 200
+                await asyncio.wait_for(wait_for_membership_lock(), 3)
+                assert not mutation_task.done()
+                release.set()
+                await asyncio.wait_for(admission_task, 3)
+                assert (await asyncio.wait_for(mutation_task, 3)).status_code == 200
         with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
             cursor.execute("SELECT tenant_id, request_id FROM metering_attempts")
             assert cursor.fetchall() == [("tenant-1", "before-membership")]

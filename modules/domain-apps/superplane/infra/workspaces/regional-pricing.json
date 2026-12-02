@@ -1,5 +1,235 @@
 {
   "regions": {
+    "us-east-2": {
+      "documentation": "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html",
+      "eks_extended_support_basis": "Standard cluster charge plus extended-support surcharge; https://aws.amazon.com/eks/pricing/",
+      "quotes": [
+        {
+          "description": "$0.0416 per On Demand Linux t3.medium Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "YR3MEJZD3USM8NC3.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "YR3MEJZD3USM8NC3",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:t3.medium",
+          "usd": "0.0416000000"
+        },
+        {
+          "description": "$0.0832 per On Demand Linux t3.large Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "GY4EP95U8PKCRZ58.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "GY4EP95U8PKCRZ58",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:t3.large",
+          "usd": "0.0832000000"
+        },
+        {
+          "description": "$0.096 per On Demand Linux m6i.large Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "37YYE7FKU8SXD6SZ.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "37YYE7FKU8SXD6SZ",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:m6i.large",
+          "usd": "0.0960000000"
+        },
+        {
+          "description": "$0.192 per On Demand Linux m6i.xlarge Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "AZDPP3QWR6Y6VCFA.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "AZDPP3QWR6Y6VCFA",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:m6i.xlarge",
+          "usd": "0.1920000000"
+        },
+        {
+          "description": "$0.384 per On Demand Linux m6i.2xlarge Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "QR3MVUCDBTTKBJK7.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "QR3MVUCDBTTKBJK7",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:m6i.2xlarge",
+          "usd": "0.3840000000"
+        },
+        {
+          "description": "$0.1008 per On Demand Linux m7i.large Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "WA4AUYC2JRQGFNQX.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "WA4AUYC2JRQGFNQX",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:m7i.large",
+          "usd": "0.1008000000"
+        },
+        {
+          "description": "$0.2016 per On Demand Linux m7i.xlarge Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "6A8DNG8MWDXC7U23.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "6A8DNG8MWDXC7U23",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:m7i.xlarge",
+          "usd": "0.2016000000"
+        },
+        {
+          "description": "$0.085 per On Demand Linux c6i.large Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "7QFCQ9FT3U8GW6HM.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "7QFCQ9FT3U8GW6HM",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:c6i.large",
+          "usd": "0.0850000000"
+        },
+        {
+          "description": "$0.17 per On Demand Linux c6i.xlarge Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "K6BJWVVVK236W9NR.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "K6BJWVVVK236W9NR",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:c6i.xlarge",
+          "usd": "0.1700000000"
+        },
+        {
+          "description": "$0.126 per On Demand Linux r6i.large Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "3ESXTARACC6BZH27.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "3ESXTARACC6BZH27",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:r6i.large",
+          "usd": "0.1260000000"
+        },
+        {
+          "description": "$0.252 per On Demand Linux r6i.xlarge Instance Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "EE9WDWPYWXY84HCQ.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "EE9WDWPYWXY84HCQ",
+          "unit": "Hrs",
+          "usage_type": "USE2-BoxUsage:r6i.xlarge",
+          "usd": "0.2520000000"
+        },
+        {
+          "description": "Amazon EKS cluster usage in US East (Ohio)",
+          "effective_date": "2026-10-01T00:00:00Z",
+          "rate_code": "SQ9N99HNC768KCKN.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEKS",
+          "sku": "SQ9N99HNC768KCKN",
+          "unit": "Hours",
+          "usage_type": "USE2-AmazonEKS-Hours:perCluster",
+          "usd": "0.1000000000"
+        },
+        {
+          "description": "Amazon EKS extended support usage in US East (Ohio)",
+          "effective_date": "2026-10-01T00:00:00Z",
+          "rate_code": "9M7EVK4FWUFZMBS3.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEKS",
+          "sku": "9M7EVK4FWUFZMBS3",
+          "unit": "Hours",
+          "usage_type": "USE2-AmazonEKS-Hours:extendedSupport",
+          "usd": "0.5000000000"
+        },
+        {
+          "description": "$0.045 per NAT Gateway Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "SRB9S9CM9RDPW97X.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "SRB9S9CM9RDPW97X",
+          "unit": "Hrs",
+          "usage_type": "USE2-NatGateway-Hours",
+          "usd": "0.0450000000"
+        },
+        {
+          "description": "$1 per customer managed KMS key version in US East (Ohio)",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "FEMX7ZQ4DJ6QE2KP.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "awskms",
+          "sku": "FEMX7ZQ4DJ6QE2KP",
+          "unit": "Keys",
+          "usage_type": "us-east-2-KMS-Keys",
+          "usd": "1.0000000000"
+        },
+        {
+          "description": "$0.08 per GB-month of General Purpose (gp3) provisioned storage - US East (Ohio)",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "M6UGCCQ3CDJQAA37.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonEC2",
+          "sku": "M6UGCCQ3CDJQAA37",
+          "unit": "GB-Mo",
+          "usage_type": "USE2-EBS:VolumeUsage.gp3",
+          "usd": "0.0800000000"
+        },
+        {
+          "description": "$0.005 per In-use public IPv4 address per hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "8HFJK44D9234XNWA.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonVPC",
+          "sku": "8HFJK44D9234XNWA",
+          "unit": "Hrs",
+          "usage_type": "USE2-PublicIPv4:InUseAddress",
+          "usd": "0.0050000000"
+        },
+        {
+          "description": "$0.01 per VPC Endpoint Hour",
+          "effective_date": "2026-11-01T00:00:00Z",
+          "rate_code": "P2Q7Y6KZKKFAHEVG.JRTCKXETXF.6YS6EN2CT7",
+          "region": "us-east-2",
+          "service": "AmazonVPC",
+          "sku": "P2Q7Y6KZKKFAHEVG",
+          "unit": "Hrs",
+          "usage_type": "USE2-VpcEndpoint-Hours",
+          "usd": "0.0100000000"
+        }
+      ],
+      "rates": {
+        "ebs_gp3_monthly_usd_per_gib": 0.08,
+        "eks_hourly_usd": {
+          "extended": 0.6,
+          "standard": 0.1
+        },
+        "instance_hourly_usd": {
+          "c6i.large": 0.085,
+          "c6i.xlarge": 0.17,
+          "m6i.2xlarge": 0.384,
+          "m6i.large": 0.096,
+          "m6i.xlarge": 0.192,
+          "m7i.large": 0.1008,
+          "m7i.xlarge": 0.2016,
+          "r6i.large": 0.126,
+          "r6i.xlarge": 0.252,
+          "t3.large": 0.0832,
+          "t3.medium": 0.0416
+        },
+        "interface_endpoint_az_hourly_usd": 0.01,
+        "kms_key_monthly_usd": 1.0,
+        "nat_gateway_hourly_usd": 0.045,
+        "public_ipv4_hourly_usd": 0.005
+      },
+      "reviewed_on": "2026-11-11",
+      "source": "AWS Price List GetProducts, exact regionCode us-east-2, OnDemand USD"
+    },
     "us-west-2": {
       "documentation": "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html",
       "eks_extended_support_basis": "Standard cluster charge plus extended-support surcharge; https://aws.amazon.com/eks/pricing/",

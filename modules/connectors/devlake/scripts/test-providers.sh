@@ -31,6 +31,7 @@ cp "$root/modules/connectors/devlake/cmd/connector-api/"*_test.go "$source_tmp/s
 if [[ -n "${DEVLAKE_PROFILE_PYTEST:-}" ]]; then
   (cd "$source_tmp/source/backend" && GOMAXPROCS="${GOMAXPROCS:-2}" CGO_ENABLED=0 go build -mod=readonly -p 2 -o "$source_tmp/connector-api" ./cmd/adp-connector-api)
   (cd "$root/modules/gateway" && DEVLAKE_CONNECTOR_BINARY="$source_tmp/connector-api" \
+    DEVLAKE_CONNECTOR_ASSETS="$source_tmp/source/backend/adp" \
     PYTHONPATH="$root/modules/L5-services/src:$root/libs/python/adp-common/src${PYTHONPATH:+:$PYTHONPATH}" \
-    "$DEVLAKE_PROFILE_PYTEST" tests/products/test_jenkins_profile.py -q)
+    "$DEVLAKE_PROFILE_PYTEST" tests/products/test_jenkins_profile.py tests/products/test_managed_gitlab_source.py -q)
 fi

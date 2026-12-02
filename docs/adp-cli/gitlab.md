@@ -2,6 +2,14 @@
 
 ## Use hosted GitLab after ADP login
 
+Your ADP login needs a verified email and current membership of the Product's
+team in the selected organization. Open **Products**, choose your Product and
+wait for its GitLab home to be ready. Ask your ADP administrator for team access
+if needed. If GitLab reports that an email is required, verify it with your
+sign-in provider and sign in to ADP again. For GitHub sign-in, the ADP GitHub
+App also needs **Email addresses: Read-only** permission; your administrator
+can configure that permission.
+
 Install GitLab CLI (`glab` 1.125.0 or newer) and Git, then run `adp login`.
 ADP configures native glab OAuth and an HTTPS Git credential helper automatically.
 There is no second GitLab login, password, PAT, or SSH key to copy. For an
@@ -46,6 +54,24 @@ If remote revocation fails, local credentials are cleared and the CLI reports
 how to revoke ADP CLI under GitLab's Authorized Applications. GitLab's refresh
 grant has its own lifecycle: merely expiring an ADP access token does not revoke
 it. Server administrators can block the native user or revoke the application.
+
+## Start Product agent work or CI
+
+Open **Product → Profile → Manage connections → GitLab home** to check connected
+repositories, allowed agents and your model readiness. Complete any required
+selection in **Settings → Agent Models**. Once ready, include an allowed
+mention shown in the Product panel in a GitLab issue or issue comment, for
+example `@agent-codex-developer` with the task and acceptance criteria. AI-DLC
+uses `@agent-aidlc`; request Reviewer work with `@agent-codex-reviewer` in a
+merge request comment. See the [agent catalogue](../agent-catalogue.md) for the
+supported mentions.
+
+CI pipelines use the repository's `.gitlab-ci.yml` and require a group runner
+configured for the Product's GitLab group. Ask your ADP administrator to confirm
+runner availability before the first pipeline. GitLab hosting and agent setup
+do not configure that runner fleet. Build/test jobs do not need an AWS
+environment; authorize one in **Product → Profile → GitLab CI** only when a job
+needs its connected AWS role.
 
 ## Repository associations
 

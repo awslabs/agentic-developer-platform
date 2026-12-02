@@ -88,9 +88,19 @@ class PortalSsoTest < Minitest::Test
   end
 
   def test_external_and_traversal_return_paths_are_rejected
-    ['https://attacker.test/', '//attacker.test/', '/gitlab/../admin', '/admin', '/gitlab/a?jwt=secret'].each do |path|
+    ['https://attacker.test/', '//attacker.test/', '/gitlab/../admin', '/admin', '/gitlab/a?jwt=secret',
+     '/gitlab/projects/new?namespace_id=0', '/gitlab/projects/new?namespace_id=12&next=/admin',
+     '/gitlab/projects/new?namespace_id=12#fragment', '/gitlab/projects/new?namespace_id=abc',
+     '/gitlab/projects/new?namespace_id=12%26next=/admin'].each do |path|
       assert_raises(OmniAuth::Strategies::Jwt::ClaimInvalid) { strategy('return_path' => path).decoded }
     end
+  end
+
+  def test_signed_product_namespace_opens_native_repository_form
+    path = '/gitlab/projects/new?namespace_id=42'
+    login = strategy('return_path' => path)
+    login.decoded
+    assert_equal path, login.session['user_return_to']
   end
 
   def test_signature_and_expiration_are_verified

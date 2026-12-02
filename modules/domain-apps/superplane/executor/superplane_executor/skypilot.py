@@ -1,4 +1,4 @@
-"""SkyPilot 0.12.0 REST transport; no SDK pickle decoding and no launch retries."""
+"""SkyPilot 0.14.3 REST transport; no SDK pickle decoding or launch retries."""
 
 import asyncio
 import re
@@ -9,6 +9,8 @@ import httpx
 from harness_jobs.identity import OperationRefused
 
 from .authority import read_token
+
+REQUEST_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 class SkyPilot:
@@ -59,42 +61,96 @@ class SkyPilot:
         # Pinned upstream server.py middleware publishes this header. The response
         # body is JSON null; it is not the older {'request_id': ...} shape.
         request_id = response.headers.get("X-Skypilot-Request-ID", "")
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{8,128}", request_id):
+        if not REQUEST_ID.fullmatch(request_id):
             raise OperationRefused("SkyPilot request handle unavailable")
         return request_id
 
     async def status(self, request_id):
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{8,128}", request_id):
+        status = await self.status_observation(request_id)
+        if status is None:
+            raise OperationRefused("SkyPilot request identity unavailable")
+        return status
+
+    async def status_observation(self, request_id):
+        """Read an exact request, distinguishing absent history from bad transport.
+
+        Absence is not success or resource cleanup. Ordinary execution continues
+        to use status(), which refuses it; fenced owner recovery can combine this
+        observation with separate fresh, complete allocation inventory.
+        """
+        if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
             raise OperationRefused("invalid SkyPilot request handle")
-        results = (
-            await self.request(
-                "GET",
-                "/api/status",
-                params={"request_ids": request_id, "all_status": "true"},
-            )
-        ).json()
+        try:
+            results = (
+                await self.request(
+                    "GET",
+                    "/api/status",
+                    params={"request_ids": request_id, "all_status": "true"},
+                )
+            ).json()
+        except ValueError:
+            raise OperationRefused("SkyPilot request status unavailable") from None
+        if results == []:
+            return None
         # Prefix queries may match several requests. Require the exact full ID.
         if (
             not isinstance(results, list)
             or len(results) != 1
+            or not isinstance(results[0], dict)
             or results[0].get("request_id") != request_id
         ):
             raise OperationRefused("SkyPilot request identity unavailable")
         status = results[0].get("status")
-        if status not in {"PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"}:
+        if status not in {
+            "PENDING",
+            "WAITING",
+            "RUNNING",
+            "SUCCEEDED",
+            "FAILED",
+            "CANCELLED",
+        }:
             raise OperationRefused("SkyPilot request status unavailable")
         return status
+
+    async def cluster_requests_absent(self, cluster_name):
+        """Observe complete exact-capacity request absence after a lost handle.
+
+        Recovery must separately prove native cancellation, expired authority and
+        fresh allocation absence. No request ID, completion or cleanup is inferred.
+        """
+        if not isinstance(cluster_name, str) or not re.fullmatch(
+            r"sp-[0-9a-f]{31,32}", cluster_name
+        ):
+            raise OperationRefused("Invalid original capacity name")
+        try:
+            results = (
+                await self.request(
+                    "GET",
+                    "/api/status",
+                    params={"cluster_name": cluster_name, "all_status": "true"},
+                )
+            ).json()
+        except ValueError:
+            raise OperationRefused(
+                "SkyPilot capacity request history unavailable"
+            ) from None
+        if results != []:
+            raise OperationRefused("Original capacity request absence is unconfirmed")
+        return True
 
     async def complete(self, request_id, authorize):
         # /api/get blocks behind the proxy timeout. Poll the pinned status API
         # using the durable handle, rechecking revocation before every read.
-        async with asyncio.timeout(800):
-            while True:
-                await authorize()
-                status = await self.status(request_id)
-                if status not in {"PENDING", "RUNNING"}:
-                    return status == "SUCCEEDED"
-                await asyncio.sleep(5)
+        try:
+            async with asyncio.timeout(800):
+                while True:
+                    await authorize()
+                    status = await self.status(request_id)
+                    if status not in {"PENDING", "WAITING", "RUNNING"}:
+                        return status == "SUCCEEDED"
+                    await asyncio.sleep(5)
+        except TimeoutError:
+            raise OperationRefused("SkyPilot request observation timed out") from None
 
     async def aclose(self):
         await self.client.aclose()

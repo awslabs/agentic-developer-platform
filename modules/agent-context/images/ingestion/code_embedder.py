@@ -21,6 +21,9 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +38,10 @@ EMBEDDING_DIMENSION = 1024
 
 # S3 Vectors PutVectors batch limit.
 _MAX_BATCH_SIZE = 500
+
+# Registered Knowledge search returns the stored excerpt. Embed that same text
+# so a matching fact cannot disappear behind metadata truncation.
+_REGISTERED_CHUNK_CHARS = 500
 
 # Error codes that mean "the vector bucket/index isn't there yet" (#2486 pending).
 _BUCKET_MISSING_CODES = frozenset(
@@ -103,38 +110,126 @@ class LiteLLMEmbeddingClient:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self._transport_retries_left = 8
+        self._retry_lock = threading.Lock()
 
     def embed(self, text: str) -> list[float]:
         """Return the embedding vector for ``text``. Raises on empty input / HTTP error."""
         if not text or not text.strip():
             raise ValueError("Cannot embed empty text")
-        resp = requests.post(
-            f"{self.base_url}/embeddings",
-            json={"model": self.model, "input": text},
-            timeout=self.timeout,
-        )
-        resp.raise_for_status()
-        return resp.json()["data"][0]["embedding"]
+        deadline = time.monotonic() + self.timeout
+        for attempt in range(3):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise requests.Timeout("Embedding request deadline exceeded")
+            attempt_budget = min(self.timeout / 3, remaining)
+            connect_timeout = min(5.0, attempt_budget / 4)
+            try:
+                resp = requests.post(
+                    f"{self.base_url}/embeddings",
+                    json={"model": self.model, "input": text},
+                    timeout=(connect_timeout, attempt_budget - connect_timeout),
+                )
+            except (requests.Timeout, requests.ConnectionError):
+                # Embeddings are deterministic reads. Retry only the same
+                # input after a transport failure, never an HTTP refusal or
+                # malformed response. Bound retries across the whole client.
+                with self._retry_lock:
+                    if attempt == 2 or self._transport_retries_left <= 0 or time.monotonic() >= deadline:
+                        raise
+                    self._transport_retries_left -= 1
+                log.warning("Embedding transport unavailable; retrying the same input (%d/2)", attempt + 1)
+                continue
+            resp.raise_for_status()
+            return resp.json()["data"][0]["embedding"]
+        raise requests.Timeout("Embedding transport retry limit exceeded")
+
+    def embed_many(self, chunks: list[str]):
+        """Bound in-flight requests and preserve chunk order."""
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for start in range(0, len(chunks), 32):
+                yield from pool.map(self.embed, chunks[start:start + 32])
 
 
 def discover_source_files(clone_path: str, max_files: int = 500) -> list[Path]:
-    """Walk the clone and return source files worth embedding (capped).
+    """Select deterministically across directories, excluding source symlinks."""
+    from collections import deque
 
-    Skips vendored/generated directories and non-source extensions. Caps the
-    file count to keep embedding cost bounded per repo (large repos are
-    truncated, matching the code-index builder's 500-file cap).
-    """
+    if max_files <= 0:
+        return []
     clone = Path(clone_path)
-    found: list[Path] = []
-    for root, dirs, files in os.walk(clone):
-        # Prune skip dirs in-place so os.walk doesn't descend into them.
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
-        for fname in files:
-            if Path(fname).suffix.lower() in _SOURCE_EXTENSIONS:
-                found.append(Path(root) / fname)
-                if len(found) >= max_files:
-                    return found
+    queues = []
+    for root, dirs, files in os.walk(clone, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not Path(root, d).is_symlink())
+        candidates = [Path(root, name) for name in sorted(files)
+                      if Path(name).suffix.lower() in _SOURCE_EXTENSIONS
+                      and not Path(root, name).is_symlink()]
+        if candidates:
+            queues.append(deque(candidates))
+    found = []
+    while queues and len(found) < max_files:
+        for queue in queues:
+            found.append(queue.popleft())
+            if len(found) == max_files:
+                break
+        queues = [queue for queue in queues if queue]
     return found
+
+
+def registered_source_chunks(clone_path: str, *, max_chunks: int = 20000, max_files: int = 20000):
+    """Cover files before spending remaining vectors on evenly spaced excerpts.
+
+    The vector allowance bounds provider work independently of repository shape.
+    At most 20,000 files and 4 MiB per file are admitted. Coverage is explicit;
+    excerpted code is never represented as a complete source index.
+    """
+    max_files = max(0, min(max_files, 20000))
+    files = discover_source_files(clone_path, max_files=max_files + 1)
+    omitted = max(0, len(files) - max_files)
+    inventory = []
+
+    def read(path):
+        try:
+            with path.open('rb') as stream:
+                raw = stream.read(4 * 1024 * 1024 + 1)
+            if len(raw) > 4 * 1024 * 1024 or b'\0' in raw:
+                return None
+            return chunk_file_text(raw.decode('utf-8', errors='replace'), _REGISTERED_CHUNK_CHARS)
+        except OSError:
+            return None
+
+    for path in files[:max_files]:
+        chunks = read(path)
+        if chunks is None:
+            omitted += 1
+        elif chunks:
+            inventory.append((path, len(chunks)))
+    # One vector per file first. Further rounds give each file an equal share.
+    quotas = [0] * len(inventory)
+    remaining = max(0, max_chunks)
+    pending = list(range(len(inventory)))
+    while remaining and pending:
+        for index in pending:
+            quotas[index] += 1
+            remaining -= 1
+            if not remaining:
+                break
+        pending = [index for index in pending if quotas[index] < inventory[index][1]]
+    selected = []
+    excerpted = 0
+    for (path, count), quota in zip(inventory, quotas, strict=True):
+        if not quota:
+            omitted += 1
+            continue
+        chunks = read(path)
+        if chunks is None or len(chunks) != count:
+            raise RuntimeError('Source snapshot changed during embedding selection')
+        excerpted += quota < count
+        indices = [0] if quota == 1 else [i * (count - 1) // (quota - 1) for i in range(quota)]
+        selected.extend((path, index, chunks[index]) for index in indices)
+    return selected, {'files': sum(q > 0 for q in quotas), 'excerpted_files': excerpted,
+                      'omitted_files': omitted, 'file_inventory_truncated': len(files) > max_files,
+                      'chunk_limit': max_chunks, 'selection': 'file_coverage_then_even_excerpts_v1'}
 
 
 def chunk_file_text(text: str, max_chunk_chars: int = 4000) -> list[str]:
@@ -307,7 +402,7 @@ def embed_code_repo(
     registry_asset_id: str | None = None,
     ingestion_attempt_id: str | None = None,
     shard_count: int = 4,
-    max_files: int = 500,
+    max_files: int | None = None,
 ) -> dict[str, Any]:
     """Embed a repo's source files into S3 Vectors. Fail-open on a missing bucket.
 
@@ -350,50 +445,56 @@ def embed_code_repo(
         except Exception as exc:
             return {"status": "replace_failed", "error": str(exc), "vectors": 0, "files": 0}
 
-    # Discover + chunk source files.
-    source_files = discover_source_files(clone_path, max_files=max_files)
-    if not source_files:
-        log.info("embed_vectors: no embeddable source files in %s", org_repo)
-        return {"status": "no_source", "vectors": 0, "files": 0, "index": index_name}
-
     clone = Path(clone_path)
-    vectors: list[dict[str, Any]] = []
-    first_embedding: list[float] | None = None
-    embedded_files = 0
-    try:
-        for fpath in source_files:
+    coverage = {}
+    if registry_asset_id:
+        selected, coverage = registered_source_chunks(
+            clone_path, max_files=20000 if max_files is None else max_files
+        )
+    else:
+        selected = []
+        for fpath in discover_source_files(clone_path, max_files=500 if max_files is None else max_files):
             try:
-                text = fpath.read_text(errors="replace")
+                chunks = chunk_file_text(fpath.read_text(errors="replace"))
             except OSError:
                 continue
+            selected.extend((fpath, index, chunk) for index, chunk in enumerate(chunks))
+    if not selected:
+        return {"status": "no_source", "vectors": 0, "files": 0, "index": index_name}
+    log.info("embed_vectors: selected %d chunks; coverage=%s", len(selected), coverage)
+    vectors: list[dict[str, Any]] = []
+    first_embedding: list[float] | None = None
+    embedded_files = len({path for path, _, _ in selected})
+    try:
+        # Concurrency spans file boundaries, so broad one-chunk coverage does
+        # not degrade into serial provider calls. The same four-call bound applies.
+        texts = [chunk for _, _, chunk in selected]
+        embeddings = (embedding_client.embed_many(texts)
+                      if isinstance(embedding_client, LiteLLMEmbeddingClient)
+                      else map(embedding_client.embed, texts))
+        for (fpath, idx, chunk), embedding in zip(selected, embeddings, strict=True):
             rel = str(fpath.relative_to(clone))
-            chunks = chunk_file_text(text)
-            if not chunks:
-                continue
-            embedded_files += 1
-            for idx, chunk in enumerate(chunks):
-                embedding = embedding_client.embed(chunk)
-                if first_embedding is None:
-                    first_embedding = embedding
-                vectors.append(
-                    {
-                        "key": f"{registry_asset_id}:{ingestion_attempt_id}:code:{org_repo}:{rel}:{idx}" if registry_asset_id else f"code:{org_repo}:{rel}:{idx}",
-                        "embedding": embedding,
-                        "metadata": {
-                            **({"visibility": visibility} if registry_asset_id else {}),
-                            **({"tenant_id": tenant_id} if tenant_id else {}),
-                            **({"owner_sub": owner_sub} if owner_sub and registry_asset_id else {}),
-                            **({"product_id": product_id} if product_id else {}),
-                            **({"asset_id": registry_asset_id, "ingestion_attempt_id": ingestion_attempt_id} if registry_asset_id else {}),
-                            "repo": org_repo,
-                            "org_id": org_id,
-                            "source_type": "code",
-                            "file_path": rel,
-                            "chunk_idx": idx,
-                            "chunk_text": chunk[:500],
-                        },
-                    }
-                )
+            if first_embedding is None:
+                first_embedding = embedding
+            vectors.append(
+                {
+                    "key": f"{registry_asset_id}:{ingestion_attempt_id}:code:{org_repo}:{rel}:{idx}" if registry_asset_id else f"code:{org_repo}:{rel}:{idx}",
+                    "embedding": embedding,
+                    "metadata": {
+                        **({"visibility": visibility} if registry_asset_id else {}),
+                        **({"tenant_id": tenant_id} if tenant_id else {}),
+                        **({"owner_sub": owner_sub} if owner_sub and registry_asset_id else {}),
+                        **({"product_id": product_id} if product_id else {}),
+                        **({"asset_id": registry_asset_id, "ingestion_attempt_id": ingestion_attempt_id} if registry_asset_id else {}),
+                        "repo": org_repo,
+                        "org_id": org_id,
+                        "source_type": "code",
+                        "file_path": rel,
+                        "chunk_idx": idx,
+                        "chunk_text": chunk[:500],
+                    },
+                }
+            )
     except Exception as e:  # embedding endpoint error
         log.warning("embed_vectors: embedding failed for %s: %s", org_repo, e)
         return {"status": "embed_failed", "error": str(e), "vectors": 0, "files": 0}
@@ -456,6 +557,7 @@ def embed_code_repo(
         "vectors": len(vectors),
         "files": embedded_files,
         "index": index_name,
+        "coverage": coverage,
     }
 
 
@@ -479,14 +581,16 @@ def embed_registered_documents(
     index = _resolve_vector_index(scope.visibility, "", scope.tenant_id, scope.owner_sub, 4, scope.product_id)
     try:
         writer = vector_writer or S3VectorsCodeWriter(bucket, settings.effective_s3_vectors_region)
-        client = embedding_client or LiteLLMEmbeddingClient(settings.llm_base_url, settings.embed_model)
+        client = embedding_client or LiteLLMEmbeddingClient(
+            settings.llm_base_url, settings.embed_model, timeout=settings.request_timeout
+        )
         # Clear leftovers for this attempt; other attempts are rejected by registry checks.
         writer.clear_asset_vectors(index, registry_asset_id, ingestion_attempt_id)
         vectors = []
         for document in documents:
             source = document["source"]
             source_hash = hashlib.sha256(source.encode()).hexdigest()[:24]
-            for idx, chunk in enumerate(chunk_file_text(document["text"])):
+            for idx, chunk in enumerate(chunk_file_text(document["text"], max_chunk_chars=_REGISTERED_CHUNK_CHARS)):
                 vectors.append({
                     "key": f"{registry_asset_id}:{ingestion_attempt_id}:content:{source_hash}:{idx}",
                     "embedding": client.embed(chunk),

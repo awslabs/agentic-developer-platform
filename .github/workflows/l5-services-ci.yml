@@ -3,9 +3,12 @@ name: L5 Services CI
 on:
   pull_request:
     branches: [main]
-    # Delivery evaluations and repository repairs require this check even when
-    # their implementation changes files outside the optional planning map.
-    # Keep this unprivileged offline check on every PR; it never deploys.
+    # Keep the full offline suite scoped to L5 changes. Other modules use their
+    # own CI; workflow_dispatch remains available for cross-module verification.
+    paths:
+      - 'modules/L5-services/**'
+      - 'docs/l5-services/contracts/**'
+      - '.github/workflows/l5-services-ci.yml'
   workflow_dispatch:
 
 permissions:
@@ -15,10 +18,11 @@ jobs:
   verify:
     name: L5 contract and module tests
     runs-on: arc-runner-org
-    # The nested offline release selector has its own 25-minute bound; leave
-    # room for Terraform setup and the remaining module tests. Under runner
-    # load the old 25-minute job limit cancelled passing suites at 98-99%.
-    timeout-minutes: 40
+    # Terraform/dependency setup takes about ten minutes and the complete
+    # module suite about thirty under runner load. Leave bounded headroom for
+    # completion and cleanup; the 40-minute limit cancelled a fully passing
+    # 5,808-test run during shutdown. Nested selector limits remain unchanged.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6

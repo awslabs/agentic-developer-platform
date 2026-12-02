@@ -207,21 +207,37 @@ async def test_bounded_scan_wraps_and_retries_repaired_receipt(delivery):
     assert await sender.drain_once(limit=1) == (receipt["receipt_id"],)
 
 
-async def test_dispatch_pause_defers_actual_closed_receipt(delivery, monkeypatch):
+@pytest.mark.parametrize(
+    "enabled,setting", [(False, True), (True, False), (False, False)]
+)
+async def test_dispatch_pause_delivers_only_actual_closed_receipt(
+    delivery, monkeypatch, enabled, setting
+):
     from app.adapters import operation_dispatch
 
     sender, domain, shared, receipt = delivery
     dispatcher = operation_dispatch.OperationDispatcher(
-        shared.connect, None, domain_connect=domain.connect, settlement_delivery=sender
+        shared.connect,
+        None,
+        domain_connect=domain.connect,
+        settlement_delivery=sender,
+        enabled=enabled,
     )
-    monkeypatch.setattr(operation_dispatch, "dispatch_enabled", lambda: False)
-    assert await dispatcher.settle_once() == ()
+    monkeypatch.setattr(operation_dispatch, "dispatch_enabled", lambda: setting)
+    before = await snapshot(shared)
+    assert await dispatcher.drain_once() == ()
+    assert await dispatcher.recover_once() == ()
+    assert await dispatcher.settle_once() == (receipt["receipt_id"],)
     async with shared.connect() as connection:
         assert await connection.fetchval(
-            "SELECT delivered_at IS NULL FROM harness_recovery_settlements"
+            "SELECT delivered_at IS NOT NULL FROM harness_recovery_settlements"
         )
-    monkeypatch.setattr(operation_dispatch, "dispatch_enabled", lambda: True)
-    dispatcher.enabled = False
+    async with domain.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM operation_settlement_receipts"
+            )
+            == 1
+        )
+    assert await snapshot(shared) == before
     assert await dispatcher.settle_once() == ()
-    dispatcher.enabled = True
-    assert await dispatcher.settle_once() == (receipt["receipt_id"],)

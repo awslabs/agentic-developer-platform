@@ -45,7 +45,7 @@ async def test_finops_result_source_rights_fail_closed_after_revocation(monkeypa
         assert project_id == "project-example"
         return set()
 
-    async def connections(db, actor):
+    async def connections(db, actor, *, product_id=None):
         return [({"provider": "aws", "connection_ref": {"id": connection_id}}, object()) for connection_id in visible_connections]
 
     monkeypatch.setattr(l5_integration, "permitted_source_refs", permitted_sources)

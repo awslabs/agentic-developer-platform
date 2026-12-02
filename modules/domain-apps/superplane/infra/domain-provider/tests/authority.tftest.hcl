@@ -78,7 +78,7 @@ run "active_policy" {
   assert {
     condition = (
       jsonencode(local.execution_policy.Statement[53]) == jsonencode({
-        Effect    = "Allow", Action = ["eks:DescribeAccessEntry"]
+        Effect    = "Allow", Action = ["eks:DescribeAccessEntry", "eks:ListAssociatedAccessPolicies"]
         Resource  = "${local.eks_prefix}:access-entry/${local.workspace_name}/*"
         Condition = { StringEquals = local.operation }
       }) &&
@@ -97,11 +97,27 @@ run "active_policy" {
     })
     error_message = "EKS must read only its exact existing nodegroup service role, without account-wide IAM mutation."
   }
+  assert {
+    condition = (
+      jsonencode(local.execution_policy.Statement[54]) == jsonencode({
+        Effect = "Allow", Action = ["iam:SimulatePrincipalPolicy"], Resource = local.child_roles[1]
+      }) &&
+      jsonencode(local.execution_policy.Statement[55]) == jsonencode({
+        Effect = "Allow", Action = ["iam:GetRole"], Resource = "arn:aws:iam::111122223333:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS"
+      }) &&
+      contains(local.execution_policy.Statement[7].Action, "eks:ListIdentityProviderConfigs") &&
+      local.execution_policy.Statement[7].Resource == local.cluster_arn &&
+      contains(local.policy_shard_indexes["state-validation"], 54) &&
+      contains(local.policy_shard_indexes["lifecycle"], 55)
+    )
+    error_message = "Node negative simulation and verified service identity need exact read resources, preserving actor-only mutation authority."
+  }
+
 }
 run "closed_partition_covers_every_statement_once" {
   command = plan
   assert {
-    condition     = sort([for index in flatten(values(local.policy_shard_indexes)) : tostring(index)]) == sort([for index in range(54) : tostring(index)])
+    condition     = sort([for index in flatten(values(local.policy_shard_indexes)) : tostring(index)]) == sort([for index in range(56) : tostring(index)])
     error_message = "The exact four shards must partition every intended statement with no omission or duplicate."
   }
 }
@@ -161,7 +177,7 @@ run "workspace_and_management_regions_are_independent" {
     error_message = "State locks must stay in their configured region."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && length(local.execution_policy.Statement) == 55 && jsonencode(local.execution_policy.Statement[54].Action) == jsonencode(["ec2:DescribeNatGateways"]) && local.execution_policy.Statement[54].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
+    condition     = jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && length(local.execution_policy.Statement) == 57 && jsonencode(local.execution_policy.Statement[56].Action) == jsonencode(["ec2:DescribeNatGateways"]) && local.execution_policy.Statement[56].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
     error_message = "Only NAT observation may read the management region."
   }
   assert {

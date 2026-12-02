@@ -27,14 +27,15 @@ describe('activation configuration handoff', () => {
     render(<DevOpsServiceTab productId="product" projectId="project" tenantId="tenant" />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Change setup' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Change setup' }));
-    await screen.findByRole('button', { name: 'Confirm reviewed activation' });
     await userEvent.click(screen.getByText('Advanced configuration', { selector: 'summary' }));
     const accounts = screen.getByLabelText('Accounts and workload references (JSON array)');
     const policy = screen.getByLabelText('Project access policy reference (revisioned JSON)');
     fireEvent.change(accounts, { target: { value: '[{"unsaved":"account draft"}]' } });
     fireEvent.change(policy, { target: { value: '{"unsaved":"policy draft"}' } });
     fireEvent.change(screen.getByLabelText('AWS Region'), { target: { value: 'us-west-2' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Close Edit DevOps setup' }));
     await userEvent.click(screen.getByRole('button', { name: 'Confirm reviewed activation' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Change setup' }));
     expect(accounts).toHaveValue('[{"unsaved":"account draft"}]');
     expect(policy).toHaveValue('{"unsaved":"policy draft"}');
     expect(screen.getByLabelText('AWS Region')).toHaveValue('us-west-2');

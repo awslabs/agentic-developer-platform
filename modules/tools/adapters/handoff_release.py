@@ -67,7 +67,10 @@ def connector_configuration(value):
         and settings is not None
         and settings.read_schemas is not None
         and settings.legacy_identity_workload is not None
-        and (not settings.write_enabled or settings.reconciler_role_arn is not None)
+        and (
+            not settings.write_enabled
+            or all((settings.reconciler_role_arn, settings.reconciler_key_arn, settings.reconcile_url))
+        )
     )
     return configuration
 
@@ -241,16 +244,16 @@ class Backend:
             integration = document["paths"].get(path)
             mode = expected["routes"][connector]["backend"]
             if mode == "disabled":
-                require(integration is None and connector == "atlassian")
-            else:
+                require(connector == "atlassian")
+            if mode != "disabled" or integration is not None:
                 require(type(integration) is dict and set(integration) == {"post"})
                 method = integration["post"]
                 route = method["x-amazon-apigateway-integration"]
                 uri = urlsplit(route["uri"])
                 require(
                     uri.scheme == "http"
-                    and uri.hostname == self.selectors[mode + "_host"]
-                    and uri.path == path
+                    and uri.hostname == self.selectors[("legacy" if mode == "disabled" else mode) + "_host"]
+                    and uri.path == ("/internal/v1/tools/disabled/mcp" if mode == "disabled" else path)
                     and not uri.username
                     and not uri.password
                     and not uri.query

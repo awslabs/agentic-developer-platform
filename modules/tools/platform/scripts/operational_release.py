@@ -26,6 +26,7 @@ from .target_metadata import target_revision
 
 MODE = "operational"
 SCOPE = "ordinary_user_behavior_only"
+CATALOGUE_RESPONSE_BYTES = 1024 * 1024
 
 
 def refuse():
@@ -99,8 +100,13 @@ class Session:
         headers = {"Authorization": "Bearer " + self.token}
         if gateway_url:
             headers["X-Adp-Expected-Gateway-Sha256"] = hashlib.sha256(gateway_url.encode()).hexdigest()
+        # Public tool schemas can exceed the native operation-response bound.
+        # Only ordinary catalogue reads get this larger, still bounded read.
+        bounds = {"max_response": CATALOGUE_RESPONSE_BYTES} if (
+            method == "GET" and path in {"/api/agent/tools", "/api/agent/tools?live=true"}
+        ) else {}
         return request_json(self.opener, self.config["gateway_origin"] + path, headers,
-                            method=method, payload=payload)
+                            method=method, payload=payload, **bounds)
 
     def identity(self):
         me = self.request("GET", "/api/auth/me")

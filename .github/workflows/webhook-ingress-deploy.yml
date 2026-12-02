@@ -319,6 +319,15 @@ jobs:
             --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
             --terraform-vars "${RUNNER_TEMP}/deployed-worker.tfvars.json"
 
+      - name: Retain installed Task and probe settings
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          TASK_INPUTS="$RUNNER_TEMP/webhook-task-inputs.tfvars.json"
+          terraform show -json | python3 ../../../../platform/scripts/internal_task_inputs.py --module webhook-ingress > "$TASK_INPUTS"
+          echo "ADP_TASK_INPUTS=$TASK_INPUTS" >> "$GITHUB_ENV"
+
       - name: Terraform Apply
         working-directory: ${{ env.TF_WORKING_DIR }}
         env:
@@ -330,7 +339,7 @@ jobs:
           # arguments produced by the guard above, and is empty in the common
           # case where no rollout was requested.
           # shellcheck disable=SC2086
-          bash ../scripts/terraform-webhook.sh apply -var-file="${RUNNER_TEMP}/deployed-worker.tfvars.json" ${AUTHORITY_VARS} -input=false -auto-approve
+          bash ../scripts/terraform-webhook.sh apply -var-file="${RUNNER_TEMP}/deployed-worker.tfvars.json" -var-file="$ADP_TASK_INPUTS" ${AUTHORITY_VARS} -input=false -auto-approve
 
       - name: Summary
         if: always()

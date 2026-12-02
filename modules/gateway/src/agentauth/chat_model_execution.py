@@ -362,6 +362,7 @@ class ChatModelExecution:
                 request_id=accounting_id,
                 agent_run_id=crew_identity.run_id if crew_identity is not None else launch.run_id,
                 pricing_decision=decision,
+                reservation_usage_known=True,
                 provider_request_id=result["provider_request_id"],
                 bedrock_account_id=target.account_id,
                 destination_region=target.region or get_settings().aws_region,

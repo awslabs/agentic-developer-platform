@@ -88,7 +88,7 @@ def gateway_context():
         if not gateway_url.startswith("https://") and not gateway_url.startswith("http://127.0.0.1:"):
             raise ToolError("Invalid configured gateway URL")
         url = gateway_url + ("" if gateway_url.endswith("/api") else "/api")
-        token_command = [os.path.join(os.path.dirname(__file__), "adp"), "token"]
+        token_command = ["bash", os.path.join(os.path.dirname(__file__), "adp"), "token"]
         try:
             token = subprocess.run(token_command, capture_output=True, text=True, check=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError) as exc:
@@ -168,6 +168,7 @@ LOCAL_TOOLS = [{**tool, "inputSchema": {**tool["inputSchema"], "additionalProper
 
 TOOL_ARGUMENTS = {
     "websearch___search": ({"query"}, set()),
+    "websearch___answer": ({"query"}, {"filters", "userLocation"}),
     "code_interpreter___start": (set(), {"ttl_seconds"}),
     "code_interpreter___execute": ({"execution_ref", "session_id", "code", "language"}, set()),
     "code_interpreter___result": ({"execution_ref", "session_id", "provider_id"}, set()),
@@ -197,6 +198,8 @@ def validate_arguments(tool, arguments):
             valid = type(value) is int and 1 <= value <= 900
         elif name == "seconds":
             valid = type(value) is int
+        elif tool == "websearch___answer" and name in {"filters", "userLocation"}:
+            valid = value is None or isinstance(value, dict)
         else:
             valid = isinstance(value, str) and bool(value)
         if not valid:
@@ -295,10 +298,12 @@ def operation_result(receipt, request_id):
     return {"content": [{"type": "text", "text": json.dumps(result, sort_keys=True)}], "isError": not succeeded}
 
 
-def submit_operation(record, *, recover=False):
+def submit_operation(record, *, recover=False, explicit_retry=False):
     if record["tool"] in native_handoff.PRIVATE_TOOLS:
         return private_operation(record, action="status" if recover else "submit")
-    if recover and record.get("status") == "rejected":
+    retry_rejected = (recover and explicit_retry and record.get("status") == "rejected"
+                      and not record.get("execution_id"))
+    if recover and record.get("status") == "rejected" and not retry_rejected:
         return operation_result({"status": "rejected", "message": "Original operation was rejected before dispatch"},
                                 record["request_id"])
     try:
@@ -314,8 +319,13 @@ def submit_operation(record, *, recover=False):
                 "Original login, deployment or run binding is missing or changed; restore it before recovery. "
                 "Do not submit this operation under a new ID."}, record["request_id"])
         wire_request_id = bound_request_id(record, binding)
-        if not recover:
+        if not recover or retry_rejected:
             record["binding"] = binding
+            if retry_rejected:
+                # Fence uncertainty before sending. The original ID/input still
+                # pass the facade's normal admission and idempotency checks.
+                record["status"] = "unknown"
+                record["rejected_retry_count"] = record.get("rejected_retry_count", 0) + 1
             store_operation(record)
         if reading_receipt:
             execution_id = str(UUID(record["execution_id"]))
@@ -324,7 +334,7 @@ def submit_operation(record, *, recover=False):
                 f"/agent/tools/executions/{execution_id}/operations/{wire_request_id}?{query}", context=context
             )
         else:
-            receipt = gateway_request("/agent/tools/operations/recover" if recover else "/agent/tools/call", {
+            receipt = gateway_request("/agent/tools/operations/recover" if recover and not retry_rejected else "/agent/tools/call", {
                 "tool": record["tool"], "arguments": record["arguments"],
                 "execution_id": record.get("execution_id"), "request_id": wire_request_id,
                 **({"ttl_seconds": record["ttl_seconds"]} if "ttl_seconds" in record else {}),
@@ -333,7 +343,7 @@ def submit_operation(record, *, recover=False):
             raise ToolError("Gateway returned an invalid operation receipt")
     except ToolError as exc:
         # A failed read cannot prove that the uncertain original never dispatched.
-        status = ("rejected" if not recover and isinstance(exc, GatewayHTTPError)
+        status = ("rejected" if (not recover or retry_rejected) and isinstance(exc, GatewayHTTPError)
                   and exc.status in {400, 403, 404, 409, 422} else "unknown")
         record["status"] = status
         store_operation(record)
@@ -601,6 +611,12 @@ def handle(message):
         security_tools = [tool for tool in security_listing["tools"]
                           if isinstance(tool, dict) and isinstance(tool.get("name"), str)
                           and tool["name"].startswith("l5___")]
+        # MCP outputSchema is optional. The full versioned response contracts
+        # remain on direct L5 discovery; repeating them for every eager CLI tool
+        # exhausts the catalogue budget as operations are added. Keep all tool
+        # inputs/annotations and forward structured results without projection.
+        security_tools = [{key: value for key, value in tool.items() if key != "outputSchema"}
+                          for tool in security_tools]
         try:
             listing = gateway_request("/agent/tools")
         except GatewayHTTPError as error:
@@ -656,7 +672,7 @@ def handle(message):
                                         record["request_id"])
             if record["tool"] == "l5___submit_run":
                 return l5_run_operation(record)
-            return submit_operation(record, recover=True)
+            return submit_operation(record, recover=True, explicit_retry="tool" in arguments)
         if tool in {"adp___operation_status", "adp___artifact_read", "adp___execution_close"}:
             return lifecycle_call(tool, arguments)
         validate_arguments(tool, arguments)

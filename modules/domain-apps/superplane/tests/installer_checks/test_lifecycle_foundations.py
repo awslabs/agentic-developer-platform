@@ -549,3 +549,43 @@ def test_recovery_observation_projects_only_exact_api_role(setup):
         env["lifecycle_observation"]["regions"] = regions
         with pytest.raises(Refusal):
             validate(env)
+
+
+def test_source_installer_validates_without_sibling_pythonpath(setup):
+    import subprocess
+    import sys
+
+    env, _ = setup
+    program = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from installation.runtime_approval import decode_json
+from installation.lifecycle_foundations import validate
+original = list(sys.path)
+validate(json.load(sys.stdin))
+assert sys.path == original
+assert Path(sys.modules['superplane_contracts'].__file__).resolve().is_relative_to(
+    Path(sys.argv[1]) / 'contracts/superplane_contracts')
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", program, str(owner.MODULE)],
+        input=json.dumps(env),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_lifecycle_validation_refuses_foreign_contract_package(setup, monkeypatch):
+    import sys
+
+    env, _ = setup
+    monkeypatch.setitem(
+        sys.modules,
+        "superplane_contracts",
+        SimpleNamespace(__file__="/foreign/checkout/superplane_contracts/__init__.py"),
+    )
+    with pytest.raises(Refusal):
+        owner.validate(env)

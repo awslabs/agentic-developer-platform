@@ -108,12 +108,20 @@ run "wildcard_authority_rejected" {
 
 run "dedicated_gateway_pins_connector_and_target_restrictions" {
   command = plan
+  override_resource {
+    target          = aws_bedrockagentcore_gateway.websearch[0]
+    override_during = plan
+    values = {
+      gateway_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/fictional-search"
+    }
+  }
   variables {
     enabled                   = true
     websearch_create_gateway  = true
     websearch_enabled         = true
     websearch_target_includes = ["source.example"]
     websearch_target_excludes = ["blocked.example"]
+    webanswer_target_includes = ["docs.example"]
     image_uri                 = "123456789012.dkr.ecr.us-east-1.amazonaws.com/shared-tools@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     rest_api_id               = "abc123"
     api_execution_arn         = "arn:aws:execute-api:us-east-1:123456789012:abc123"
@@ -131,6 +139,18 @@ run "dedicated_gateway_pins_connector_and_target_restrictions" {
   assert {
     condition     = jsondecode(aws_bedrockagentcore_gateway_target.websearch[0].target_configuration[0].mcp[0].connector[0].configuration[0].parameter_values).domainFilter.include == ["source.example"] && jsondecode(aws_bedrockagentcore_gateway_target.websearch[0].target_configuration[0].mcp[0].connector[0].configuration[0].parameter_values).domainFilter.exclude == ["blocked.example"]
     error_message = "Target-level filters remain in place independently of Task filters."
+  }
+  assert {
+    condition     = aws_bedrockagentcore_gateway_target.webanswer[0].target_configuration[0].mcp[0].connector[0].source[0].connector_id == "web-answer" && aws_bedrockagentcore_gateway_target.webanswer[0].target_configuration[0].mcp[0].connector[0].source[0].version == "1.1.0"
+    error_message = "Web Answer must reuse the backend gateway and pin the connector version."
+  }
+  assert {
+    condition     = jsondecode(aws_bedrockagentcore_gateway_target.webanswer[0].target_configuration[0].mcp[0].connector[0].configuration[0].parameter_values).domainFilter.include == ["docs.example"]
+    error_message = "Web Answer administrator restrictions must reach the managed connector."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.websearch_connector[0].policy).Statement[2].Action == "bedrock-agentcore:InvokeWebAnswer" && jsondecode(aws_iam_role_policy.websearch_connector[0].policy).Statement[2].Resource == "arn:aws:bedrock-agentcore:us-east-1:aws:tool/web-answer.v1"
+    error_message = "Web Answer must have only its documented scoped provider permission."
   }
 }
 

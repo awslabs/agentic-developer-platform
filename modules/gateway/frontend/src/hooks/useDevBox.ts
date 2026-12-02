@@ -7,7 +7,7 @@
  * the admission-only owner API in `modules/gateway/src/cloud_desktop/routes.py`:
  *
  *   GET  /cloud-desktops                      owned boxes (contract_version 1)
- *   GET  /cloud-desktops/policy               { admission_allowed, reason }
+ *   GET  /cloud-desktops/policy               { admission_allowed, reason, reason_detail? }
  *   GET  /cloud-desktops/crew-template        { template } (403 when EC2 Crew is not permitted)
  *   POST /cloud-desktops/ensure               { template, profile } + Idempotency-Key → EnsureResponse
  *   GET  /cloud-desktops/{id}                 desktop read (status/observed/desired, lease, generation, crew_bootstrap)
@@ -44,6 +44,17 @@ export type DevBoxCost = {
   by_kind?: { snapshot?: { known_cost_usd: string; storage_gb: number | null; rate_usd_per_gb_hour: string | null } };
 };
 
+export type CrewCheckpointHealth = {
+  state: 'disabled' | 'healthy' | 'failing' | 'stale' | 'never' | 'unknown' | string;
+  last_verified_at: string | null;
+  verified_at?: string | null;
+  archive_size: number | null;
+  last_attempt_at: string | null;
+  last_attempt_outcome: 'verified' | 'unchanged' | 'failed' | 'skipped' | null | string;
+  consecutive_failures: number;
+  refusal_reason: string | null;
+};
+
 export type DevBox = {
   desktop_id: string;
   name?: string | null;
@@ -55,6 +66,10 @@ export type DevBox = {
   desired_state?: string;
   machine_generation: number;
   lease_expires_at?: string | null;
+  lease_mode?: 'fixed' | 'inactivity';
+  inactivity_shutdown_at?: string | null;
+  lease_renewal_state?: 'pending' | 'refused' | null;
+  lease_renewal_reason?: string | null;
   /** "image" (baked AMI) or "user-data" (installed at first boot) — #8055. */
   crew_bootstrap?: 'image' | 'user-data' | string;
   /** Controller-verified Crew readiness when the desktop read carries it (#8056). */
@@ -63,6 +78,12 @@ export type DevBox = {
   crew_bootstrap_receipt?: { status?: string; profile_revision?: string; error?: string | null } | null;
   /** Controller-named reason the running host refuses readiness (`host_refused:<Class>`), else null (#8223). */
   host_readiness_refusal?: string | null;
+  /**
+   * Whether this box's Crew home is still being backed up. A refused capture never blocks a stop
+   * (fail-open), so this is the owner's only signal that their recovery point has gone stale: the
+   * owner's box refused every capture for five days and told nobody.
+   */
+  crew_checkpoint?: CrewCheckpointHealth | null;
   /**
    * Where this generation's host stands with the browser and the controller (#8223 simplification):
    * `none` — no device approved yet, the browser enrolls once; `pending_enrollment` — approval awaiting
@@ -81,7 +102,18 @@ export type DevBoxOperation = {
   error_class?: string | null;
 };
 
-export type DevBoxPolicy = { contract_version: number; admission_allowed: boolean; reason: string | null };
+/**
+ * `reason` is always a display string (unchanged contract). A structured capacity refusal (e.g.
+ * storage vs running-time, each carrying its tripped value/limit/breakdown) rides along
+ * additively under `reason_detail` for a UI that wants to act on it instead of just showing text;
+ * existing callers that only read `reason` need no changes.
+ */
+export type DevBoxPolicy = {
+  contract_version: number;
+  admission_allowed: boolean;
+  reason: string | null;
+  reason_detail?: { code: string; message: string; scope: 'org' | 'deployment'; [key: string]: unknown } | null;
+};
 
 export type DevBoxResource = {
   resource_id: string;
@@ -218,6 +250,26 @@ export function hostReadinessSentence(box: Pick<DevBox, 'host_readiness_refusal'
     return `Crew was never installed on this machine (${reason}); Replace the box.`;
   }
   return `Crew could not start on this host (${reason}); the controller retries automatically. If it persists, Replace the box.`;
+}
+
+/**
+ * What to tell the owner about their Crew home backups, or null when there is nothing to say.
+ * Advisory: the box still starts, stops and runs while its captures fail.
+ */
+export function checkpointHealthSentence(health: CrewCheckpointHealth | null | undefined): string | null {
+  if (!health) return null;
+  if (health.state === 'disabled') return 'Context backups are disabled for this deployment. Your Crew home is not being backed up.';
+  if (health.state === 'failing') {
+    const reason = health.refusal_reason ? ` The box said: ${health.refusal_reason}.` : '';
+    const since = health.last_verified_at ? `, so your newest backup is the one from ${new Date(health.last_verified_at).toLocaleString()}`
+      : ', and you have no verified backup at all';
+    return `The last ${health.consecutive_failures === 1 ? 'backup' : `${health.consecutive_failures} backups`} of your Crew home failed${since}.${reason}`;
+  }
+  if (health.state === 'stale' && health.last_verified_at) {
+    return `Your Crew home has not been backed up since ${new Date(health.last_verified_at).toLocaleString()}, although the box is running.`;
+  }
+  if (health.state === 'never') return 'Your Crew home has never been backed up on this box.';
+  return null;
 }
 
 export function crewTargetError(error: unknown): Exclude<CrewTargetState, 'unknown' | 'ready'> | null {

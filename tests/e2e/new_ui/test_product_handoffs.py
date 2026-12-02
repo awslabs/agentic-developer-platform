@@ -1,5 +1,7 @@
 """Browser/CLI observation of the same administrator handoff operation."""
 
+import re
+
 from tests.e2e.new_ui.product_navigation import open_product_section, product_session_status
 from tests.e2e.cli_uplift.product_handoffs import finish_admin_handoff, start_admin_handoff
 
@@ -41,22 +43,53 @@ def browser_repository_recovery(page, provider, base_url, fixture, session_id, p
     """Confirm through the served UI, lose its reply, then reconcile that key."""
     from tests.e2e.cli_uplift.product_handoffs import recover_repository
 
+    def record(stage, value):
+        recorder = fixture.get("record_repository")
+        if recorder is not None:
+            recorder(stage, value)
+
+    def load_sources(control):
+        with page.expect_response(lambda response: response.request.method == "GET"
+                                  and response.url.split("?", 1)[0].endswith("/sources"), timeout=30_000) as captured:
+            control.click(timeout=30_000)
+        if captured.value.status != 200:
+            raise AssertionError("Browser could not load the authorized repository connection")
+
     def preview_action(expected):
         navigate()
         open_product_section(page, "Connections & people")
-        source = fixture["source_label"] + " · " + fixture["source_provider"]
-        page.get_by_role("button", name="Inspect " + source).click()
-        page.get_by_label("New repository name").fill(expected["name"])
-        page.get_by_label("Visibility").select_option(value=expected["visibility"])
-        template = "repository: " + fixture["template_name"]
+        page.get_by_text("Checking authorized connections…", exact=True).wait_for(state="hidden", timeout=30_000)
+        source = page.get_by_role("button", name="Browse " + fixture["source_label"], exact=True)
+        for _ in range(10):
+            if source.count():
+                break
+            more = page.get_by_role("button", name="More connections", exact=True)
+            if not more.count():
+                break
+            load_sources(more)
+        load_sources(source)
+        panel = page.get_by_label("Source coverage", exact=True)
+        search = panel.get_by_role("searchbox", name=re.compile(r"^Search (loaded )?sources$"))
+        search.fill(fixture["template_name"])
+        template = panel.get_by_role("group", name="repository: " + fixture["template_name"], exact=True)
+        for _ in range(20):
+            if template.count():
+                break
+            more = panel.get_by_role("button", name="More resources", exact=True)
+            if not more.count():
+                break
+            load_sources(more)
+        template.get_by_text("Create a repository from this template", exact=True).click()
+        template.get_by_label("New repository name").fill(expected["name"])
+        template.get_by_label("Visibility").select_option(value=expected["visibility"])
         with page.expect_response(lambda response: response.request.method == "POST"
                                   and response.url.endswith("/repository-plans"), timeout=30_000) as captured:
-            page.get_by_text(template).locator("..").get_by_role(
-                "button", name="Preview creation from this template").click()
+            template.get_by_role("button", name="Preview repository", exact=True).click()
         response = captured.value
         if response.status not in (200, 201) or response.request.post_data_json != {"repository_plan": expected}:
             raise AssertionError("Browser did not preview the owned repository plan")
         preview = response.json()
+        record("preview", {"preview": preview, "key": response.request.headers.get("idempotency-key")})
         displayed = page.get_by_label("Repository creation preview").inner_text()
         if any(value not in displayed for value in (expected["name"], expected["visibility"],
                   expected["template_ref"]["record_id"], expected["protections_ref"]["record_revision"])):
@@ -73,11 +106,13 @@ def browser_repository_recovery(page, provider, base_url, fixture, session_id, p
                 route.abort("failed")
                 raise AssertionError("Browser attempted a different repository plan")
             observed["key"] = route.request.headers.get("idempotency-key")
+            record("confirmation_requested", {"request": expected, "key": observed["key"]})
             response = route.fetch(timeout=30_000)
             if response.status not in (200, 202):
                 route.fulfill(response=response)
                 raise AssertionError(f"Browser confirmation returned {response.status}")
             observed["response"] = response.json()
+            record("confirmation_observed", observed["response"])
             route.abort("failed")
 
         page.route("**" + path, lose_reply)

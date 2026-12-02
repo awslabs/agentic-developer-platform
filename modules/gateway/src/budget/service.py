@@ -70,6 +70,8 @@ class BudgetService(IBudgetService):
 
     async def create_budget(self, request: BudgetCreateRequest, org_id: str) -> BudgetResponse:
         """Create a new budget configuration."""
+        if request.entity_type == EntityType.NATIVE_SERVICE:
+            raise ValidationError("Native allowances require dedicated service budget authoring")
         async with self._get_session() as session:
             await lock_policy_mutation(
                 session,
@@ -147,6 +149,8 @@ class BudgetService(IBudgetService):
             budget = result.scalar_one_or_none()
             if not budget:
                 return None
+            if budget.entity_type == EntityType.NATIVE_SERVICE.value:
+                raise ValidationError("Native allowances require dedicated service budget authoring")
             await lock_policy_mutation(
                 session,
                 tenant_id=org_id,
@@ -182,6 +186,8 @@ class BudgetService(IBudgetService):
             budget = result.scalar_one_or_none()
             if not budget:
                 return False
+            if budget.entity_type == EntityType.NATIVE_SERVICE.value:
+                raise ValidationError("Native allowances require dedicated service budget authoring")
             await lock_policy_mutation(
                 session,
                 tenant_id=org_id,
@@ -688,6 +694,7 @@ class BudgetService(IBudgetService):
                     and_(
                         BudgetConfig.org_id == org_id,
                         BudgetConfig.period_type.in_(CALENDAR_PERIOD_TYPES),
+                        BudgetConfig.entity_type != "native_service",
                     )
                 )
             )

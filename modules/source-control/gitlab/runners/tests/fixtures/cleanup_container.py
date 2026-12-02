@@ -2,7 +2,7 @@ import json,os,subprocess,sys
 from pathlib import Path
 mode=sys.argv[1]
 Path("/fixture-scrub.sh").write_text(SCRUB_SOURCE)
-paths=['/root/.aws/credentials','/root/.docker/config.json','/home/ec2-user/.aws/credentials','/home/ec2-user/.docker/config.json','/var/lib/amazon/ssm/identity','/var/log/amazon/ssm/output','/root/.ssh/authorized_keys','/home/ec2-user/.ssh/authorized_keys','/etc/ssh/ssh_host_rsa_key','/etc/machine-id','/var/lib/dbus/machine-id']
+paths=['/root/.aws/credentials','/root/.docker/config.json','/home/ec2-user/.aws/credentials','/home/ec2-user/.docker/config.json','/var/lib/amazon/ssm/identity','/var/log/amazon/ssm/output','/etc/amazon/ssm/amazon-ssm-agent.json','/root/.ssh/authorized_keys','/home/ec2-user/.ssh/authorized_keys','/etc/ssh/ssh_host_rsa_key','/etc/machine-id','/var/lib/dbus/machine-id']
 for name in paths:
  p=Path(name);p.parent.mkdir(parents=True,exist_ok=True);p.write_text('synthetic-fixture')
 if mode!='no_marker':Path('/run/adp-gitlab-image-builder').touch()

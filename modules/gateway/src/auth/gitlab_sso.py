@@ -43,7 +43,7 @@ _JWT_LIFETIME_SECONDS = 60  # 1 minute validity
 
 def _get_environment() -> str:
     """Return the current ADP environment name (default: 'dev')."""
-    return os.environ.get("BG_ENVIRONMENT", "dev")
+    return os.environ.get("BG_ENVIRONMENT") or os.environ.get("ENVIRONMENT", "dev")
 
 
 def _get_region() -> str:
@@ -205,24 +205,29 @@ async def gitlab_cli_authorize(current_user: TokenContext = Depends(get_current_
     key = await asyncio.to_thread(_load_signing_key)
     if not key:
         return JSONResponse({"detail": {"code": "gitlab_unavailable"}}, status_code=503)
+    assertion = mint_cli_assertion(identity["id"], current_user.org_id, key)
+    return JSONResponse(
+        {"gitlab_url": url, "subject": identity["id"], "assertion": assertion},
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+def mint_cli_assertion(subject: str, tenant_id: str, key: bytes) -> str:
+    """Mint only after the caller has checked current managed-home membership."""
     now = int(time.time())
-    assertion = jwt.encode(
+    return jwt.encode(
         {
             "iss": f"urn:adp:gateway:{_get_environment()}",
             "aud": f"adp-gitlab-cli-{_get_environment()}",
             "purpose": "cli_oauth_bootstrap",
-            "sub": identity["id"],
-            "tenant_id": current_user.org_id,
+            "sub": subject,
+            "tenant_id": tenant_id,
             "iat": now,
             "exp": now + 60,
             "jti": str(uuid.uuid4()),
         },
         key,
         algorithm="RS256",
-    )
-    return JSONResponse(
-        {"gitlab_url": url, "subject": identity["id"], "assertion": assertion},
-        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
     )
 
 

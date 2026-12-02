@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -11,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 from sqlalchemy import select
 
 from src.agentauth.github_provider import ProviderConflictError, ProviderUnavailableError
@@ -35,6 +36,7 @@ from .merge_evidence import (
     GitHubEvidenceSource,
     GitHubMergeObserver,
     evaluate_required_checks,
+    evaluate_review_requirements,
     observe_merge_eligibility,
 )
 from .merge_provider import MergeProvider
@@ -45,10 +47,12 @@ from .models import (
     OrchestrationDecision,
     OrchestrationFlow,
     OrchestrationNode,
+    OrchestrationPullRequestBinding,
     OrchestrationWorkClaim,
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
-from .review_cycle import CycleBlockedError, block
+from .repository_connection import artifact_fields, artifact_scope
+from .review_cycle import DELIVERY_REQUEST_KIND, CycleBlockedError, block
 from .state import ActorKind, NodeState, transition
 
 logger = logging.getLogger(__name__)
@@ -135,6 +139,8 @@ class MergeReceipt(BaseModel):
     pr_number: int = Field(gt=0)
     provider_repository_id: int = Field(gt=0)
     provider_pr_node_id: str = Field(min_length=1, max_length=255)
+    provider: Literal["github", "gitlab"] = "github"
+    provider_instance: str = "https://github.com"
     reviewed_head_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     reviewed_base_sha: str | None = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     merge_sha: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -148,8 +154,19 @@ class MergeReceipt(BaseModel):
     observed_at: datetime
     adopted: bool
 
+    @model_serializer(mode="wrap")
+    def legacy_shape(self, handler):
+        value = handler(self)
+        if self.provider == "github":
+            value.pop("provider", None)
+            value.pop("provider_instance", None)
+        return value
+
     @model_validator(mode="after")
     def chronological(self):
+        from .repository_connection import validate_provider_scope
+
+        validate_provider_scope(self.provider, self.provider_instance)
         if any(moment.tzinfo is None for moment in (self.eligibility_observed_at, self.merged_at, self.observed_at)):
             raise ValueError("merge receipt timestamps must be timezone-aware")
         if self.verification_kind == "post_merge_verification":
@@ -290,6 +307,39 @@ class MergeServices:
         )
         return result, review
 
+    async def replaced_review_assignment(self, session, context, node, binding, run_id):
+        """An attributed replacement needs its own review, retaining the old ledger."""
+        from .review_cycle import DISPATCH_KIND
+        from .review_cycle_dispatch import continuation_run_id
+
+        if context.execution.pending_action_key or binding.registered_by_kind != "human" or not binding.recovery_reason:
+            return False
+        dispatch = await session.scalar(
+            select(OrchestrationAction)
+            .where(
+                OrchestrationAction.org_id == node.org_id,
+                OrchestrationAction.execution_id == context.execution.id,
+                OrchestrationAction.kind == DISPATCH_KIND,
+            )
+            .order_by(OrchestrationAction.created_at.desc(), OrchestrationAction.id.desc())
+            .limit(1)
+        )
+        if dispatch is None or dispatch.status != "succeeded" or continuation_run_id(dispatch.operation_key) != run_id:
+            return False
+        previous_id = (dispatch.detail or {}).get("binding_id")
+        if not previous_id or previous_id == binding.id:
+            return False
+        previous = await session.get(OrchestrationPullRequestBinding, previous_id)
+        if (
+            previous is None
+            or (previous.org_id, previous.flow_id, previous.node_id, previous.attempt) != (node.org_id, node.flow_id, node.id, node.attempts)
+            or previous.state != "superseded"
+            or not previous.superseded_reason
+        ):
+            return False
+        raw = await (await self.authority_for(context)).protected(node.org_id, run_id)
+        return bool(raw and raw.get("status") == {"S": "completed"} and raw.get("terminal_outcome") == {"S": "complete"})
+
     async def completed_elsewhere(self, session, context, node, binding, run_id, state):
         """Reconcile delivered code using current review/check evidence, without a merge effect.
 
@@ -298,15 +348,97 @@ class MergeServices:
         """
         before = (binding.id, binding.revision, binding.head_sha, run_id)
         review = await self.review(session, context, node, binding, run_id, state)
-        token = await self.provider.token(binding, evidence=True)
-        evidence = await GitHubEvidenceSource().bound_pull_request(
-            org_id=node.org_id,
-            installation_id=binding.installation_id,
-            repo=binding.repo,
-            pr_number=binding.pr_number,
-            read_token=token,
-            client=self.provider.client,
-        )
+        from .reviewer_ci_receipt import accepted
+
+        saved = await accepted(session, context=context, binding=binding, run_id=run_id, review=review, state=state)
+        if saved is not None:
+            # The provider's identity-bound merge read and the recorded review
+            # still have to agree. CI was resolved and checked before merging;
+            # do not rediscover workflows against a later target-branch tip.
+            if not state.merged or state.head_sha != binding.head_sha:
+                raise CycleBlockedError("merged_pr_identity_changed")
+            _, current, current_run = await self.state(session, context)
+            if before != (current.id, current.revision, current.head_sha, current_run):
+                raise CycleBlockedError("merged_pr_binding_changed")
+            now = datetime.now(UTC)
+            verification = {
+                "verification_kind": "post_merge_verification",
+                "observed_at": now.isoformat(),
+                "head_sha": state.head_sha,
+                "merge_sha": state.merge_sha,
+                "merged_at": state.merged_at,
+                "checks_state": "SATISFIED" if saved["checks"] else "NOT_REQUIRED",
+                "check_requirements": saved["check_requirements"],
+                "checks": saved["checks"],
+                "check_sources": saved["check_sources"],
+                "review_ref": review.artifact_ref,
+                "pre_merge_ci": {key: value for key, value in saved.items() if key not in {"checks", "check_requirements", "check_sources"}},
+            }
+            serialized = encode(verification)
+            if len(serialized.encode()) > 65536:
+                raise CycleBlockedError("merge_evidence_bound_exceeded")
+            key = OperationIdentity.from_context(context, "observe_existing_merge", binding.id, str(binding.revision), state.merge_sha).key
+            receipt = MergeReceipt(
+                **asdict(context.identity),
+                execution_id=context.execution.id,
+                flow_id=context.execution.flow_id,
+                repo=binding.repo,
+                pr_number=binding.pr_number,
+                provider_repository_id=binding.provider_repository_id,
+                provider_pr_node_id=binding.provider_pr_node_id,
+                **artifact_fields(binding),
+                reviewed_head_sha=state.head_sha,
+                reviewed_base_sha=None,
+                merge_sha=state.merge_sha,
+                review_ref=review.artifact_ref,
+                operation_key=key,
+                method="external",
+                verification_kind="post_merge_verification",
+                eligibility_digest=hashlib.sha256(serialized.encode()).hexdigest(),
+                eligibility_observed_at=now,
+                merged_at=datetime.fromisoformat(state.merged_at.replace("Z", "+00:00")),
+                observed_at=now,
+                adopted=True,
+            )
+            return receipt, verification
+        gitlab = artifact_scope(binding)[0] == "gitlab"
+        if gitlab:
+            from .gitlab_merge import observe_gitlab
+
+            observation, evidence = await observe_gitlab(binding, client=self.provider.client)
+        else:
+            try:
+                token = await self.provider.token(binding, evidence=True, actions=True)
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
+                    raise
+                token = await self.provider.token(binding, evidence=True)
+            async with AsyncExitStack() as stack:
+                client = self.provider.client or await stack.enter_async_context(
+                    httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False)
+                )
+                # Independent provider reads must share the observation window.
+                # Sequential review-history and CI discovery could consume the
+                # runner's entire deadline and restart forever without a verdict.
+                # TaskGroup also cancels the sibling if either read fails.
+                try:
+                    async with asyncio.TaskGroup() as reads:
+                        evidence_task = reads.create_task(
+                            GitHubEvidenceSource().bound_pull_request(
+                                org_id=node.org_id,
+                                installation_id=binding.installation_id,
+                                repo=binding.repo,
+                                pr_number=binding.pr_number,
+                                read_token=token,
+                                client=client,
+                            )
+                        )
+                        observation_task = reads.create_task(GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(binding))
+                except ExceptionGroup as failures:
+                    # Preserve the provider error contract consumed by the
+                    # runner/recovery surface after sibling cancellation.
+                    raise failures.exceptions[0] from None
+                evidence, observation = evidence_task.result(), observation_task.result()
         if (
             evidence is None
             or not evidence.merged
@@ -321,9 +453,6 @@ class MergeServices:
         # The reviewer and merge controller use repository requirements to
         # select applicable checks. A merged PR must use that same policy:
         # GitHub's aggregate is null when no checks apply, not SUCCESS.
-        async with AsyncExitStack() as stack:
-            client = self.provider.client or await stack.enter_async_context(httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False))
-            observation = await GitHubMergeObserver(client, token, lambda: datetime.now(UTC)).observe(binding)
         if not observation.merged or observation.head_sha != evidence.head_sha or observation.merge_commit_sha != evidence.merge_commit_sha:
             raise CycleBlockedError("merged_pr_identity_changed")
         if len(observation.requirements.checks) > 100 or len(observation.checks) > 200 or len(observation.sources) > 64:
@@ -339,7 +468,13 @@ class MergeServices:
                     "Merged; waiting for the merged head's required checks to finish before recording delivery: " + ", ".join(running)[:500]
                 )
             raise CycleBlockedError("merged_pr_checks_not_successful")
-        if not evidence.review_approved and not app_snapshot_withdrawn(evidence, review):
+        engine_review = gitlab and review.is_complete_review and not review.publication_blockers and review.reviewed_head_sha == evidence.head_sha
+        if not gitlab and review.result.publication.outcome.value == "engine-recorded" and evaluate_review_requirements(observation):
+            # The App comment authenticates the ADP run, not a GitHub user's
+            # approval. Post-merge adoption must enforce the same native review
+            # requirements even when GraphQL returns no aggregate decision.
+            raise CycleBlockedError("merged_pr_review_not_approved")
+        if not engine_review and not evidence.review_approved and not app_snapshot_withdrawn(evidence, review):
             raise CycleBlockedError("merged_pr_review_not_approved")
         _, current, current_run = await self.state(session, context)
         if before != (current.id, current.revision, current.head_sha, current_run):
@@ -377,6 +512,7 @@ class MergeServices:
             pr_number=binding.pr_number,
             provider_repository_id=binding.provider_repository_id,
             provider_pr_node_id=binding.provider_pr_node_id,
+            **artifact_fields(binding),
             reviewed_head_sha=state.head_sha,
             reviewed_base_sha=None,
             merge_sha=state.merge_sha,
@@ -494,6 +630,7 @@ class MergeServices:
             pr_number=binding.pr_number,
             provider_repository_id=binding.provider_repository_id,
             provider_pr_node_id=binding.provider_pr_node_id,
+            **artifact_fields(binding),
             reviewed_head_sha=state.head_sha,
             reviewed_base_sha=data["base_sha"],
             merge_sha=state.merge_sha,
@@ -575,7 +712,7 @@ class MergeServices:
                 if result.get("merged") is True and result.get("sha"):
                     return EffectResult(
                         EffectOutcome.SUCCEEDED,
-                        receipt_ref=f"github/merge-response/{result['sha']}",
+                        receipt_ref=f"{artifact_scope(binding)[0]}/merge-response/{result['sha']}",
                         detail="Merge response received; verify provider state before code completion.",
                     )
                 return EffectResult(EffectOutcome.UNCERTAIN, detail="Merge response did not establish the result.")
@@ -680,6 +817,10 @@ class MergeController:
                 if latest is None or latest.detail.get("method") != "queue":
                     raise CycleBlockedError("merge_queue_admission_unattributed")
                 return MergeObservation(ObservationKind.WAITING, detail="Admitted to the merge queue; awaiting the actual merge.")
+            if await self.services.replaced_review_assignment(session, context, node, binding, run):
+                return MergeObservation(
+                    ObservationKind.FAILED, snapshot={"return_to_review": True}, detail="Replacement pull request requires its own review."
+                )
             if latest is not None and (latest.detail or {}).get("observation") == "merge_conflict":
                 return MergeObservation(ObservationKind.READY, snapshot={"repair_conflict": latest.operation_key})
             eligibility, review = await self.services.eligibility(session, context, node, binding, run, state)
@@ -717,7 +858,15 @@ class MergeController:
             if reviewer_finished_without_merge:
                 return MergeObservation(
                     ObservationKind.FAILED,
-                    snapshot={"return_to_review": True},
+                    snapshot={
+                        "return_to_review": True,
+                        "delivery_retry": {
+                            "binding_id": binding.id,
+                            "binding_revision": binding.revision,
+                            "head_sha": binding.head_sha,
+                            "reviewer_run_id": run,
+                        },
+                    },
                     detail="Reviewer-owned delivery ended without a merge on an eligible pull request; another delivery pass is required.",
                 )
             snapshot = self.services.snapshot(binding, state, eligibility, review, len(rows) + 1)
@@ -766,7 +915,39 @@ class MergeController:
                 progress_note="Code merged; deployment and evaluation remain separate requirements.",
             )
         if data.get("return_to_review"):
-            return HandlerDecision(DecisionKind.ADVANCE, phase=ExecutionPhase.AWAITING_REVIEW, progress_note="Head changed; obtaining fresh review.")
+            settle_retry = None
+            if retry := data.get("delivery_retry"):
+
+                async def settle_retry(session, current):
+                    key = OperationIdentity.from_context(
+                        current,
+                        DELIVERY_REQUEST_KIND,
+                        retry["binding_id"],
+                        str(retry["binding_revision"]),
+                        retry["head_sha"],
+                        retry["reviewer_run_id"],
+                    ).key
+                    prepared = await prepare_action(session, identity=current.identity, intent=ActionIntent(key, DELIVERY_REQUEST_KIND, detail=retry))
+                    if prepared.kind is not OutcomeKind.APPLIED:
+                        raise CycleBlockedError("review_delivery_handoff_changed")
+                    recorded = await record_observation(
+                        session,
+                        identity=current.identity,
+                        observation=Observation(
+                            key, ObservedOutcome.SUCCEEDED, receipt_ref="review-delivery/" + hashlib.sha256(key.encode()).hexdigest()
+                        ),
+                    )
+                    if recorded.kind is not OutcomeKind.APPLIED:
+                        raise CycleBlockedError("review_delivery_handoff_changed")
+
+            return HandlerDecision(
+                DecisionKind.ADVANCE,
+                phase=ExecutionPhase.AWAITING_REVIEW,
+                settlement=settle_retry,
+                progress_note="Reviewer finished without merging; requesting another delivery pass."
+                if retry
+                else "Review target changed; obtaining fresh review.",
+            )
         if data.get("repair_conflict"):
 
             async def settle(session, current):

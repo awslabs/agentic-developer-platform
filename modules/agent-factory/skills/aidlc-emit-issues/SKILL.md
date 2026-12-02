@@ -7,10 +7,15 @@ description: >-
   Delivery loop
   generation is a two-stage protocol: Step 7 composes loop drafts as branch
   artifacts (invoked in Run A after delivery-planning approval); Step 8
-  materializes the issues from approved drafts (invoked in Run B after
-  loop-proposal approval). Orchestrators, evaluations, and defect protocol are
-  created only after human review of the proposed wave structure.
+  hands off to native engine execution (invoked in Run B after loop-proposal
+  approval). Coordinator issues require an explicitly reviewed coordination
+  policy and engine acceptance.
 ---
+
+When the protected repository provider is GitLab, use
+[the hosted GitLab contract](references/gitlab.md). The GitLab host owns durable
+stages, native issue publication and final draft registration. The GitHub `gh`
+procedure below applies only to GitHub runs.
 
 # aidlc-emit-issues
 
@@ -18,16 +23,18 @@ After AIDLC's delivery-planning gate is approved, this skill transforms the
 committed inception artifacts into an executable GitHub backlog: one EPIC issue
 per intent, one child issue per AIDLC unit, linked as native GitHub sub-issues.
 Delivery loop generation is split across two runs via the `loop-proposal` gate:
-Run A composes loop drafts as branch artifacts for review; Run B materializes
-the issues from approved drafts.
+Run A composes loop drafts as branch artifacts for review and worker finalization
+registers the inert engine draft. Run B follows the execution mode below: the
+default is native engine handoff; coordinator materialization is conditional.
 
 ## When this skill runs
 
 This skill is invoked by the `@agent-aidlc` persona in two contexts:
 - **Run A** (delivery-planning gate approved): Steps 1–7 — create EPIC + story
   children, compose delivery-loop drafts, commit, gate.
-- **Run B** (loop-proposal gate approved): Step 8 — materialize loop issues
-  from approved drafts, Step 9 — post completion summary.
+- **Run B** (loop-proposal gate approved): Step 8 — check execution mode and
+  hand off to the engine, Step 9 — post completion summary. Materialize
+  coordinator issues only for an explicitly approved coordination policy.
 
 Do NOT invoke it manually during earlier inception phases.
 
@@ -56,6 +63,33 @@ Read all inception artifacts listed above. Build a mental model of:
 - The units (boundaries, stories per unit, components per unit)
 - The dependency order (which units block which)
 - The per-unit test strategy (test files, coverage targets, CI checks)
+
+#### Repository destinations (before publishing any issue)
+
+The launch repository is the planning repository; implementation stories may live
+in other repositories. Read the Product context and its verified source bindings,
+then record a destination for every unit in the delivery plan: repository full
+name, numeric repository ID, installation ID, and the reason that component owns
+the change. Default from the Product's component/repository mappings and inspected
+code. Ask only about genuinely ambiguous ownership or missing access. Split work
+across repositories into separate story nodes with explicit dependency edges.
+
+For hosted runs, set `PLANNING_REPO="$TARGET_REPO"`. Before Step 5, check the
+planning repository and EVERY selected story repository against `TARGET_REPOS`
+(falling back to `TARGET_REPO` when the list is absent), and read each using
+`gh api "repos/<owner>/<repo>"`. Verify its numeric ID, full name, and that issues
+are enabled and the repository is not archived. Use broker permission evidence
+where available; read access alone does not prove issue-write permission. If a
+write is refused, report the exact target and missing permission before continuing.
+If any target is unavailable, stop before publishing and name the missing Product
+source binding or GitHub App repository access. Never redirect its stories into
+the planning repository. One installation token cannot span installations.
+
+Keep plans, the epic, orchestrators and evaluations in `PLANNING_REPO`; set
+`STORY_REPO` separately for each unit from the reviewed destination map. Persist
+each created issue's repository, numeric issue ID, number and URL in the emission
+mapping. On retries, verify and reuse that qualified mapping. A bare issue number
+or a title match in a different repository is never an issue identity.
 
 ### Step 2: Compose the EPIC issue body
 
@@ -179,6 +213,7 @@ Write the reviewed epic body to `/tmp/aidlc-epic.md` before executing.
 
 ```bash
 EPIC_NUMBER=$(gh issue create \
+  --repo "$PLANNING_REPO" \
   --title "[EPIC] <intent-summary>" \
   --body-file /tmp/aidlc-epic.md --label "epic" | grep -oP '\d+$')
 ```
@@ -193,18 +228,19 @@ For each unit, in delivery-plan dependency order, write its composed body to
 ```bash
 # Create the child issue
 CHILD_URL=$(gh issue create \
+  --repo "$STORY_REPO" \
   --title "<unit-name>: <one-line summary>" \
   --body-file /tmp/aidlc-child.md)
 
 CHILD_NUMBER=$(echo "$CHILD_URL" | grep -oP '\d+$')
 
 # Get the child's node ID for sub-issue linking
-CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/$CHILD_NUMBER" --jq '.node_id')
+CHILD_ID=$(gh api "repos/$STORY_REPO/issues/$CHILD_NUMBER" --jq '.node_id')
 
 # Link as native sub-issue of the EPIC
 gh api graphql -f query='
   mutation {
-    addSubIssue(input: {issueId: "'$(gh api "repos/{owner}/{repo}/issues/$EPIC_NUMBER" --jq '.node_id')'", subIssueId: "'"$CHILD_ID"'"}) {
+    addSubIssue(input: {issueId: "'$(gh api "repos/$PLANNING_REPO/issues/$EPIC_NUMBER" --jq '.node_id')'", subIssueId: "'"$CHILD_ID"'"}) {
       issue { number }
       subIssue { number }
     }
@@ -216,7 +252,9 @@ gh api graphql -f query='
 shown above. Create children in dependency order so the EPIC's sub-issue list
 reflects the implementation sequence.
 
-After linking each child, verify the native parent from GitHub. Update the epic's
+After linking each child, read its parent from `repos/$STORY_REPO/issues/$CHILD_NUMBER/parent`
+and verify BOTH the epic number and the planning repository's `repository_url`.
+Use full issue URLs in cross-repository references and dependency tables. Update the epic's
 child index and EC references with actual child URLs and stable AC keys. Record
 the source-artifact-to-issue mapping at the emitted revision. Incomplete links or
 unresolved mappings remain explicit blockers; do not claim complete emission.
@@ -270,13 +308,14 @@ Record the wave assignment in a `wave-map.md` file:
 
 | Wave ref | Display name | Description | Story Issues | Depends on |
 |----------|--------------|-------------|--------------|------------|
-| wave-1 | Contracts and design | Freeze the contracts and verify the baseline. | #<s1>, #<s2> | — |
-| wave-2 | API and persistence | Build durable storage and APIs; qualify authorization and storage. | #<s3>, #<s4> | wave-1 |
+| wave-1 | Contracts and design | Freeze the contracts and verify the baseline. | <story-1-url>, <story-2-url> | — |
+| wave-2 | API and persistence | Build durable storage and APIs; qualify authorization and storage. | <story-3-url>, <story-4-url> | wave-1 |
 | ... | ... | ... | ... | ... |
 
 **Account ID**: <12-digit>
 **Credential label**: <adp-cred label>
-**EPIC**: #<epic-number>
+**Planning repository**: <owner/planning-repo>
+**EPIC**: <epic-url>
 ```
 
 Commit to: `aidlc/spaces/issue-<N>/construction/loop-proposal/wave-map.md`
@@ -432,7 +471,7 @@ step emits the same wave structure in the form the **orchestration engine** read
 so that on approval the plan can be executed by machine instead of hand-tracked
 (issue #4528).
 
-Emit exactly one file:
+Emit exactly one machine proposal file:
 
 `aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json`
 
@@ -441,17 +480,47 @@ parse it back out of `wave-map.md`. The markdown is a rendering for humans; this
 file is the machine form of the same decision, and both come from the wave
 assignment you already hold.
 
+Before writing nodes, read `modules/agent-factory/skills/_shared/prerequisites.md`
+(or `/app/skills/_shared/prerequisites.md` in a hosted worker). Extract prerequisites
+from the story and repository facts during the existing planning stage. Preserve
+`executor`, `required_inputs`, `criteria`, `evidence_expectations` and
+`operational_release_binding` directly on each applicable node. Use full node
+addresses for future build producers; do not require their future receipts now.
+Read the shared Product profile and Project bindings first; use compatible saved
+defaults from `adp-flow-context` in a hosted worker. Set local `authoring-facts.json`
+fields `product_profile`, `product_id` and `project_id` from the verified context.
+Exclude that full context file from git using `.git/info/exclude`; commit the
+resolved proposal and only the selected-default provenance needed for review.
+Use the verified repository identities. Refresh this read before emission and
+on retries; a user CLI session is not required.
+Use compatible saved defaults before asking the owner. Save the verified inputs described in the guide
+to `authoring-facts.json` beside the proposal. Use named candidate environments
+for any unresolved choice, not questions asking the owner to re-enter saved IDs.
+Operations need explicit executors and named inputs. Deployment needs the complete
+workflow, environment, revision/release and evidence contract in that guide.
+A human readiness gate is separate from these mechanical requirements. Resolve
+missing facts or split independent code from blocked live work before submitting
+the proposal; do not invent credentials or treat a structural preview as a live
+readiness check.
+
+The story in the example below is development work. Set the operations contract
+explicitly for operational work; do not copy the developer executor into it.
+
 **Shape** (the `LoopProposal` contract, defined in
 `modules/gateway/src/orchestration/proposal.py` — that module is authoritative):
 
 ```json
 {
-  "flow_slug": "<kebab-case slug for this delivery loop, e.g. aidlc-delivery-loop-<N>>",
+  "flow_slug": "aidlc-gh-<verified planning repository numeric ID>-issue-<N>",
   "title": "<the intent's title>",
   "org_id": "",
   "product_id": "<Product id from the intent's verified Product reference>",
+  "project_id": "<ADP Project id from the verified run context>",
   "spec_revision": "issue-<N>-r1",
   "intent_ref": "<N>",
+  "origin_ref": {"provider": "github", "repository": "<owner>/<repository>",
+                 "repository_id": 12345, "installation_id": 67890,
+                 "issue_number": 1},
   "description": "<the intent issue's plain-terms opening, one or two sentences, <=500 chars>",
   "design_history": {
     "scope": "<auto | poc | workshop — the scope this loop actually ran under>",
@@ -475,6 +544,8 @@ assignment you already hold.
   "nodes": [
     {"address": "<flow_slug>/epic-<EPIC>/wave-<K>/<node-ref>",
      "kind": "story", "title": "<story title>", "issue_ref": "<story issue number>",
+     "executor": {"schema_version": 1, "kind": "agent", "role": "develop", "persona": "agent-codex-developer"},
+     "required_inputs": [],
      "repository_identity": "<owner>/<repository>",
      "provider_repository_id": 12345,
      "repository_connection": {"provider": "github", "installation_id": 67890}},
@@ -504,12 +575,31 @@ Load the shared template at `modules/agent-factory/skills/_shared/policy.default
 Copy it into `proposed_execution_policy` and replace placeholders with verified
 facts. Set its `org_id` from the run's resolved `ADP_TENANT_ID` (unlike the
 proposal's blank `org_id`, the worker does not stamp the nested policy). Set
-`repository_ids` to the verified repository identity and calculate `expires_at`
+`repository_ids` to all verified story target repository identities and calculate `expires_at`
 as the current UTC time plus 14 days. Enumerate **all** eval node addresses in
 `evaluation_acceptance` and set each to `human`; an omitted entry silently
 defaults to human in the engine, but is not a complete authored policy. Stop if
 the tenant or repository is unavailable; do not fabricate either. This policy
 proposes bounds for human review; it does not authorize execution.
+
+Use `adp-flow-context`'s current `project_budget` when proposing spend: for a
+capped Project, the plan's spend limit must not exceed `available_usd`. Stop
+emission if accounting is unavailable or no positive capped headroom remains.
+An uncapped Project is still metered; propose a finite, scope-appropriate plan
+limit and label that distinction in the gate. The template's value is not
+evidence of available budget.
+
+Populate `origin_ref` from the verified launch repository, numeric repository ID,
+installation and actual intent issue number (the numbers above are examples).
+This qualified reference distinguishes this intent from the same issue number
+in other repositories. Keep it stable on retries; never infer it from the slug.
+
+For a NEW GitHub intent, derive `flow_slug` from that same verified origin:
+`aidlc-gh-<repository_id>-issue-<issue_number>`. Flow slugs are tenant-wide;
+`aidlc-delivery-loop-1` collides when two repositories both have issue #1,
+even within the same Product. Use the qualified slug in every node address,
+edge endpoint and evaluation-policy key. Existing registered flows keep their
+existing slug; do not rename them to adopt this convention.
 
 Bind the flow to the intent's existing **Product id**, or to the Product
 selected in the interview; a Project reference is not a Product id. For every
@@ -533,22 +623,49 @@ path uses its preflight repository and installation facts instead. A PAT-backed 
 does not export `GH_APP_INSTALLATION_ID`: stop and request a verified installation
 binding rather than silently producing an unbound Product plan. Never infer a
 Product, repository id, or installation id from the issue number or examples.
-The policy's `repository_ids` must contain the bound repository identity.
+The policy's `repository_ids` must contain the planning repository and every
+bound story repository. Keep `origin_ref` in the planning repository and put each
+story's own identity on its node. GitHub token visibility does not grant engine
+dispatch permission: the accepted graph and policy still govern every target.
 
-Before committing, run `python3 modules/agent-factory/skills/_shared/check_proposal.py
-aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json` (use the staged
-`/app/skills/_shared/` path in a hosted worker). A missing policy or omitted eval
-address is a failure even when the engine's structural validator accepts it.
+Validate using the command bundled into every hosted worker. It loads the shared
+Product defaults and prerequisite checker, then calls the authenticated Gateway
+preview for the current authoritative schema. It requires no ADP source checkout
+in the target repository and never registers, accepts or dispatches a flow.
 
-When preview access is available, POST the authored document to
-`/orchestration/flows/drafts/preview` with its *top-level* `org_id` set in the
-request body to the resolved tenant (leave the committed artifact blank). Save
-the JSON response to `preview.json` and run the same check with
-`--preview preview.json`. If the preview fails, `would_register` is not true,
-`proposed_execution_policy` is absent, or `execution_is_unbounded` is not
-explicitly false, STOP: correct the document and re-preview before committing.
-Do not treat a successful structural validator or a missing preview response
-as evidence that the proposal is bounded.
+```bash
+adp-flow-validate --authored --write-defaults \
+  aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
+```
+
+Read the existing `authoring-facts.json` companion described above. The command
+uses it automatically and writes `prerequisite-defaults.json`. Review the applied
+values and named unresolved choices; resolve only missing decisions. Include the
+selected defaults and their provenance in the existing gate review, then commit
+the proposal and appropriate companion artifacts. Keep private environment
+identities out of public repositories. The command exits nonzero on unresolved
+choices, policy suggestions, missing prerequisites, a refused preview or an
+unreachable Gateway. A local check alone is not a successful validation.
+
+The worker repeats defaults, prerequisites and live schema preview at registration.
+It will not silently modify a committed proposal: any unsaved defaults require
+running the command above, reviewing and committing before retrying. After the
+loop-proposal gate has been approved, changed authorizing content must go through
+the existing review/amendment path; do not use default resolution to alter it.
+
+A successful validation is an inert plan preview, not live deployment readiness.
+Registration is complete only when the Gateway returns the flow ID, version and
+the same plan hash as the preview. On a transient transport error, the worker
+retries the identical document a bounded number of times. On refusal or exhausted
+retries it reports flow creation as incomplete and retains the branch. Resume
+that proposal and existing issues; do not create replacements or change its slug.
+An HTTP 409 explicitly identifying a DIFFERENT origin already using the slug is
+not a transport retry. Preserve that other flow. Report the identity collision
+at the existing authoring gate. Only after the operator confirms this intent has
+never registered and reviews the identity correction, change this unregistered
+proposal to its repository-qualified slug, update every address reference,
+revalidate and re-gate. Reuse its already published issues. Never apply this
+exception to a registered intent or to an ambiguous registration outcome.
 
 **Epic description:** For every epic in a new plan, emit one `epic_metadata`
 entry keyed by its stable `epic_ref`. Write the title and description yourself
@@ -621,24 +738,21 @@ retained waves, add it for new waves and remove it for deleted waves.
      cannot establish it, record the stage as `open` or leave it out rather than
      inventing a time.
 
-**Validate before committing** — the same rules the engine enforces, run locally:
+**Validate before committing** — bundled prerequisite checks plus the current Gateway schema:
 
 ```bash
-python3 .github/scripts/validate_loop_proposal.py --authored \
+adp-flow-validate --authored \
   aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
 ```
 
-`--authored` is required here and says "the tenant is not resolved yet", which is
-correct for the file you just wrote: rule 1 above mandates a blank `org_id`, and
-without the flag the validator rejects the document on that field alone. **If you
-see a complaint about `org_id`, add the flag — do not fill in a tenant id to make
-the validator happy.** Inventing one is the single worst edit you can make to this
-file: the engine compares the declared tenant against the one it resolved for the
-run, so a guessed value converts a working registration into a hard 422.
+`--authored` documents that the top-level tenant is unresolved. The bundled
+validator stamps the resolved run tenant only in the preview request, leaving the
+committed artifact blank. The nested policy must still name that same tenant.
+Never invent a tenant to get past a validation error.
 
 Exit 0 means the document is acceptable. **A non-zero exit is a lint failure: fix
 the document and re-run — do not commit a proposal that fails validation.** The
-check is advisory (nothing forces you to run it), which is exactly why you must.
+worker also enforces this preflight before registering a new flow.
 
 Commit this file alongside the Step 7a–7c drafts. Reference example (a valid
 two-wave document): `aidlc/spaces/issue-4120/construction/loop-proposal/example-proposal.json`.
@@ -646,9 +760,10 @@ two-wave document): `aidlc/spaces/issue-4120/construction/loop-proposal/example-
 **What happens after you commit it:** the worker's finish path finds this file,
 fills in `org_id`, and POSTs it to the gateway, which stores it as an **inert
 draft** — visible in the graph UI, executing nothing. The run's closing comment
-links the flow and names the one command a human types to make it live. If the file
-is absent, registration is silently skipped and the loop stays markdown-only, so
-omitting it is a silent regression rather than a visible error.
+links the flow and names the one command a human types to make it live. If
+final-stage state or delivery-loop drafts exist but `proposal.json` is absent,
+the worker reports flow creation as incomplete. Earlier inception stages do not
+require a proposal.
 
 Whatever you put in `description` and `design_history` is what an operator reads on
 the flows list before deciding whether to accept the plan — the description as the
@@ -802,9 +917,13 @@ not a patch, under every rule in Step 7e including the blank `org_id` (rule 1) a
 the four-segment addresses (rule 2). Validate it with the same command:
 
 ```bash
-python3 .github/scripts/validate_loop_proposal.py --authored \
+adp-flow-validate --authored --amendment \
   "$ADP_AMENDMENT_OUTPUT_PATH"
 ```
+
+`--amendment` checks the replacement schema without applying new-flow defaults or
+rewriting an existing policy. It does not validate commissioning or authorize an
+amendment; the amendment registration endpoint still enforces those checks.
 
 `flow_slug` MUST equal the amended flow's existing slug. The engine refuses an
 amendment whose slug names a different flow — an address is a node's identity, and
@@ -877,10 +996,41 @@ accepts the draft. Name the draft id and base version the engine reports back, s
 what the amendment does to the plan's human stops, and say plainly that it is
 waiting for the human to accept.
 
-### Step 8: Materialize delivery loop (on loop-proposal approval)
+### Step 8: Hand off the reviewed delivery loop (on loop-proposal approval)
 
-This step runs ONLY after the `loop-proposal` gate is approved (Run B). It
-creates the actual GitHub issues from the committed drafts.
+This step runs ONLY after the `loop-proposal` gate is approved (Run B).
+
+#### Execution mode (check before materialization or dispatch)
+
+**Native engine execution is the default.** The shared schema-v1 policy permits
+development, review, repair and merge; it does not authorize a coordinator. The
+engine owns per-node dispatch after a human accepts the registered plan. For a
+proposal without an explicit `coordinate` action and schema-v3 `coordination`
+scope:
+
+1. Preserve the reviewed proposal, story links and dependency edges. Do not
+   create orchestrator issues, call `bind-wave`, or dispatch with `adp-trigger`.
+   Evaluation instructions remain in the reviewed artifacts and eval nodes;
+   human evaluation acceptance stays in the policy.
+2. Refer to the worker's registration receipt for the flow ID, version, plan hash
+   and human acceptance command. If no successful receipt exists, report
+   registration as incomplete; let worker finalization retry the same proposal.
+   Do not create a replacement flow or claim registration from validation alone.
+3. Explain that `@agent-aidlc approve` reviews authoring artifacts; it does not
+   accept the engine's plan. The human uses the receipt's acceptance command or
+   the supported flow gate interface to accept the exact plan. Never issue that
+   command as AI-DLC. Quote it in a fenced block to avoid triggering a mention.
+4. Post Step 9's summary and EXIT. Report zero materialized orchestrators and
+   evaluations when none exist; link the evaluation artifacts and native eval
+   nodes instead. Do not infer dispatch or worker startup from acceptance.
+
+The remaining materialization procedure applies ONLY when the reviewed plan
+explicitly requests a coordinator, uses policy schema v3, allows `coordinate`,
+and supplies a bounded `coordination` scope. Verify the engine plan has actually
+been accepted and the wave assignments are authorized before binding or kickoff.
+A GitHub authoring approval is not evidence of engine acceptance. If these
+preconditions are missing, report the hold; never add coordination authority to
+an already reviewed policy to make a dispatch succeed.
 
 #### Pre-materialization lint
 
@@ -894,7 +1044,7 @@ rules failed on which drafts.
 Re-validate it with its own checker instead, and refuse on a non-zero exit:
 
 ```bash
-python3 .github/scripts/validate_loop_proposal.py --authored \
+adp-flow-validate --authored \
   aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
 ```
 
@@ -921,11 +1071,12 @@ tail -n +2 "$DRAFT" | sed '/./,$!d' > "$BODY_FILE"
 
 # Check for existing issue with this title before creating (any state)
 EXISTING=$(gh issue list --search "in:title \"$TITLE\"" --state all \
-  --repo {owner}/{repo} --json number --jq '.[0].number // empty')
+  --repo "$PLANNING_REPO" --json number --jq '.[0].number // empty')
 if [ -n "$EXISTING" ]; then
   echo "Skipping: \"$TITLE\" already exists as #$EXISTING"
 else
   EVAL_URL=$(gh issue create \
+    --repo "$PLANNING_REPO" \
     --title "$TITLE" \
     --label "evaluation" \
     --body-file "$BODY_FILE")
@@ -940,14 +1091,14 @@ fi
 3. Link ALL as native sub-issues of the EPIC
 4. When `ADP_AGENT_AUTHORITY_ENABLED=true`, bind EACH wave's materialized
    issues to the approved engine graph before kickoff:
-   `adp-trigger bind-wave --repo <OWNER/REPO> --epic epic-<EPIC_NUMBER> --wave wave-<K> --orchestrator <ORCH_NUMBER> --evaluation <EVAL_NUMBER>`.
+   `adp-trigger bind-wave --repo "$PLANNING_REPO" --epic epic-<EPIC_NUMBER> --wave wave-<K> --orchestrator <ORCH_NUMBER> --evaluation <EVAL_NUMBER>`.
    Use the exact epic/wave addresses from the accepted proposal. The gateway
    verifies the existing human approval and native parent links. A refusal means
    execution must wait for the missing approved assignment; issue creation or
    a GitHub comment cannot substitute for engine approval. Identical binding
    retries are safe. This command does not launch a run.
 5. Kick off execution LAST: dispatch the **wave-1 ORCHESTRATOR issue** via
-   `adp-trigger --persona operations --issue <WAVE_1_ORCH_NUMBER> --reason "kick off delivery loop"`.
+   `adp-trigger --repo "$PLANNING_REPO" --persona operations --issue <WAVE_1_ORCH_NUMBER> --reason "kick off delivery loop"`.
    Do NOT post an `@agent-operations` comment — a bot-authored mention does not
    reliably dispatch and breaks correlation lineage. `adp-trigger` stamps lineage
    at ingress so the entire loop stays under the originating chain.
@@ -975,6 +1126,7 @@ BODY_FILE=$(mktemp)
 tail -n +2 "$DRAFT" | sed '/./,$!d' | sed "s/#\[EVAL_WAVE_<K>\]/#${EVAL_NUMBER}/g" > "$BODY_FILE"
 
 ORCH_URL=$(gh issue create \
+  --repo "$PLANNING_REPO" \
   --title "$TITLE" \
   --label "orchestrator" \
   --body-file "$BODY_FILE")

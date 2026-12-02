@@ -25,26 +25,33 @@ OLD, NEW = (PREFIX + 'sha256:' + c * 64 for c in ('a', 'b'))
 def document(target, image=OLD):
     kind, name, path, container = target
     spec = {'template': {'spec': {'containers': [{'name': container, 'image': image, 'env': [{'name': 'KEEP', 'value': 'yes'}]}]}}}
-    return {'kind': 'ScaledJob' if kind == 'scaledjob' else 'CronJob', 'metadata': {'resourceVersion': '7'},
+    return {'kind': 'ScaledJob' if kind == 'scaledjob' else 'CronJob', 'metadata': {'uid': name + '-uid', 'resourceVersion': '7'},
             'spec': {'jobTargetRef': spec} if kind == 'scaledjob' else {'schedule': '0 0 * * *', 'jobTemplate': {'spec': spec}}}
 
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
+    monkeypatch.delenv('INGESTION_EXPECTED_IMAGES', raising=False)
     for key, value in {'INGESTION_IMAGE': NEW, 'INGESTION_EXPECTED_IMAGE': OLD, 'ECR_REGISTRY': PREFIX.split('/')[0],
                        'ENVIRONMENT': 'dev', 'AWS_REGION': 'us-east-1', 'TRIGGER_SOURCE_SHA': 'c' * 40}.items():
         monkeypatch.setenv(key, value)
 
 
 @pytest.mark.parametrize('failure', [None, 'preflight', 'second-write', 'ambiguous-write'])
-def test_all_targets_preflight_and_partial_failure_rollback(monkeypatch, tmp_path, failure):
+@pytest.mark.parametrize('mixed', [False, True])
+def test_all_targets_preflight_and_partial_failure_rollback(monkeypatch, tmp_path, failure, mixed):
     monkeypatch.chdir(tmp_path)
-    live = {t[1]: document(t) for t in promotion.TARGETS}
+    expected = {t[1]: PREFIX + 'sha256:' + (str(index + 1) if mixed else 'a') * 64 for index, t in enumerate(promotion.TARGETS)}
+    if mixed:
+        monkeypatch.setenv('INGESTION_EXPECTED_IMAGE', '')
+        monkeypatch.setenv('INGESTION_EXPECTED_IMAGES', json.dumps(expected))
+    live = {t[1]: document(t, expected[t[1]]) for t in promotion.TARGETS}
     calls = []
     monkeypatch.setattr(promotion, 'get', lambda kind, name: copy.deepcopy(live[name]))
     def apply(t, d, expected, candidate, dry_run=False):
         patch = promotion.image_patch(d, t[2], t[3], expected, candidate)
-        assert patch[0]['path'] == '/metadata/resourceVersion'
+        assert patch[0]['path'] == '/metadata/uid'
+        assert patch[1]['path'] == '/spec'
         calls.append((t[1], dry_run, candidate))
         if failure == 'preflight' and t[1] == 'vuln-scan':
             raise RuntimeError('preflight')
@@ -60,13 +67,42 @@ def test_all_targets_preflight_and_partial_failure_rollback(monkeypatch, tmp_pat
     if failure:
         with pytest.raises(RuntimeError, match=failure):
             promotion.main()
-        assert all(promotion.value_at(live[t[1]], t[2]) == OLD for t in promotion.TARGETS)
+        assert all(promotion.value_at(live[t[1]], t[2]) == expected[t[1]] for t in promotion.TARGETS)
         assert not Path('ingestion-promotion-receipt.json').exists()
     else:
         promotion.main()
         assert all(c[1] for c in calls[:3])
         assert live['ingestion-worker']['spec']['rollout']['strategy'] == 'gradual'
         assert Path('ingestion-promotion-receipt.json').exists()
+        receipt = json.loads(Path('ingestion-promotion-receipt.json').read_text())
+        assert receipt['previous_by_target'] == expected
+        assert receipt['running_jobs_modified'] is False
+
+
+@pytest.mark.parametrize('common, mapping', [
+    ('', ''), (OLD, '{}'), ('', '[]'), ('', '{}'), ('', '{"unexpected":"value"}'),
+    ('', json.dumps({t[1]: 'other/repository:latest' for t in promotion.TARGETS})),
+    ('', '{"ingestion-refresh":"first","ingestion-refresh":"second"}'),
+])
+def test_invalid_expected_snapshot_never_reads_or_mutates_cluster(monkeypatch, common, mapping):
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGE', common)
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGES', mapping)
+    monkeypatch.setattr(promotion, 'get', lambda *a: pytest.fail('invalid expectation reached Kubernetes'))
+    with pytest.raises(ValueError):
+        promotion.main()
+
+
+def test_stale_mixed_snapshot_refuses_before_any_write(monkeypatch):
+    expected = {t[1]: OLD for t in promotion.TARGETS}
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGE', '')
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGES', json.dumps(expected))
+    monkeypatch.setattr(promotion, 'get', lambda kind, name: document(next(t for t in promotion.TARGETS if t[1] == name), NEW))
+    def apply(t, d, expected, candidate, dry_run=False):
+        assert dry_run
+        promotion.image_patch(d, t[2], t[3], expected, candidate)
+    monkeypatch.setattr(promotion, 'apply', apply)
+    with pytest.raises(ValueError, match='stale promotion'):
+        promotion.main()
 
 
 def test_stale_image_or_container_fails():
@@ -75,6 +111,27 @@ def test_stale_image_or_container_fails():
         promotion.image_patch(document(t, NEW), t[2], t[3], OLD, NEW)
     with pytest.raises(ValueError):
         promotion.image_patch(document(t), t[2], 'other', OLD, NEW)
+
+
+@pytest.mark.parametrize('change', ['status', 'replacement', 'image', 'environment', 'rollout'])
+def test_patch_allows_status_churn_but_rejects_replacement_and_configuration_changes(change):
+    target = promotion.TARGETS[2]
+    before = document(target)
+    patch = promotion.image_patch(before, target[2], target[3], OLD, NEW)
+    live = copy.deepcopy(before)
+    live['metadata']['resourceVersion'] = '8'
+    live['status'] = {'lastActiveTime': '2026-01-01T00:00:00Z'}
+    container = promotion.value_at(live, target[2].rsplit('/', 1)[0])
+    if change == 'replacement':
+        live['metadata']['uid'] = 'replacement-uid'
+    elif change == 'image':
+        container['image'] = NEW
+    elif change == 'environment':
+        container['env'] = [{'name': 'KEEP', 'value': 'changed'}]
+    elif change == 'rollout':
+        live['spec']['rollout'] = {'strategy': 'default'}
+    accepted = all(promotion.value_at(live, op['path']) == op['value'] for op in patch if op['op'] == 'test')
+    assert accepted is (change == 'status')
 
 
 @pytest.mark.parametrize('mode', ['built', 'unbuilt', 'denied', 'mixed', 'wrong-repo'])

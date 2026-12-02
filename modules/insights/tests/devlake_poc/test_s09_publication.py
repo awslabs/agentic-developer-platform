@@ -147,7 +147,11 @@ class PublicationGateTest(unittest.TestCase):
                         mock.patch.object(self.publisher, "broker", side_effect=broker), \
                         mock.patch("subprocess.run") as push:
                     with self.assertRaisesRegex(ValueError, "digest (?:readback )?differs from checked artifact"):
-                        self.invoke_cli(receipt, preflight=lambda *scope: operations.append("finalizer"))
+                        self.invoke_cli(receipt, preflight=lambda *scope: (
+                            operations.append("finalizer"),
+                            {"pilot_id": "devlake-" + self.revision, "ledger_table": "protected-ledger",
+                             "ledger_sha256": "f" * 64, "checked_at": "2026-01-01T00:00:00+00:00",
+                             "operator": "example-operator"})[1])
                 self.assertEqual(push.call_count, 2)
                 self.assertEqual(operations[:3], ["get-caller-identity", "finalizer", "describe-repositories"])
                 self.assertEqual("describe-images" in operations, mismatch == "ecr")
@@ -205,6 +209,9 @@ class PublicationGateTest(unittest.TestCase):
         def preflight(*arguments):
             self.assertEqual(arguments, (self.uri, self.digest, "api"))
             calls.append("finalizer")
+            return {"pilot_id": "devlake-" + self.revision, "ledger_table": "protected-ledger",
+                    "ledger_sha256": "f" * 64, "checked_at": "2026-01-01T00:00:0" + str(calls.count("finalizer")) + "+00:00",
+                    "operator": "example-operator"}
 
         with mock.patch.dict("os.environ", {"GITHUB_REPOSITORY": "aws-e/adp", "GITHUB_REF": "refs/heads/main",
                                             "GITHUB_EVENT_NAME": "workflow_dispatch"}), \
@@ -215,6 +222,8 @@ class PublicationGateTest(unittest.TestCase):
             receipt = self.publisher.publish(self.args, preflight)
         self.assertEqual(receipt["image_digest"], self.digest)
         self.assertEqual(receipt["sbom_sha256"], self.sbom_digest)
+        self.assertEqual(receipt["preflight"]["ledger_sha256"], "f" * 64)
+        self.assertLess(receipt["preflight"]["checked_at"], receipt["post_readback"]["checked_at"])
         self.assertEqual(calls[0][2], "get-caller-identity")
         self.assertEqual(calls[1], "finalizer")
         self.assertEqual(push.call_count, 2)

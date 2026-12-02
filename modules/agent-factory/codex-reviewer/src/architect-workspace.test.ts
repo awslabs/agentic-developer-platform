@@ -7,10 +7,12 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { runDeveloper } from './developer.js';
 
-for (const hasDesign of [true, false]) test(`native architect verifies shell workspace and design delivery (${hasDesign})`, { timeout: 60000 }, async () => {
+for (const provider of ['github', 'gitlab'] as const) for (const hasDesign of [true, false]) test(`native architect verifies ${provider} shell workspace and design delivery (${hasDesign})`, { timeout: 60000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'architect-workspace-'));
   const workspace = join(root, 'repo'), bin = join(root, 'bin'), home = join(root, 'home');
   const before = { ...process.env };
+  const originalFetch = globalThis.fetch;
+  const changeUrl = provider === 'gitlab' ? 'https://gitlab.example/fixture/repo/-/merge_requests/1' : 'https://github.com/fixture/repo/pull/1';
   let requests = 0, sawArchitectRules = false, sawShell = false;
   const server = createServer((req, res) => {
     if (req.method !== 'POST') { res.writeHead(426).end(); return; }
@@ -24,7 +26,7 @@ for (const hasDesign of [true, false]) test(`native architect verifies shell wor
       const command = 'git ls-files && mkdir -p docs && printf "# Release design\\n\\nInventory: README.md\\n" > docs/design.md && git add docs/design.md && git -c user.name=Fixture -c user.email=fixture@example.test commit -m "Document architecture"' + (hasDesign ? '' : ' && git rm docs/design.md && git -c user.name=Fixture -c user.email=fixture@example.test commit -m "Remove document"');
       const item = requests++ === 0 ? { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: tool.name,
         arguments: JSON.stringify(tool.name === 'shell' ? {command: ['bash', '-c', command]} : {command, cmd: command, yield_time_ms: 10000}) }
-        : { type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text: 'Design published: https://github.com/fixture/repo/pull/1; docs/design.md.' }] };
+        : { type: 'message', id: 'msg_1', role: 'assistant', content: [{ type: 'output_text', text: `Design published: ${changeUrl}; docs/design.md.` }] };
       res.writeHead(200, {'content-type': 'text/event-stream'});
       for (const [type, data] of [
         ['response.created', {response: {id: `response_${requests}`, status: 'in_progress'}}],
@@ -50,13 +52,31 @@ esac
 `, {mode: 0o700});
     await writeFile(join(home, 'config.toml'), '[features]\nplugins = false\nrecommended_plugins = false\n');
     process.env.PATH = bin + ':' + before.PATH; process.env.CODEX_HOME = home;
+    if (provider === 'gitlab') {
+      await writeFile(join(bin, 'gh'), '#!/bin/sh\necho "GitHub CLI is forbidden for this GitLab fixture" >&2\nexit 9\n', {mode: 0o700});
+      process.env.ADP_GITLAB_INSTANCE = 'https://gitlab.example';
+      process.env.ADP_GITLAB_PROJECT_ID = '5';
+      process.env.ADP_GITLAB_TOKEN_FILE = join(root, 'token');
+      await writeFile(process.env.ADP_GITLAB_TOKEN_FILE, 'fixture');
+      globalThis.fetch = async (input, options) => {
+        const url = new URL(String(input));
+        assert.equal(url.origin, 'https://gitlab.example');
+        assert.equal(options?.redirect, 'error');
+        const value = url.pathname.endsWith('/notes') ? []
+          : url.pathname.endsWith('/issues/42') ? {iid: 42, title: 'Audit release components', description: 'Publish docs/design.md'}
+          : url.pathname.endsWith('/diffs') ? [{new_path: 'docs/design.md'}]
+          : [{iid: 1, sha: git('rev-parse', 'HEAD'), draft: false, target_branch: 'main', web_url: changeUrl}];
+        return Response.json(value);
+      };
+    }
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address(); assert.ok(address && typeof address !== 'string');
-    const pending = runDeveloper({persona: 'architect', repository: 'fixture/repo', issue: 42, workspace,
+    const pending = runDeveloper({provider, persona: 'architect', repository: 'fixture/repo', issue: 42, workspace, baseBranch: 'main',
       model: 'gpt-5-codex', baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'fixture', timeoutMs: 45000}, true);
     if (hasDesign) {
       const result = await pending;
-      assert.equal(result.prUrl, 'https://github.com/fixture/repo/pull/1');
+      assert.equal(result.prUrl, changeUrl);
+      assert.equal(result.completion, 'complete', 'the worker requires the verified completion marker in result metadata');
       assert.match(await readFile(join(workspace, 'docs/design.md'), 'utf8'), /Release design/);
     } else {
       await assert.rejects(pending, /Markdown design document/);
@@ -64,7 +84,7 @@ esac
     assert.ok(sawArchitectRules); assert.ok(sawShell); assert.ok(requests >= 2);
     assert.equal(git('status', '--porcelain'), '');
   } finally {
-    process.env = before; server.closeAllConnections();
+    process.env = before; globalThis.fetch = originalFetch; server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, {recursive: true, force: true});
   }

@@ -28,8 +28,11 @@ module AdpJwtValidation
 
     path = payload['return_path']
     root = config.fetch('relative_root')
+    # The Product repository action signs this one native form destination.
+    # Arbitrary query strings and caller-supplied return URLs remain rejected.
+    create_path = path.is_a?(String) && path.match?(/\A#{Regexp.escape(root)}\/projects\/new\?namespace_id=[1-9][0-9]{0,19}\z/)
     unless path.is_a?(String) && path.start_with?(root + '/') &&
-        path.match?(/\A\/[a-zA-Z0-9\/-]*\z/) && !path.include?('//')
+        (path.match?(/\A\/[a-zA-Z0-9\/-]*\z/) || create_path) && !path.include?('//')
       raise OmniAuth::Strategies::Jwt::ClaimInvalid, 'Invalid ADP return destination'
     end
 

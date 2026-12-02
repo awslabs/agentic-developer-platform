@@ -17,6 +17,7 @@ from src.cloud_desktop.routes import router
 from src.crew.inventory import CrewExecutorInventory
 from src.shared.database import get_db
 from src.shared.models.base import Base
+from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
 from src.shared.models.dev_box import (
     DevBox,
@@ -65,6 +66,8 @@ async def database(monkeypatch):
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
         CrewOwnerGeneration.__table__,
+        # The desktop read reports Crew backup health (src/cloud_desktop/checkpoint_health.py).
+        CrewCheckpoint.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -308,6 +311,7 @@ async def concurrent_database(tmp_path, monkeypatch):
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
         CrewOwnerGeneration.__table__,
+        CrewCheckpoint.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -1690,6 +1694,95 @@ async def test_policy_status_reports_denial_without_exposing_another_owner(datab
         await db.commit()
     assert alice.get("/cloud-desktops/policy").status_code == 403
     assert alice.get(f"/cloud-desktops/{setup['desktop_id']}").status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_storage_capacity_refusal_names_the_term_and_breaks_down_the_contribution(database, monkeypatch):
+    """Formerly a single "storage or running-time" message with no numbers (#capacity-refusals).
+
+    The org-scoped branch is safe to report in full: both the aggregate and its breakdown belong
+    to the caller's own tenant.
+    """
+    alice = client(database, context("alice-sub"))
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.max_storage_gb = 20
+        await db.commit()
+    denied = alice.get("/cloud-desktops/policy")
+    assert denied.status_code == 200
+    body = denied.json()
+    assert body["reason"] != "Dev Box storage or running-time capacity reached"
+    assert body["reason"] == (
+        "Dev Box storage capacity reached: 30 GB used (0 GB reserved disk + 0 GB retained snapshots + 30 GB requested for "
+        "this box) against a 20 GB limit. Release workspaces or purge retained snapshots from boxes you no longer need, "
+        "or ask an admin to raise the limit."
+    )
+    detail = body["reason_detail"]
+    assert detail["code"] == "dev_box_storage_capacity_reached"
+    assert detail["scope"] == "org"
+    assert detail["limit_gb"] == "20"
+    assert detail["current_gb"] == "30"
+    assert detail["breakdown"] == {"reserved_disk_gb": "0", "retained_snapshots_gb": "0", "requested_disk_gb": "30"}
+    assert create(alice).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_running_time_capacity_refusal_is_distinguishable_from_the_running_box_count_limit(database):
+    """The box-count limit ("Dev Box running capacity reached") and the hours-budget limit are
+    different quotas; they must not share a message or be confusable from the reason alone."""
+    alice = client(database, context("alice-sub"))
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.max_lease_minutes = 120
+        policy.max_running_hours = 1
+        await db.commit()
+    denied = alice.get("/cloud-desktops/policy")
+    assert denied.status_code == 200
+    body = denied.json()
+    assert body["reason"] != "Dev Box storage or running-time capacity reached"
+    assert body["reason"] != "Dev Box running capacity reached"
+    assert body["reason"] == (
+        "Dev Box running-time capacity reached: 2 hours used against a 1 hour limit. Stop or release boxes you are not "
+        "using, or ask an admin to raise the limit."
+    )
+    detail = body["reason_detail"]
+    assert detail["code"] == "dev_box_running_time_capacity_reached"
+    assert detail["scope"] == "org"
+    assert detail["limit_hours"] == "1"
+    assert detail["current_hours"] == "2"
+    assert create(alice).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_deployment_wide_capacity_refusal_reports_caller_scope_not_other_tenants(database, monkeypatch):
+    """The deployment-wide branch (`org_id is None`) sums every tenant on the deployment. A denied
+    caller must see their own portion and the configured limit, never the cross-tenant total or
+    another org's contribution to it."""
+    other = client(database, context("other-sub", "two"))
+    alice = client(database, context("alice-sub"))
+    assert create(other).status_code == 202
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB", "40")
+    denied = alice.get("/cloud-desktops/policy")
+    assert denied.status_code == 200
+    body = denied.json()
+    detail = body["reason_detail"]
+    assert detail["code"] == "dev_box_storage_capacity_reached"
+    assert detail["scope"] == "deployment"
+    assert detail["limit_gb"] == "40"
+    # Alice's own portion only (her requested 30 GB) — never the deployment total of 60 GB
+    # (her 30 + the other tenant's 30 reserved), and no mention of the other tenant.
+    assert detail["current_gb"] == "30"
+    assert detail["breakdown"] == {"reserved_disk_gb": "0", "retained_snapshots_gb": "0", "requested_disk_gb": "30"}
+    assert "60" not in body["reason"]
+    assert "other" not in body["reason"]
+    assert "two" not in body["reason"]
+    assert body["reason"] == (
+        "Dev Box storage capacity reached: the deployment-wide limit of 40 GB has been reached. Your usage is 30 GB "
+        "(0 GB reserved disk + 0 GB retained snapshots). Release workspaces or purge your retained snapshots, or ask an "
+        "admin to free deployment-wide capacity."
+    )
 
 
 @pytest.mark.asyncio
@@ -3246,3 +3339,98 @@ async def test_direct_setup_checks_crew_policy_before_creating_or_replaying(data
     async with database() as db:
         assert await db.scalar(select(func.count()).select_from(DevBox)) == int(existing)
         assert await db.scalar(select(func.count()).select_from(DevBoxOperation)) == int(existing)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revision", ["r1", "r2"])
+async def test_replace_uses_new_approved_image_and_preserves_owned_workspace(database, monkeypatch, revision):
+    from dataclasses import replace
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    ec2.volume["Files"] = {"draft.txt": "kept across image upgrade"}
+    assert http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "upgrade-stop"}).status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "stop-worker")
+    async with database.begin() as db:
+        box = await db.get(DevBox, identifier)
+        previous = await db.get(DevBoxTemplate, box.template_id)
+        template_id = previous.id if revision == "r1" else "upgrade-template"
+        if revision == "r1":
+            previous.image_ref, previous.tools_revision = "ami-upgraded", "tools-new"
+        else:
+            db.add(
+                DevBoxTemplate(
+                    id=template_id,
+                    name=previous.name,
+                    revision=revision,
+                    profile=previous.profile,
+                    instance_size=previous.instance_size,
+                    disk_gb=previous.disk_gb,
+                    image_ref="ami-upgraded",
+                    tools_revision="tools-new",
+                    approved=True,
+                )
+            )
+    upgraded = replace(launch_template, revision=revision, image_id="ami-upgraded", profile_revision="crew-new", source_revision="b" * 40)
+    response = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "upgrade-replace"})
+    assert response.status_code == 202, response.text
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        assert (box.template_id, box.template_revision) == (template_id, revision)
+    ec2.lose_response = False
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", upgraded, "upgrade-worker")
+    operation = http.get(f"/cloud-desktops/{identifier}/operations/{response.json()['operation_id']}").json()
+    assert operation["status"] == "succeeded", operation
+    assert ec2.volume["Files"] == {"draft.txt": "kept across image upgrade"}
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-example-replacement"
+    async with database() as db:
+        instances = list(await db.scalars(select(DevBoxInstance).order_by(DevBoxInstance.machine_generation)))
+        assert [row.template_revision for row in instances] == ["r1", revision]
+        assert instances[-1].image_ref == "ami-upgraded"
+        assert instances[-1].profile_revision == "crew-new" and instances[-1].source_revision == "b" * 40
+        assert instances[-1].launch_template_version == launch_template.version
+        assert (await db.get(DevBoxTemplate, template_id)).tools_revision == "tools-new"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        {"disk_gb": 20},
+        {"disk_gb": 60},
+        {"instance_size": "large"},
+        {"disk_gb": 40, "max_storage_gb": 35},
+    ],
+    ids=["cannot-shrink-workspace", "per-disk-limit", "instance-size-policy", "total-storage-limit"],
+)
+async def test_replace_refuses_incompatible_template_without_switching_generation(database, monkeypatch, replacement):
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    assert http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop"}).status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "stop-worker")
+    async with database.begin() as db:
+        box = await db.get(DevBox, identifier)
+        previous = await db.get(DevBoxTemplate, box.template_id)
+        original = (box.template_id, box.template_revision, box.machine_generation)
+        db.add(
+            DevBoxTemplate(
+                id="incompatible-template",
+                name=previous.name,
+                revision="r2",
+                profile=previous.profile,
+                instance_size=replacement.get("instance_size", previous.instance_size),
+                disk_gb=replacement.get("disk_gb", previous.disk_gb),
+                image_ref="ami-upgraded",
+                approved=True,
+            )
+        )
+        if "max_storage_gb" in replacement:
+            (await db.get(DevBoxPolicy, "p1")).max_storage_gb = replacement["max_storage_gb"]
+    response = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "refused-upgrade"})
+    assert response.status_code == 403, response.text
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        assert (box.template_id, box.template_revision, box.machine_generation) == original
+        assert box.status == box.observed_state == box.desired_state == "stopped"
+        assert await db.scalar(select(func.count()).select_from(DevBoxOperation).where(DevBoxOperation.action == "replace")) == 0
+    assert len(ec2.launches) == 1

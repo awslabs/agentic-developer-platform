@@ -30,9 +30,10 @@ export function getPersonaCatalogue(signal?: AbortSignal): Promise<PersonaCatalo
 export function getModelCatalogue(
   personaKey: string,
   signal?: AbortSignal,
+  requireEvidence = false,
 ): Promise<ModelCatalogue> {
   return apiClient.get(
-    `${BASE}/catalog${buildQueryString({ persona_key: personaKey })}`,
+    `${BASE}/catalog${buildQueryString({ persona_key: personaKey, ...(requireEvidence ? { require_evidence: true } : {}) })}`,
     signal,
   );
 }

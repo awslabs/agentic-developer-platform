@@ -143,6 +143,21 @@ def test_transform_candidate_source_and_host_boundary(execution):
     assert {entry["name"] for entry in container["env"]} == {"HOME", "BG_CONFIG_DIR", "TMPDIR"}
 
 
+def test_temporary_capacity_is_fixed_and_keeps_existing_resource_limits(execution):
+    executor, api, args = execution
+    result = executor.run(**args)
+    pod = next(body for method, path, body in api.calls if method == "POST" and path.endswith("/pods"))
+    spec = pod["spec"]
+    volumes = {volume["name"]: volume for volume in spec["volumes"]}
+    assert volumes["tmp"] == {"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": "256Mi"}}
+    assert volumes["work"] == {"name": "work", "emptyDir": {"medium": "Memory", "sizeLimit": "512Mi"}}
+    assert spec["containers"][0]["resources"] == {
+        "requests": {"cpu": "1", "memory": "512Mi"}, "limits": {"cpu": "1", "memory": "512Mi"}}
+    assert spec["activeDeadlineSeconds"] == 120
+    assert result["status"] == "passed"
+    assert api.pod is None and api.maps == {}
+
+
 @pytest.mark.parametrize("mode,reason", [("failure", "process_failed"), ("output", "output_limit"), ("timeout", "timeout"), ("cancel", "cancelled")])
 def test_failed_and_interrupted_checks_never_pass(execution, mode, reason):
     executor, api, args = execution

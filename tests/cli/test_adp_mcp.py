@@ -188,7 +188,11 @@ def client(tmp_path):
     server.server_close()
 
 
-def test_initialize_and_list_via_existing_token(client):
+@pytest.mark.parametrize("helper_mode", [0o700, 0o600])
+def test_initialize_and_list_via_existing_token(client, tmp_path, helper_mode):
+    # Git checkouts need not preserve execute permission on the shell entrypoint.
+    helper = tmp_path / "bin/adp"
+    helper.chmod(helper_mode)
     invoke, _, _ = client
     messages = invoke(packet("initialize", 1), packet("notifications/initialized", None), packet("tools/list", 2))
     assert len(messages) == 2
@@ -197,6 +201,7 @@ def test_initialize_and_list_via_existing_token(client):
     assert [(path, body) for path, _, body in Gateway.requests] == [
         ("/api/v1/l5/mcp/tools/list", {}), ("/api/agent/tools", None)]
     assert all(headers["Authorization"] == "Bearer example-token" for _, headers, _ in Gateway.requests)
+    assert stat.S_IMODE(helper.stat().st_mode) == helper_mode
 
 
 def test_next_mcp_session_sees_added_and_removed_tools_without_cli_update(client):
@@ -216,6 +221,30 @@ def test_next_mcp_session_sees_added_and_removed_tools_without_cli_update(client
         "name": "websearch___search", "arguments": {"query": "stale client"}}))[0]
     assert removed["result"]["isError"] is True
     assert Gateway.provider_calls == 1
+
+
+def test_web_answer_preserves_structured_filters_and_location(client):
+    invoke, _, _ = client
+    arguments = {"query": "Explain Kubernetes readiness probes", "filters": {
+        "domainFilter": {"include": ["kubernetes.io"]},
+        "publishedDateFilter": {"from": "2026-01-01"}}, "userLocation": {"country": "US"}}
+    reply = invoke(packet("tools/call", 1, {"name": "websearch___answer", "arguments": arguments}))[0]
+    assert reply["result"]["isError"] is False
+    assert Gateway.requests[-1][2]["arguments"] == arguments
+    assert Gateway.provider_calls == 1
+    for field in ("filters", "userLocation"):
+        rejected = invoke(packet("tools/call", 2, {
+            "name": "websearch___answer", "arguments": {**arguments, field: "invalid"}}))[0]
+        assert rejected["error"]["message"] == "Arguments do not match the advertised client schema"
+    assert Gateway.provider_calls == 1
+
+
+def test_web_answer_accepts_absent_optional_filters_as_null(client):
+    invoke, _, _ = client
+    arguments = {"query": "Explain Kubernetes readiness probes", "filters": None, "userLocation": None}
+    reply = invoke(packet("tools/call", 1, {"name": "websearch___answer", "arguments": arguments}))[0]
+    assert reply["result"]["isError"] is False
+    assert Gateway.requests[-1][2]["arguments"] == arguments
 
 
 def test_large_eager_catalogue_keeps_every_named_tool_callable(client):
@@ -671,7 +700,7 @@ def setup_cli(tmp_path):
     installed = tmp_path / "installed"
     installed.mkdir()
     for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_mcp_config.py", "adp_common.py",
-                 "adp_native_test.py", "adp_native_credential_handoff.py"):
+                 "adp_native_test.py", "adp_native_credential_handoff.py", "adp_skills.py"):
         shutil.copy(cli_dir / name, installed / name)
         (installed / name).chmod(0o700)
     auth = home / ".bedrock-gateway"

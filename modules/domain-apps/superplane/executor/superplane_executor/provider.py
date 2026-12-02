@@ -9,10 +9,133 @@ from datetime import UTC, datetime
 import boto3
 from harness_jobs.execution import CallOutcome
 from harness_jobs.execution_plan import admitted_steps, step_key
+from superplane_contracts.registered_request import is_registered_aws_request
 from harness_jobs.identity import OperationRefused
 from harness_jobs.store import OperationStore
 
 from .plan import Plan
+
+
+def launch_overrides(plan):
+    """Keep single-region AWS binding on the API surface SkyPilot preserves."""
+    if plan.native_aws:
+        return {
+            "aws": {
+                "remote_identity": plan.native_aws["instance_profile"],
+                "disk_encrypted": True,
+            }
+        }
+    binding = plan.data
+    if binding["version"] == 4:
+        if not (plan.spot_only and plan.node_bootstrap is None):
+            return None
+        regions = binding["regions"]
+        if len(regions) != 1 or (
+            plan.hybrid is None and regions[0]["region"] != plan.cluster_region
+        ):
+            raise OperationRefused("native SkyPilot launch requires the cluster region")
+        binding = regions[0]
+    return {
+        "aws": {
+            "remote_identity": binding["instance_profile"],
+            "vpc_name": binding["vpc_name"],
+            "security_group_name": binding["security_group"],
+            "disk_encrypted": True,
+        }
+    }
+
+
+def require_native_eks_image(image, kubernetes_version):
+    """The simple bootstrap runs only the vendor's pinned native GPU image."""
+    if (
+        image.get("OwnerId") != "602401143452"
+        or image.get("Architecture") != "x86_64"
+        or image.get("State") != "available"
+        or image.get("RootDeviceType") != "ebs"
+        or not re.fullmatch(
+            r"amazon-eks-node-al2023-x86_64-nvidia-"
+            + re.escape(kubernetes_version)
+            + r"-v[0-9]{8}",
+            image.get("Name", ""),
+        )
+    ):
+        raise OperationRefused(
+            "native SkyPilot bootstrap requires the selected AWS EKS NVIDIA image"
+        )
+
+
+def verify_sky_identity(identity, plan, role):
+    data = plan.data
+    if (
+        identity.get("version") != 1
+        or identity.get("provider") != "aws"
+        or identity.get("account_id") != data["provider_account_id"]
+        or identity.get("role_arn") != role
+        or identity.get("credential_source") != "web_identity"
+        or identity.get("allocation_tags")
+        != ["instance", "volume", "network-interface"]
+        or (data["version"] == 4 and identity.get("regional_binding_guard") != 1)
+        or (
+            data["version"] in (3, 4)
+            and identity.get("capacity_constraints") != ["physical_gpu_limit"]
+        )
+        or (
+            (plan.spot_only or plan.native_aws is not None)
+            and identity.get("spot_guard") != 1
+        )
+    ):
+        raise OperationRefused("SkyPilot provider identity mismatch")
+
+
+def require_node_access(plan, region, access, principal_arn=None):
+    expected_type = (
+        "HYBRID_LINUX" if plan.join_path(region) == "hybrid" else "EC2_LINUX"
+    )
+    if access.get("type") != expected_type or (
+        principal_arn is not None and access.get("principalArn") != principal_arn
+    ):
+        raise OperationRefused(
+            "approved AWS/EKS prerequisites do not match provider truth"
+        )
+
+
+def access_principal(plan, region, profile, iam):
+    if plan.join_path(region) == "native":
+        return profile["Roles"][0]["Arn"]
+    hybrid = (plan.node_bootstrap or {}).get("hybrid")
+    if not isinstance(hybrid, dict):
+        raise OperationRefused("approved hybrid activation role unavailable")
+    role_arn = hybrid.get("role_arn")
+    account = plan.data["provider_account_id"]
+    if not isinstance(role_arn, str) or not re.fullmatch(
+        rf"arn:aws:iam::{re.escape(account)}:role/[A-Za-z0-9+=,.@_-]{{1,64}}",
+        role_arn,
+    ):
+        raise OperationRefused("approved hybrid activation role identity differs")
+    role_name = role_arn.rsplit("/", 1)[1]
+    role = iam.get_role(RoleName=role_name)["Role"]
+    trust = role.get("AssumeRolePolicyDocument")
+    if (
+        not isinstance(trust, dict)
+        or set(trust) != {"Version", "Statement"}
+        or trust["Version"] != "2012-10-17"
+        or trust["Statement"]
+        != [
+            {
+                "Effect": "Allow",
+                "Principal": {"Service": "ssm.amazonaws.com"},
+                "Action": "sts:AssumeRole",
+            }
+        ]
+        or role.get("Arn") != role_arn
+        or role.get("RoleId") != hybrid.get("role_id")
+        or hashlib.sha256(
+            json.dumps(trust, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        != hybrid.get("trust_sha256")
+    ):
+        raise OperationRefused("approved hybrid activation role trust differs")
+    return role_arn
 
 
 class Provider:
@@ -32,6 +155,20 @@ class Provider:
         }
 
     async def session_for(self, operation, plan):
+        if is_registered_aws_request(operation.request.parameters):
+            from .provider_session import session_for
+
+            session = await session_for(
+                self.registry.authority, operation, plan.cluster_region
+            )
+            if (
+                session._superplane_role_arn.split(":")[4]
+                != plan.data["provider_account_id"]
+            ):
+                raise OperationRefused(
+                    "registered provider account differs from approved plan"
+                )
+            return session, session._superplane_role_arn
         # Re-read the admitted vault role, never select a provider from ambient
         # profiles. Temporary AWS credentials stay in this trusted process only.
         # STS is queried in the cluster's own (fixed) region; the returned
@@ -144,11 +281,10 @@ class Provider:
                         {"Name": "vpc-id", "Values": [v["VpcId"] for v in vpcs]},
                     ]
                 )["SecurityGroups"]
-                profile = session.client(
-                    "iam", region_name=region
-                ).get_instance_profile(InstanceProfileName=binding["instance_profile"])[
-                    "InstanceProfile"
-                ]
+                iam = session.client("iam", region_name=region)
+                profile = iam.get_instance_profile(
+                    InstanceProfileName=binding["instance_profile"]
+                )["InstanceProfile"]
                 if len(profile["Roles"]) != 1:
                     raise OperationRefused("node instance role ambiguous")
                 if (
@@ -187,36 +323,20 @@ class Provider:
                         raise OperationRefused(
                             "regional network/image prerequisites mismatch"
                         )
+                if plan.spot_only and plan.node_bootstrap is None:
+                    require_native_eks_image(images[0], cluster["version"])
                 # Every regional machine joins this one fixed EKS. A remote
                 # region is not an exception to its node authentication boundary.
+                principal_arn = access_principal(plan, region, profile, iam)
                 access = eks.describe_access_entry(
                     clusterName=cluster["name"],
-                    principalArn=profile["Roles"][0]["Arn"],
+                    principalArn=principal_arn,
                 )["accessEntry"]
-                if access["type"] != "EC2_LINUX":
-                    raise OperationRefused(
-                        "approved AWS/EKS prerequisites do not match provider truth"
-                    )
+                require_node_access(plan, region, access, principal_arn)
 
         await asyncio.to_thread(inspect)
         sky_identity = await self.sky.identity()
-        if (
-            sky_identity.get("version") != 1
-            or sky_identity.get("provider") != "aws"
-            or sky_identity.get("account_id") != data["provider_account_id"]
-            or sky_identity.get("role_arn") != role
-            or sky_identity.get("credential_source") != "web_identity"
-            or sky_identity.get("allocation_tags")
-            != ["instance", "volume", "network-interface"]
-            or (
-                data["version"] == 4 and sky_identity.get("regional_binding_guard") != 1
-            )
-            or (
-                data["version"] in (3, 4)
-                and sky_identity.get("capacity_constraints") != ["physical_gpu_limit"]
-            )
-        ):
-            raise OperationRefused("SkyPilot provider identity mismatch")
+        verify_sky_identity(sky_identity, plan, role)
 
     async def instances(self, operation, plan, *, include_terminated=False):
         """Every instance for this allocation, searched across every approved region.
@@ -270,6 +390,9 @@ class Provider:
         await authorize()
         instances = await self.instances(operation, plan)
         await authorize()
+        from .hybrid_nodes import enrich
+
+        instances = await enrich(self, operation, target, plan, instances, authorize)
         nodes = await self.workspace.verified_nodes(operation, target, plan, instances)
         await authorize()
         try:
@@ -361,6 +484,14 @@ class Provider:
             ):
                 raise OperationRefused("creating work requires confirmed budget")
             plan = Plan.read(operation, target)
+            if call.operation_kind in {
+                "launch",
+                "deploy",
+                "status",
+                "run-node-bootstrap",
+                "run-node-probe",
+            }:
+                plan.require_supported_join()
             async with self.execution_pool.acquire() as connection:
                 record = await OperationStore().get(
                     connection, operation.grant.principal, call.operation_id
@@ -382,6 +513,7 @@ class Provider:
                 raise OperationRefused("provider descriptor mismatch")
 
             async def authorize():
+                Plan.operation_deadline(operation)
                 current, _, _, handoff = await self.registry.verify(
                     call.operation_id, require_active=True
                 )
@@ -444,7 +576,9 @@ class Provider:
                 if call.operation_kind == "deploy":
                     from .node_command_inventory import require_completed
 
-                    await require_completed(self, operation, plan, authorize)
+                    await require_completed(
+                        self, operation, plan, authorize, target=target
+                    )
             networking = None
             if plan.network is not None:
                 from .network_runtime import Network
@@ -484,20 +618,9 @@ class Provider:
                     "idle_minutes_to_autostop": 0,
                     "env_vars": plan.request_environment,
                 }
-                if plan.data["version"] != 4:
-                    # A single-region plan's identity/network binding is set once,
-                    # server-wide. A multi-region plan instead carries its own
-                    # binding per approved region inside the task's own `any_of`
-                    # entries (built in `Plan.task`), since a single server-wide
-                    # override cannot differ per candidate region.
-                    launch_body["override_skypilot_config"] = {
-                        "aws": {
-                            "remote_identity": plan.data["instance_profile"],
-                            "vpc_name": plan.data["vpc_name"],
-                            "security_group_name": plan.data["security_group"],
-                            "disk_encrypted": True,
-                        }
-                    }
+                overrides = launch_overrides(plan)
+                if overrides is not None:
+                    launch_body["override_skypilot_config"] = overrides
                 request_id = await self.sky.submit("/launch", launch_body)
                 await self.remember(call, plan, request_id)
                 reference = json.dumps(
@@ -522,6 +645,7 @@ class Provider:
                                 break
                             if await self.sky.status(request_id) not in {
                                 "PENDING",
+                                "WAITING",
                                 "RUNNING",
                             }:
                                 return CallOutcome.UNKNOWN, None, reference
@@ -612,6 +736,11 @@ class Provider:
                         instances = await self.instances(operation, plan)
                         readiness_step = "3" if plan.node_bootstrap is not None else "2"
                         if selected.step_id == readiness_step:
+                            from .hybrid_nodes import enrich
+
+                            instances = await enrich(
+                                self, operation, target, plan, instances, authorize
+                            )
                             # Native EKS provider IDs must resolve to this allocation's
                             # actual EC2 instances, not merely Ready nodes in the cluster.
                             ready = len(instances) == plan.data[
@@ -656,6 +785,24 @@ class Provider:
                                 verify_placement=verify_placement,
                             )
                         if ready:
+                            inference_digest = None
+                            if (
+                                selected.step_id != readiness_step
+                                and plan.data["workload"]["kind"] == "serving"
+                                and is_registered_aws_request(
+                                    operation.request.parameters
+                                )
+                            ):
+                                from .serving_inference import probe
+
+                                inference_digest = await probe(
+                                    self,
+                                    operation,
+                                    target,
+                                    plan,
+                                    known_references,
+                                    authorize,
+                                )
                             if (
                                 selected.step_id != readiness_step
                                 and plan.data["workload"]["kind"] == "batch"
@@ -676,7 +823,12 @@ class Provider:
                             await authorize()
                             return (
                                 CallOutcome.SUCCEEDED,
-                                "verified workspace observation",
+                                "verified workspace observation"
+                                + (
+                                    "; inference sha256=" + inference_digest
+                                    if inference_digest
+                                    else ""
+                                ),
                                 None,
                             )
                         await asyncio.sleep(5)
@@ -704,9 +856,9 @@ class Provider:
                             call.org_id,
                             call.workspace_id,
                             operation.request.parameters["allocation_id"],
-                            operation.request.parameters[
-                                "controller_source_operation_id"
-                            ],
+                            operation.request.parameters.get(
+                                "controller_source_operation_id", lease.operation_id
+                            ),
                         )
                     known_references = frozenset(
                         row["provider_reference"] for row in rows
@@ -749,14 +901,18 @@ class Provider:
                 reference = json.dumps(
                     {"cluster_name": plan.cluster_name, "request_id": request_id}
                 )
-                if not await self.sky.complete(
-                    request_id, authorize
-                ) or await self.instances(operation, plan):
+                if not await self.sky.complete(request_id, authorize):
                     return CallOutcome.UNKNOWN, None, reference
                 if cleanup_nodes is not None:
+                    # SkyPilot acknowledgement precedes EC2 terminal state.
+                    # Observe the retained original IDs under this same authority
+                    # before checking aggregate absence and removing their Nodes.
                     terminated_instances = await node_cleanup.terminated(
                         self, operation, plan, cleanup_resources, authorize
                     )
+                if await self.instances(operation, plan):
+                    return CallOutcome.UNKNOWN, None, reference
+                if cleanup_nodes is not None:
                     await node_cleanup.remove(
                         self,
                         operation,
@@ -769,6 +925,10 @@ class Provider:
                     )
                 if networking is not None:
                     await networking.cleanup()
+                if plan.node_bootstrap is not None and "hybrid" in plan.node_bootstrap:
+                    from .hybrid_inventory import cleanup
+
+                    await cleanup(self, operation, plan, authorize)
                 # Success records the approved removal call, not allocation release.
                 # The trusted after-step hook must independently enumerate, seal and
                 # assess ALL durable handles before publishing zero exposure.

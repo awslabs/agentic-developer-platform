@@ -3,6 +3,9 @@
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { ProductKnowledge } from '@/components/knowledge/ProductKnowledge';
+import { ProductKnowledgeWorkspace } from '@/components/knowledge/ProductKnowledgeWorkspace';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -11,8 +14,6 @@ import { useAuth } from '@/hooks/useAuth';
 import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
-import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel';
-import { ProductStoragePanel } from '@/components/knowledge/ProductStoragePanel';
 import { contextDocumentDownload } from '@/services/contextStorage';
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
@@ -50,12 +51,14 @@ function formatDate(dateStr: string | null): string {
 // Main page component
 // ---------------------------------------------------------------------------
 
-export default function Knowledge({ productId }: { productId?: string }) {
+export default function Knowledge({ productId, projectId }: { productId?: string; projectId?: string }) {
   const { user } = useAuth();
-  return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}`} productId={productId} />;
+  if (productId && projectId) return <ProductKnowledgeWorkspace key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} projectId={projectId} />;
+  if (productId) return <ProductKnowledge key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} />;
+  return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}:${projectId ?? ''}`} productId={productId} projectId={projectId} />;
 }
 
-function KnowledgeContent({ productId }: { productId?: string }) {
+function KnowledgeContent({ productId, projectId }: { productId?: string; projectId?: string }) {
   const scope = productId ? 'product' : 'personal';
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -238,12 +241,11 @@ function KnowledgeContent({ productId }: { productId?: string }) {
           {productId && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Shared with the Product team and platform admins.</p>}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
+          {productId && projectId && <Link className="product-action-link" to={`/chat?${new URLSearchParams({ product: productId, project: projectId })}`}>Ask about this Product</Link>}
           <Button onClick={() => setShowAddDialog(true)}>Add information</Button>
         </div>
       </div>
 
-      {productId && <ProductSourcesPanel key={productId} productId={productId} onChanged={() => void loadAssets()} />}
-      {productId && <ProductStoragePanel key={productId} productId={productId} onChanged={() => void loadAssets()} />}
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>

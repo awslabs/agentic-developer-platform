@@ -67,6 +67,45 @@ async def test_team_member_sees_other_owners_runs_but_no_sibling_project(test_cl
     assert (await test_client.get(activity.url + "/foreign/transcript")).status_code == 404
 
 
+async def test_product_lists_hide_devbox_sessions_but_preserve_their_native_identity(test_client, app, source_member, activity):
+    from src.activity.service import ActivityService
+
+    rows = {}
+    for run_id, metadata in (
+        ("devbox", {"kind": "crew", "target_kind": "ec2-instance"}),
+        ("crew-model#receipt", {}),
+        ("github", {"channel": "github"}),
+        ("gitlab", {"channel": "gitlab"}),
+        ("eks", {"kind": "crew", "target_kind": "eks-pod"}),
+    ):
+        await activity.add(run_id)
+        rows[run_id] = {
+            "event_id": run_id,
+            "arrived_at": "2026-10-01T12:00:00Z",
+            "tenant_id": source_member.org_id,
+            "user_id": source_member.user_id,
+            "status": "complete",
+            **metadata,
+        }
+    table = Mock()
+    table.query.side_effect = lambda **kwargs: {"Items": [rows[kwargs["KeyConditionExpression"].get_expression()["values"][1]]]}
+    ddb = Mock()
+    ddb.Table.return_value = table
+    service = ActivityService(table_name="test-activity", dynamodb_resource=ddb)
+    app.dependency_overrides[project_routes.get_service] = lambda: service
+
+    for include_non_triggering in (False, True):
+        result = await test_client.get(activity.url, params={"include_non_triggering": include_non_triggering})
+        assert result.status_code == 200, result.text
+        assert {item["invocation_id"] for item in result.json()["items"]} == {"github", "gitlab", "eks"}
+    grouped = await test_client.get(activity.url, params={"view": "chains"})
+    assert grouped.status_code == 200, grouped.text
+    assert {chain["root"]["invocation_id"] for chain in grouped.json()["chains"]} == {"github", "gitlab", "eks"}
+    host = await test_client.get(activity.url + "/devbox")
+    assert host.status_code == 200 and host.json()["topic"] == "Dev Box session"
+    assert (await test_client.get(activity.url + "/crew-model%23receipt")).status_code == 404
+
+
 async def test_detail_and_transcript_recheck_membership(test_client, app, db_session, source_member, activity, monkeypatch):
     await activity.add("run", transcript_key="retained/run.md")
     fetch = AsyncMock(return_value="Recorded implementation and results")

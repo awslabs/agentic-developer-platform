@@ -86,6 +86,7 @@ def test_agent_control_keeps_the_full_authorization_test_selection():
     ports = next(step for step in job_steps("gateway-ci.yml", "chat-ports") if "pytest" in str(step.get("run", "")))
     ports_command = shlex.split(ports["run"], comments=True)
     assert "tests/agentauth/" in ports_command and ports_command[ports_command.index("-m") + 1] == "chat_ports"
+    assert "tests/knowledge/test_product_answer_clients.py" in ports_command
 
 
 @pytest.mark.parametrize(

@@ -3,8 +3,9 @@
 terraform {
   required_version = ">= 1.7.0"
   required_providers {
-    aws      = { source = "hashicorp/aws", version = "~> 6.0" }
-    external = { source = "hashicorp/external", version = "~> 2.3" }
+    aws        = { source = "hashicorp/aws", version = "~> 6.0" }
+    external   = { source = "hashicorp/external", version = "~> 2.3" }
+    kubernetes = { source = "hashicorp/kubernetes", version = "~> 2.23" }
   }
   backend "s3" {}
 }
@@ -81,7 +82,7 @@ resource "aws_iam_role_policy" "deployment_identity_management" {
         Resource = concat([
           aws_iam_role.deployment.arn, aws_iam_role.frontend_deployment.arn, aws_iam_role.build.arn, aws_iam_role.scan.arn, aws_iam_role.rules.arn, aws_iam_role.checks.arn,
           aws_iam_policy.deployment_base.arn, aws_iam_policy.deployment_services.arn,
-        ], [for role in aws_iam_role.browser_checks : role.arn], [for role in aws_iam_role.model_checks : role.arn], [for role in aws_iam_role.chat_deployment : role.arn], [for role in aws_iam_role.context_deployment : role.arn], [for role in aws_iam_role.windows_builder : role.arn], [for policy in aws_iam_policy.windows_builder_boundary : policy.arn], distinct(values(var.deployment_role_boundaries)), [for policy in aws_iam_policy.deployment_role_lifecycle : policy.arn])
+        ], [for role in aws_iam_role.browser_checks : role.arn], [for role in aws_iam_role.model_checks : role.arn], [for role in aws_iam_role.chat_deployment : role.arn], [for role in aws_iam_role.context_deployment : role.arn], module.insights_bootstrap.deployment_role_arns, [for role in aws_iam_role.windows_builder : role.arn], [for policy in aws_iam_policy.windows_builder_boundary : policy.arn], distinct(values(var.deployment_role_boundaries)), [for policy in aws_iam_policy.deployment_role_lifecycle : policy.arn])
       },
       {
         Sid = "NeverRemoveWorkloadCeilings", Effect = "Deny", Action = ["iam:DeleteRolePermissionsBoundary"], Resource = "*"

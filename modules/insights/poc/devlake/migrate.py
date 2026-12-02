@@ -27,7 +27,8 @@ def apply_migration(config, sql_path=SCHEMA_SQL):
                   role=config["migration_role"], label=config["migration_label"])
     if (not migration_receipt.HOST.fullmatch(target["host"]) or
             not migration_receipt.RESOURCE_ID.fullmatch(target["resource_id"]) or
-            not all(migration_receipt.IDENTIFIER.fullmatch(target[key]) for key in ("database", "cell")) or
+            not migration_receipt.IDENTIFIER.fullmatch(target["database"]) or
+            not migration_receipt.CELL_ID.fullmatch(target["cell"]) or
             not migration_receipt.ROLE.fullmatch(target["username"]) or
             not migration_receipt.ROLE.fullmatch(target["role"]) or
             not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", target["region"]) or

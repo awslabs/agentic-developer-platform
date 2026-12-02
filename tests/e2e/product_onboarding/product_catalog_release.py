@@ -11,7 +11,7 @@ from src.orchestration.deployment_runtime_contract import ReleaseArtifact, Runti
 WORKFLOW = ".github/workflows/gateway-deploy.yml"
 
 
-def pin_catalog_release(state, selection, store, observe):
+def pin_catalog_release(state, selection, store, observe, *, persist=True):
     plan = state.document["catalog"]["plan"]
     if (not isinstance(selection, dict) or selection.get("repository") != "aws-e/adp"
             or selection.get("environment") != "dev" or selection.get("workflow_path") != WORKFLOW
@@ -82,5 +82,6 @@ def pin_catalog_release(state, selection, store, observe):
         key: value for key, value in binding.items() if key != "observation_ref"
     }:
         raise ValueError("Catalog recovery release differs from original selected artifact")
-    state.save({**state.document, "catalog_release": deepcopy(binding)})
+    if persist:
+        state.save({**state.document, "catalog_release": deepcopy(binding)})
     return deepcopy(binding)

@@ -23,6 +23,8 @@ RUN pip install --no-cache-dir --no-deps /opt/adp-common
 # Copy application code (staged into build dir by bs-agent-context-image.yml pre_build)
 COPY door/ ./door/
 COPY personal_context/ ./personal_context/
+COPY alembic/ ./alembic/
+COPY smoke.py ./
 
 # Non-root user for security
 RUN addgroup --system --gid 10001 appgroup && \
@@ -40,6 +42,10 @@ RUN python /opt/adp-stdlib-security/apply.py --verify-only --manifest-file manif
     && python /opt/adp-stdlib-security/check.py
 
 USER appuser
+
+# Exercise the packaged application and native grammars before publishing.
+# Importing the ASGI app does not enter its infrastructure-dependent lifespan.
+RUN --network=none python -I smoke.py
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

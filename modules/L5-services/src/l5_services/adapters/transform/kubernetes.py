@@ -15,12 +15,13 @@ from botocore.awsrequest import AWSRequest
 class TransformKubernetesAPI:
     def __init__(self, *, endpoint, cluster, ca, region):
         parsed = urlsplit(endpoint)
+        # EKS returns uppercase cluster IDs; DNS case must not look like userinfo or a port.
         if (parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".eks.amazonaws.com")
-                or parsed.netloc != parsed.hostname or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+                or parsed.netloc.lower() != parsed.hostname or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", cluster)
                 or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]", region)):
             raise ValueError("Transform requires protected private EKS configuration")
-        self.endpoint, self.cluster, self.region = endpoint.rstrip("/"), cluster, region
+        self.endpoint, self.cluster, self.region = f"https://{parsed.hostname}", cluster, region
         self.session = boto3.Session(region_name=region)
         self.client = httpx.Client(verify=ssl.create_default_context(
             cadata=base64.b64decode(ca, validate=True).decode()), trust_env=False, follow_redirects=False)

@@ -5,13 +5,12 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.admin.persona_models.retirement import RetirementCandidate, claim_retirement, mark_delivered, mark_failed
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 
 
 @pytest.mark.asyncio
-async def test_real_pg_concurrent_claims_and_expired_lease_fencing(pg_url):
-    upgrade(pg_url, "head")
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_real_pg_concurrent_claims_and_expired_lease_fencing(pg_head_url):
+    engine = create_async_engine(to_async_url(pg_head_url))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     candidate = RetirementCandidate(
         preference_id="pref",

@@ -101,3 +101,41 @@ def test_fence_uses_only_the_grants_the_gateway_role_holds(table):
     _mirror(table)
     assert clear_host_lease_mirror(table, OWNER, "box-a") is True
     assert "crewLease" not in table.get_item(Key=KEY)["Item"]
+
+
+@pytest.mark.parametrize("interleaved", ["revoked", "fenced", "removed", "replaced"])
+def test_publication_cannot_overwrite_a_concurrent_lease_fence(table, interleaved):
+    from botocore.exceptions import ClientError
+
+    from src.crew.host_lease import _write_host_mirror
+
+    before = _mirror(table)
+    extended = {**before["crewLease"], "expires_at": before["crewLease"]["expires_at"] + 600}
+    if interleaved == "removed":
+        table.delete_item(Key=KEY)
+    else:
+        changed = {**before, "crewLeaseState": interleaved}
+        if interleaved == "fenced":
+            changed.pop("crewLease")
+        if interleaved == "replaced":
+            changed["crewLease"] = {**extended, "generation": 26}
+        table.put_item(Item=changed)
+    retained = table.get_item(Key=KEY).get("Item")
+    with pytest.raises(ClientError, match="ConditionalCheckFailedException"):
+        _write_host_mirror(table, OWNER, before, extended)
+    assert table.get_item(Key=KEY).get("Item") == retained
+
+
+def test_exact_mirror_cas_supports_first_publish_renewal_and_fenced_restart(table):
+    from src.crew.host_lease import _write_host_mirror
+
+    initial = _mirror(table)
+    table.delete_item(Key=KEY)
+    _write_host_mirror(table, OWNER, None, initial["crewLease"])
+    extended = {**initial["crewLease"], "expires_at": initial["crewLease"]["expires_at"] + 600}
+    _write_host_mirror(table, OWNER, initial, extended)
+    assert table.get_item(Key=KEY)["Item"]["crewLease"] == extended
+    assert clear_host_lease_mirror(table, OWNER, "box-a")
+    fenced = table.get_item(Key=KEY)["Item"]
+    _write_host_mirror(table, OWNER, fenced, extended)
+    assert table.get_item(Key=KEY)["Item"]["crewLease"] == extended

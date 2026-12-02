@@ -20,7 +20,11 @@ import subprocess
 import tempfile
 
 REPOSITORIES = {
-    "python-base": {"adp-superplane-api", "adp-superplane-paid-worker"},
+    "python-base": {
+        "adp-superplane-api",
+        "adp-superplane-paid-worker",
+        "adp-superplane-executor",
+    },
     "skypilot": {"adp-superplane-skypilot"},
 }
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")

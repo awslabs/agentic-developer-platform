@@ -111,7 +111,7 @@ export function streamedMessage(message) {
   return events.join('');
 }
 
-export async function startProxy(bridge, { maxTokens, maxTurns, finalReportTool }) {
+export async function startProxy(bridge, { maxTokens, maxTurns, finalReportTool, forceReportTool = true }) {
   let modelTurns = 0;
   const token = randomBytes(32).toString('hex');
   const server = http.createServer(async (req, res) => {
@@ -143,7 +143,7 @@ export async function startProxy(bridge, { maxTokens, maxTurns, finalReportTool 
              'Batch independent tool calls; reserve the last two turns for report submission and validation correction.');
           const system = normalized.sdk_request.system;
           normalized.sdk_request.system = [...(Array.isArray(system) ? system : system ? [{type:'text', text:system}] : []), {type:'text', text:guidance}];
-          if (remaining <= 2 && normalized.sdk_request.tools?.some(tool => tool.name === finalReportTool)) {
+          if (forceReportTool && remaining <= 2 && normalized.sdk_request.tools?.some(tool => tool.name === finalReportTool)) {
             normalized.sdk_request.tool_choice = { type: 'tool', name: finalReportTool, disable_parallel_tool_use: true };
           }
         }

@@ -37,6 +37,73 @@ class Authority:
         return await self.recover(tool, headers)
 
 
+@pytest.mark.parametrize("failed,lost", [(False, False), (False, True), (True, False), (True, True)])
+@pytest.mark.parametrize("null_options", [False, True])
+def test_answer_receipt_recovery_and_cleanup(search_table, failed, lost, null_options):
+    call = {**CALL, "tool": "websearch___answer", "arguments": {
+        "query": "A research question. " * 20,
+        "filters": {"domainFilter": {"include": ["docs.example.org"]}}}}
+    expected = json.loads(json.dumps(call["arguments"]))
+    if null_options:
+        call["arguments"]["userLocation"] = None
+        call["arguments"]["filters"]["publishedDateFilter"] = None
+        call["arguments"]["filters"]["domainFilter"]["exclude"] = None
+
+    class AnswerProvider(AgentCoreClient):
+        def __init__(self):
+            self.calls = []
+            self.store = GatewaySearch(search_table)
+
+        async def invoke(self, tool, arguments, decision):
+            claims = {"principal": decision.principal.model_dump(exclude={"root_human_id"}),
+                      "receipt_id": decision.receipt_id}
+            if tool == "websearch___answer":
+                # AgentCore's Lambda target schema accepts objects, not null.
+                assert {key: value for key, value in arguments.items()
+                        if key not in {"execution_id", "request_id"}} == expected
+                def paid_answer(question, *, before_search):
+                    before_search()
+                    self.calls.append(question)
+                    if failed:
+                        return {"status": "failed", "error": {"code": "provider_rejected", "message": "Domain refused"}}
+                    return {"status": "completed", "answer": "Evidence [[1](https://docs.example.org/a)]",
+                            "sources": [{"url": "https://docs.example.org/a"}], "estimated_answer_usd": 0.01}
+
+                receipt = self.store.answer(arguments, claims, paid_answer, lambda: (claims, arguments))
+                if lost:
+                    raise RuntimeError("reply lost after durable answer")
+            else:
+                assert tool == "websearch___operation_get"
+                receipt = self.store.operation_get(arguments, claims)
+            return {"jsonrpc": "2.0", "result": {"result": receipt}}
+
+    provider = AnswerProvider()
+    client = TestClient(create_app(gateway=Authority(), agentcore=provider))
+    first = client.post("/agent/tools/call", json=call, headers=HEADERS)
+    assert first.status_code == (202 if lost else 200)
+    execution = first.json()["execution_id"]
+    path = f'/agent/tools/executions/{execution}/operations/{call["request_id"]}'
+    recovered = client.get(path, params={"tool": call["tool"]}, headers=HEADERS)
+    assert recovered.status_code == 200 and recovered.json()["status"] == "confirmed"
+    assert recovered.json()["result_status"] == ("error" if failed else "success")
+    assert provider.calls == [expected]
+    assert client.post("/agent/tools/call", json=call, headers=HEADERS).json() == recovered.json()
+    closed = client.post(f'/agent/tools/executions/{execution}/close', params={"tool": call["tool"]}, headers=HEADERS)
+    assert closed.status_code == 200 and closed.json()["cleanup_status"] == "confirmed"
+    assert provider.calls == [expected]
+
+
+def test_invalid_answer_is_rejected_before_authorization_and_reservation(search_table):
+    class NoAdmission(Authority):
+        async def authorize(self, *args, **kwargs):
+            pytest.fail("Invalid answer must not reserve a paid operation")
+
+    client = TestClient(create_app(gateway=NoAdmission(), agentcore=object()))
+    reply = client.post("/agent/tools/call", json={**CALL, "tool": "websearch___answer", "arguments": {
+        "query": "q", "filters": {"publishedDateFilter": {"from": "2026-11-07", "to": "2026-11-01"}}}}, headers=HEADERS)
+    assert reply.status_code == 422
+
+
 @pytest.fixture
 def search_table(monkeypatch):
     with mock_aws():

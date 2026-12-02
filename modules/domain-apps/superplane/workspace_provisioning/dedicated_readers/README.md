@@ -37,6 +37,10 @@ Installation is supported only in management mode. Prepare the empty projection
 through `installation.dedicated_readers.prepare_projection` under the native
 Installer lock, then pin its returned UID in `dedicated_readers.projection`.
 Use the reviewed Terraform outputs for role/entry identities and cluster TLS.
+Each workspace accepts an explicit `region`, defaulting to the management region
+for existing inputs. The exact cluster and access-entry ARNs must match it; EKS
+metadata and the authentication signature use that region. Management IRSA,
+installation ownership and the projection endpoint retain their original scope.
 Supply a separately installation-tagged Secrets Manager credential pair at
 `adp/<environment>/superplane/dedicated-reader-auth`. The source contains exactly
 `credential` and `signing_key`, each at least 48 characters. The installer appends

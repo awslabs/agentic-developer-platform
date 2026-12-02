@@ -13,13 +13,33 @@ class PrIdentityError(Exception):
     """The provider could not confirm the requested identity; never includes credentials."""
 
 
-async def resolve_pr_identity(*, org_id: str, installation_id: int, repo: str, pr_number: int) -> PullRequestIdentity:
+async def resolve_pr_identity(*, org_id: str, installation_id: int | None, repo: str, pr_number: int, binding=None) -> PullRequestIdentity:
     """Read identity under the tenant's authorized installation and repository.
 
     Callers authorize the tenant, installation and repository before calling. The
     PR number selects an artifact; its immutable IDs and head come only from GitHub.
     """
     from src.knowledge.github_app_service import mint_installation_token_with_expiry, resolve_tenant_app_credentials
+
+    if binding is not None and getattr(binding, "provider", "github") == "gitlab":
+        from .gitlab_provider import GitlabFlowClient
+
+        try:
+            if org_id != binding.org_id or repo != binding.repo or installation_id is not None:
+                raise ValueError()
+            provider = await GitlabFlowClient.for_binding(binding)
+            mr = await provider.merge_request(pr_number)
+            return PullRequestIdentity(
+                provider_repository_id=binding.provider_repository_id,
+                provider_pr_node_id=str(mr["id"]),
+                repo=repo,
+                pr_number=pr_number,
+                head_sha=mr["sha"],
+                provider="gitlab",
+                provider_instance=binding.provider_instance,
+            )
+        except Exception:
+            raise PrIdentityError("Merge-request identity could not be verified.") from None
 
     if (
         not org_id
@@ -77,7 +97,7 @@ async def resolve_pr_identity(*, org_id: str, installation_id: int, repo: str, p
         raise PrIdentityError("Pull-request identity could not be verified.") from None
 
 
-async def resolve_head_check_runs(*, org_id: str, installation_id: int, repo: str, head_sha: str) -> frozenset[str]:
+async def resolve_head_check_runs(*, org_id: str, installation_id: int | None, repo: str, head_sha: str, binding=None) -> frozenset[str]:
     """The check runs the provider reports for one exact commit (#5146).
 
     Review evidence that cites a check run is only evidence if that check run really
@@ -109,6 +129,26 @@ async def resolve_head_check_runs(*, org_id: str, installation_id: int, repo: st
             this as "not verified" and refuse, never as an empty set: the two are
             indistinguishable to a later reader and mean opposite things.
     """
+    if binding is not None and getattr(binding, "provider", "github") == "gitlab":
+        from .gitlab_provider import GitlabFlowClient
+
+        try:
+            if org_id != binding.org_id or repo != binding.repo or installation_id is not None or not re.fullmatch(r"[a-f0-9]{40}", head_sha):
+                raise ValueError()
+            provider = await GitlabFlowClient.for_binding(binding)
+            refs = set()
+            pipelines = await provider.pages(f"/merge_requests/{binding.pr_number}/pipelines")
+            for item in pipelines:
+                if item.get("sha") != head_sha:
+                    continue
+                pipeline = await provider.pipeline(item["id"], head_sha)
+                refs.add(f"gitlab-pipeline:{pipeline['id']}")
+                for job in await provider.jobs(pipeline):
+                    refs.add(f"gitlab-job:{job['id']}")
+            return frozenset(refs)
+        except Exception:
+            raise PrIdentityError("Pipeline evidence could not be verified.") from None
+
     from src.knowledge.github_app_service import mint_installation_token_with_expiry, resolve_tenant_app_credentials
 
     if (

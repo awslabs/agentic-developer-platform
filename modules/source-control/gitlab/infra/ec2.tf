@@ -11,6 +11,7 @@ locals {
     }) : ""
     gitlab_domain          = var.gitlab_domain
     cloudfront_domain      = var.cloudfront_domain
+    registry_configuration = var.container_registry_enabled ? templatefile("${path.module}/templates/container_registry.rb.tpl", { registry_host = var.container_registry_domain }) : ""
     environment            = var.environment
     aws_region             = var.aws_region
     gitlab_package_version = var.gitlab_package_version
@@ -26,6 +27,21 @@ locals {
 }
 
 resource "aws_instance" "gitlab" {
+  # First boot reads these parameters and uses these permissions immediately.
+  # Terraform must complete their creation before launching the instance.
+  depends_on = [
+    aws_ssm_parameter.oidc_client_id,
+    aws_ssm_parameter.oidc_client_secret,
+    aws_ssm_parameter.oidc_issuer,
+    aws_ssm_parameter.gitlab_url,
+    aws_iam_role_policy.ssm_oidc,
+    aws_iam_role_policy.instance_portal_sso,
+    aws_iam_role_policy.s3_backup_managed,
+    aws_iam_role_policy_attachment.ssm,
+    aws_secretsmanager_secret_policy.reconciler_admin,
+    aws_secretsmanager_secret_policy.gitlab_root_password,
+    aws_security_group_rule.secretsmanager_endpoint_from_gitlab,
+  ]
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
   subnet_id              = local.private_subnets[0]
@@ -33,12 +49,10 @@ resource "aws_instance" "gitlab" {
   iam_instance_profile   = aws_iam_instance_profile.gitlab.name
   key_name               = var.key_name != "" ? var.key_name : null
 
-  # GitLab is stateful (repos/DB on a retained root volume): replacing the
-  # instance on user_data edits would leave its data on an unattached disk. With
-  # false, the provider updates user_data via stop/start (~2-3 min outage,
-  # volume preserved); the new user_data only executes on a from-scratch
-  # rebuild, so config changes must be applied manually via gitlab-ctl
-  # reconfigure (see issue #3588 Deployment notes).
+  # GitLab is stateful. Birth user-data is immutable: stop/start does not rerun
+  # cloud-init and can erase the original failure status. The canonical driver
+  # explicitly converges selected host artifacts over SSM, including narrowly
+  # verified first-boot repair, while retaining repositories and credentials.
   user_data_replace_on_change = false
 
   # Cloud-init accepts gzip payloads; EC2 limits the decoded upload to 16 KiB.
@@ -68,6 +82,6 @@ resource "aws_instance" "gitlab" {
   })
 
   lifecycle {
-    ignore_changes = [ami] # Don't replace instance on AMI update
+    ignore_changes = [ami, user_data_base64]
   }
 }

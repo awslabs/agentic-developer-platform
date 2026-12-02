@@ -10,6 +10,9 @@ import { HARNESS_CONTRACT_REVISION } from '../dist/admission.js';
 import { runAdmittedSession } from '../dist/session.js';
 
 const toolError = process.argv.includes('--tool-error');
+const slowStartup = process.argv.includes('--slow-startup');
+const startupRefused = process.argv.includes('--startup-refused');
+const durationMs = slowStartup ? 30000 : 15000;
 const completionMode = process.argv.find(value => value.startsWith('--completion-'))?.slice('--completion-'.length);
 const modelLimit = completionMode === 'exhausted' ? 4 : completionMode ? 3 : 2;
 let completionChecks = 0, revoked = false;
@@ -21,11 +24,11 @@ const snapshot = snapshotPersona(JSON.stringify({ schemaVersion: 1, key: 'gpt-fi
   instructions: 'Read the admitted evidence; report missing information accurately.',
   skills: [{ id: 'evidence-skill', sha256: sha256(skill), requiredCapabilities: ['repository.read'], requiredTools: ['read_evidence'] }],
   requiredCapabilities: capabilities, optionalCapabilities: [], surfaces: ['task-api'], completionPolicy: completionMode ? 'validated-change' : 'report', effort: 'medium',
-  limits: { maxTurns: modelLimit, maxContextBytes: 60000, maxDurationMs: 15000 } }), new Map([['evidence-skill', skill]]));
+  limits: { maxTurns: modelLimit, maxContextBytes: 60000, maxDurationMs: durationMs } }), new Map([['evidence-skill', skill]]));
 const layers = Object.fromEntries(['tenant', 'principal', 'run', 'surface', 'runtime'].map(key => [key, capabilities]));
 const policy = { personaKey: 'gpt-fixture', personaDigest: snapshot.digest, compatibilityClass: 'codex-sdk', harnessRevision: HARNESS_CONTRACT_REVISION,
   canonicalModel: 'gpt-5-codex', allowedEfforts: ['medium'], capabilityLayers: layers,
-  limits: { maxTurns: modelLimit, maxContextBytes: 60000, maxDurationMs: 15000 }, deadlineMs: Date.now() + 60000 };
+  limits: { maxTurns: modelLimit, maxContextBytes: 60000, maxDurationMs: durationMs }, deadlineMs: Date.now() + 60000 };
 const input = { runId: 'fixture-run', snapshot, policy, source: { kind: 'task-api', taskId: 'tsk_fixture', generation: 1 },
   repository: { provider: 'github', repositoryId: 'fixture/repository', sourceRevision: 'a'.repeat(40) },
   prompt: 'Read fixture evidence and assess the requirement.', maxOutputTokens: 100, maxResponseBytes: 8192, signal: AbortSignal.timeout(30000) };
@@ -33,7 +36,16 @@ const before = await readdir(tmpdir());
 const requests = [], calls = [], progress = [];
 let checks = 0;
 const host = {
-  async assertCurrent(signal) { signal.throwIfAborted(); if (revoked) throw new Error('fixture revoked'); checks++; },
+  async assertCurrent(signal) {
+    signal.throwIfAborted();
+    if (revoked) throw new Error('fixture revoked');
+    checks++;
+    // The fourth check is tools/list, after session, turn and initialize.
+    // Exercise the real SDK's startup timer with a slow but authorized gateway.
+    if (slowStartup && checks === 4) await new Promise(resolve => setTimeout(resolve, 11000));
+    if (startupRefused && checks === 4) throw new Error('private-admission-error-sentinel');
+    signal.throwIfAborted();
+  },
   ...(completionMode ? { async verifyCompletion() {
     completionChecks++;
     if (completionMode === 'unknown') throw new Error('fixture unknown completion');
@@ -85,6 +97,16 @@ await assert.rejects(runAdmittedSession({ ...input, repository: undefined }, hos
 await assert.rejects(runAdmittedSession(input, { ...host, toolBroker: undefined }), /capabilities unavailable/);
 await assert.rejects(runAdmittedSession(input, { ...host, toolBroker: { ...host.toolBroker, definitions: host.toolBroker.definitions.map(tool => ({ ...tool, name: 'wrong_' + tool.name })) } }), /Required skill tool unavailable/);
 assert.equal(requests.length, 0);
+if (startupRefused) {
+  await assert.rejects(runAdmittedSession(input, host), {
+    message: 'Required ADP tool server failed to initialize; SDK session did not start',
+  });
+  assert.equal(requests.length, 0, 'Refused startup reached inference');
+  assert.equal(calls.length, 0, 'Refused startup executed a tool');
+  assert.deepEqual((await readdir(tmpdir())).sort(), before.sort(), 'Refused session storage survived cleanup');
+  console.log('Refused startup: safe diagnosis, no inference or effects, and cleanup passed.');
+  process.exit(0);
+}
 if (completionMode && completionMode !== 'repair') {
   const error = completionMode === 'revoked' ? /fixture revoked/ : completionMode === 'unknown' ? /fixture unknown completion/ : /completion evidence was not verified/;
   await assert.rejects(runAdmittedSession(input, host), error);

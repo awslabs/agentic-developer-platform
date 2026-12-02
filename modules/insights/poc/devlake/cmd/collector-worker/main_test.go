@@ -28,6 +28,67 @@ func TestEntryPointDisabledBeforeDependencies(test *testing.T) {
 	}
 }
 
+func TestPickupEntryPointRejectsUnboundCell(test *testing.T) {
+	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	test.Setenv("DEVLAKE_CELL_ID", "cell")
+	path := filepath.Join(test.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"GatewayURL":"https://gateway.example.test","Region":"us-east-1","CellID":"other","Cells":[{"ID":"other"}]}`), 0600); err != nil {
+		test.Fatal(err)
+	}
+	factory := func(address, region string) (*worker.Gateway, error) {
+		return &worker.Gateway{}, nil
+	}
+	var output, errors bytes.Buffer
+	if code := run([]string{"--pickup", "--config", path}, &output, &errors, factory, celldb.Open); code != 2 ||
+		!strings.Contains(errors.String(), "collection_configuration_invalid") || output.Len() != 0 {
+		test.Fatalf("unbound cell entered pickup runtime: %d %q", code, errors.String())
+	}
+}
+
+func TestSealedWorkerConfigEntryPoint(test *testing.T) {
+	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	identity := sha256.Sum256([]byte("job-one\x00attempt-one"))
+	encoded := hex.EncodeToString(identity[:16])
+	batchID := encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/internal/v1/collection-jobs/tenant-one/job-one/receipt" || request.Method != "POST" {
+			test.Errorf("unexpected worker request: %s", request.URL.Path)
+			response.WriteHeader(404)
+			return
+		}
+		_ = json.NewEncoder(response).Encode(map[string]any{
+			"job_id": "job-one", "tenant_id": "tenant-one", "state": "succeeded", "attempt_id": "attempt-one", "lease_fence": 1,
+			"receipt": map[string]any{"batch_id": batchID, "content_digest": strings.Repeat("a", 64), "items": 2},
+		})
+	}))
+	defer server.Close()
+	path := filepath.Join(test.TempDir(), "config.json")
+	config := worker.Config{GatewayURL: server.URL, TenantID: "tenant-one", JobID: "job-one", ClaimKey: "private-claim-key"}
+	data, err := json.Marshal(config)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		test.Fatal(err)
+	}
+	factory := func(address, region string) (*worker.Gateway, error) {
+		return &worker.Gateway{URL: address, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}, nil
+	}
+	var output, errors bytes.Buffer
+	if code := run([]string{"--config", path}, &output, &errors, factory, nil); code != 0 {
+		test.Fatalf("sealed worker configuration failed: %d %s", code, errors.String())
+	}
+	var receipt worker.Result
+	if json.Unmarshal(output.Bytes(), &receipt) != nil || receipt.BatchID != batchID || receipt.Items != 2 {
+		test.Fatalf("sealed worker receipt changed: %s", output.String())
+	}
+	if strings.Contains(output.String(), config.ClaimKey) {
+		test.Fatal("worker revealed private claim key")
+	}
+}
+
 func TestPostgresWorkerEntryPoint(test *testing.T) {
 	if os.Getenv("DEVLAKE_S03_WRITER_DSN") == "" {
 		test.Skip("requires isolated PostgreSQL writer and reader roles")
@@ -111,6 +172,8 @@ func TestPostgresWorkerEntryPoint(test *testing.T) {
 					}
 				case "pull_request":
 					payload = []byte(fmt.Sprintf(`[{"id":8,"title":"PR","state":"closed","url":"https://api.github.com/repos/fixture/repo/pulls/1","created_at":%q,"updated_at":%q,"merged_at":%q}]`, now.Add(-time.Hour).Format(time.RFC3339), now.Format(time.RFC3339), now.Format(time.RFC3339)))
+				case "workflow_run":
+					payload = []byte(`{"workflow_runs":[]}`)
 				}
 			} else if kind == "board" {
 				payload = []byte(`{"id":91,"name":"board"}`)
@@ -194,7 +257,7 @@ func TestPostgresWorkerEntryPoint(test *testing.T) {
 	invoke(1)
 	mode = ""
 	first := invoke(0)
-	if !finished || first.Items != 5 || pageReads != 5 {
+	if !finished || first.Items != 5 || pageReads != 6 {
 		test.Fatalf("incomplete run: %+v pages %d finished %t", first, pageReads, finished)
 	}
 	batch, err := collection.LoadSealedBatch(test.Context(), reader, "fixture-cell", first.BatchID)

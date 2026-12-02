@@ -165,6 +165,14 @@ class AWS:
                     "arn": f"arn:aws:eks:{HOME}:{ACCOUNT}:cluster/test",
                     "endpoint": "https://test.eks.amazonaws.com",
                     "certificateAuthority": {"data": "fixture-ca"},
+                    "remoteNetworkConfig": {
+                        "remoteNodeNetworks": [
+                            {"cidrs": [self.sides[REMOTE]["node_cidr"]]}
+                        ],
+                        "remotePodNetworks": [
+                            {"cidrs": [self.sides[REMOTE]["pod_cidr"]]}
+                        ],
+                    },
                     "resourcesVpcConfig": {
                         "vpcId": self.sides[HOME]["vpc_id"],
                         "endpointPrivateAccess": True,

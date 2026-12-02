@@ -101,11 +101,17 @@ resource "kubernetes_deployment" "browser" {
           run_as_non_root = true
           run_as_user     = 1001
           run_as_group    = 1001
+          seccomp_profile { type = "RuntimeDefault" }
         }
         container {
           name    = "browser"
           image   = var.browser_service_image
           command = ["python3", "-m", "agentcore_tools.browser_http"]
+          security_context {
+            run_as_non_root            = true
+            allow_privilege_escalation = false
+            capabilities { drop = ["ALL"] }
+          }
           env {
             name  = "AWS_REGION"
             value = var.aws_region

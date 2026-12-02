@@ -137,7 +137,7 @@ def test_legacy_fallback_survives_handoff_redeploy_and_rollback(cloud):
             "valueFrom": {"configMapKeyRef": {"name": catalogue_binding.NAME, "key": name, "optional": True}},
         }
         for name in sorted(catalogue_binding.CATALOGUE_FIELDS)
-        if not name.startswith("ADP_TOOLS_ATLASSIAN_")
+        if not name.startswith(("ADP_TOOLS_ATLASSIAN_", "ADP_TOOLS_RECONCILER_"))
     ]
     original = copy.deepcopy(current)
     prepared = cloud.preparer().prepare()
@@ -219,3 +219,55 @@ def test_old_plan_without_original_configuration_is_refused_before_fencing(cloud
         handoff_release.execute(prepared, cloud.backend(prepared, cloud.env), core, clock=lambda: 150)
     assert core.calls == ["read"]
     assert cloud.calls == []
+
+
+@pytest.mark.parametrize("drift", [None, "role_arn", "key_arn", "url"])
+def test_write_activation_publishes_recovery_binding_and_rollback_removes_it(cloud, drift):
+    import catalogue_binding
+    import handoff_release
+    from tool_adapters.atlassian import WRITE_TOOLS
+    from tool_adapters.config import AdapterConfiguration
+
+    settings = cloud.runtime_settings["observation"]
+    schemas = {alias: {"type": "object", "properties": {}} for alias in WRITE_TOOLS}
+    settings.update(
+        write_enabled=True,
+        write_schemas=schemas,
+        write_schemas_sha256={
+            alias: hashlib.sha256(catalogue_binding.canonical(schema).encode()).hexdigest()
+            for alias, schema in schemas.items()
+        },
+        reconciler_role_arn="arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler",
+        reconciler_key_arn="arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
+        reconcile_url="https://api123-vpce-01234567.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/atlassian/reconcile",
+    )
+    cloud.reconciliation = {
+        "role_arn": settings["reconciler_role_arn"],
+        "key_arn": settings["reconciler_key_arn"],
+        "url": settings["reconcile_url"],
+    }
+    if drift:
+        cloud.reconciliation[drift] = "unapproved"
+        with pytest.raises(ValueError, match="adapter_handoff_refused"):
+            cloud.preparer().prepare()
+        assert not any(call in cloud.calls for call in ("update_rest_api", "modify_vpc_endpoint", "update_stage"))
+        return
+    prepared = cloud.preparer().prepare()
+    backend = cloud.backend(prepared, cloud.env)
+    release = prepared["plan"]["after"]["release"]
+    configuration = AdapterConfiguration.model_validate(cloud.runtime_settings)
+    catalogue_binding.install(backend, release, configuration)
+    catalogue_binding.verify(backend, release, configuration)
+    for values in cloud.catalogue_maps.values():
+        assert values["ADP_TOOLS_ATLASSIAN_READBACK_URL"] == settings["reconcile_url"]
+        assert values["ADP_TOOLS_RECONCILER_ROLE_ARN"] == settings["reconciler_role_arn"]
+        assert values["ADP_TOOLS_RECONCILER_KEY_ARN"] == settings["reconciler_key_arn"]
+        assert values["ADP_TOOLS_ATLASSIAN_WRITES_ENABLED"] == "true"
+        assert len(values["ADP_TOOLS_ATLASSIAN_WRITES_SHA256"]) == 64
+    restored = handoff_release.restored(prepared["plan"])["release"]
+    catalogue_binding.install(backend, restored)
+    catalogue_binding.verify(backend, restored)
+    for values in cloud.catalogue_maps.values():
+        assert "ADP_TOOLS_ATLASSIAN_READBACK_URL" not in values
+        assert "ADP_TOOLS_RECONCILER_ROLE_ARN" not in values
+        assert "ADP_TOOLS_RECONCILER_KEY_ARN" not in values

@@ -21,6 +21,7 @@ spec:
       metadata:
         annotations:
           karpenter.sh/do-not-disrupt: "true"
+          eks.amazonaws.com/skip-containers: scoped-controller
       spec:
         serviceAccountName: superplane-paid-worker
         automountServiceAccountToken: false

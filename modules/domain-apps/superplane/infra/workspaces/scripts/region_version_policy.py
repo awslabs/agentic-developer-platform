@@ -7,7 +7,7 @@
     condition = can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.aws_region))
     condition = can(regex("^1\\.(2[5-9]|3[0-9])$", var.cluster_version))
 
-Both accept targets that do not exist. `xx-fake-1` matches the region pattern. `us-east-2` is
+Both accept targets that do not exist. `xx-fake-1` matches the region pattern. `us-west-1` is
 a real region but not one this platform is reviewed for. `1.25` matches the version pattern and
 left EKS standard support in May 2024 — an apply against it either fails or lands a cluster
 already outside its support window. `1.39` matches and does not exist yet, so a workspace
@@ -57,7 +57,7 @@ from dataclasses import dataclass
 # EKS Kubernetes version support calendar. Load-bearing: it is what makes "supported" a claim
 # with a scope rather than an assertion of timeless fact, and it is what a reviewer looks at
 # first to decide whether the snapshot is still worth trusting.
-POLICY_REVIEWED_ON = "2026-09-20"
+POLICY_REVIEWED_ON = "2026-11-11"
 
 
 class UnsupportedTargetError(Exception):
@@ -78,6 +78,7 @@ class UnsupportedTargetError(Exception):
 # ---------------------------------------------------------------------------
 SUPPORTED_REGIONS: dict[str, str] = {
     "us-east-1": "Primary. The rate table's base region; all published prices are quoted here.",
+    "us-east-2": "Ohio. Reviewed US workspace placement with exact regional service prices.",
     "us-west-2": "Secondary US region for workspaces with a west-coast residency requirement.",
     "eu-west-1": "EU residency. Required for tenants whose data may not leave the EU.",
     "eu-central-1": "EU residency, Frankfurt — for tenants with a German residency requirement.",
@@ -89,9 +90,9 @@ SUPPORTED_REGIONS: dict[str, str] = {
 # region is real and the answer is still no" — an operator who mistyped needs a different
 # message from one whose request was considered and declined.
 EXCLUDED_REGIONS: dict[str, str] = {
-    "us-east-2": (
-        "a real region, but not reviewed for this platform: no tenant has a residency "
-        "requirement for it and every additional region is a rate table and a support surface"
+    "us-west-1": (
+        "a real region, but not reviewed for this platform: regional service "
+        "availability and prices have not been qualified"
     ),
     "ap-east-1": (
         "opt-in region. An apply fails unless the account has enabled it, and whether it is "
@@ -160,7 +161,7 @@ VERSION_SUPPORT: dict[str, VersionSupport] = {
         "date and a tier its own date contradicted, and it priced the control plane at "
         "$73/month instead of $438.",
     ),
-    "1.34": VersionSupport("1.34", "standard", "2026-11-30"),
+    "1.34": VersionSupport("1.34", "standard", "2026-12-02"),
     "1.35": VersionSupport("1.35", "standard", "2027-03-27"),
 }
 
@@ -279,6 +280,7 @@ HOURS_PER_MONTH = 730
 # us-east-1 is exactly 1.0 by definition, being the table's base.
 REGION_PRICE_MULTIPLIER: dict[str, float] = {
     "us-east-1": 1.00,
+    "us-east-2": 1.00,
     "us-west-2": 1.00,
     "eu-west-1": 1.10,
     "eu-central-1": 1.14,

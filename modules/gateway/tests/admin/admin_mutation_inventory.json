@@ -357,6 +357,13 @@
     "classification": "durable-operation"
   },
   {
+    "method": "PUT",
+    "path": "/admin/organizations/{org_id}/dev-box-policy",
+    "module": "src.admin.routes",
+    "endpoint": "update_dev_box_policy",
+    "classification": "durable-operation"
+  },
+  {
     "method": "DELETE",
     "path": "/admin/organizations/{org_id}/hierarchy/{kind}/{key}",
     "module": "src.admin.hierarchy",
@@ -546,6 +553,13 @@
     "classification": "existing-writer"
   },
   {
+    "method": "PUT",
+    "path": "/admin/persona-models/probe-destination/{environment}",
+    "module": "src.admin.persona_models.probe_destination_routes",
+    "endpoint": "prepare_probe_destination",
+    "classification": "existing-writer"
+  },
+  {
     "method": "POST",
     "path": "/admin/policies/preview",
     "module": "src.admin.routes",
@@ -585,6 +599,13 @@
     "path": "/admin/registry/agents/{agent_id}",
     "module": "src.admin.routes",
     "endpoint": "update_registry_agent",
+    "classification": "durable-operation"
+  },
+  {
+    "method": "POST",
+    "path": "/admin/smart-endpoint/operations",
+    "module": "src.admin.smart_endpoint.routes",
+    "endpoint": "admit_operation",
     "classification": "durable-operation"
   },
   {
@@ -731,6 +752,13 @@
     "method": "PUT",
     "path": "/me/persona-models/{persona_key}",
     "module": "src.admin.persona_models.self_routes",
+    "endpoint": "set_my_preference",
+    "classification": "existing-writer"
+  },
+  {
+    "method": "PUT",
+    "path": "/me/smart-endpoint",
+    "module": "src.admin.smart_endpoint.self_routes",
     "endpoint": "set_my_preference",
     "classification": "existing-writer"
   },

@@ -132,6 +132,9 @@ class RateLimitEnforcementMiddleware:
         headers: list[tuple[bytes, bytes]] = [
             (b"content-type", b"application/json"),
             (b"content-length", str(len(body_bytes)).encode()),
+            # This response precedes provider admission; workers may wait and
+            # retry it without replaying a potentially charged model stream.
+            (b"x-adp-admission-rejected", b"rate_limit"),
             (b"retry-after", str(retry_after).encode()),
             (b"x-ratelimit-remaining", str(result.remaining or 0).encode()),
         ]

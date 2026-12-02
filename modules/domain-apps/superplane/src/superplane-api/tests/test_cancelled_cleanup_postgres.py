@@ -118,12 +118,17 @@ async def interrupted(workload, worker_runtime, ledger, monkeypatch):
     c = workload
     created = await api_create(c)
     worker = await worker_runtime.publish(created)
-    for step_id in ("1", "2"):
+    deploy_step = next(
+        step for step in worker.plan.steps if step["operation_kind"] == "deploy"
+    )
+    for step in worker.plan.steps:
+        if step == deploy_step:
+            break
         await worker.server.dispatch(
             {
                 "token": worker.token,
                 "method": "execute_step",
-                "arguments": {"step_id": step_id},
+                "arguments": {"step_id": step["step_id"]},
             }
         )
     original_provider = worker.server._provider_call
@@ -139,7 +144,7 @@ async def interrupted(workload, worker_runtime, ledger, monkeypatch):
             {
                 "token": worker.token,
                 "method": "execute_step",
-                "arguments": {"step_id": "3"},
+                "arguments": {"step_id": deploy_step["step_id"]},
             }
         )
     worker.server._provider_call = original_provider

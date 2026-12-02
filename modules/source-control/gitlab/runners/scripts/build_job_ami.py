@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,6 +37,10 @@ def source_inputs(config, images, root=ROOT):
         require(isinstance(config.get(key), str) and re.fullmatch(pattern, config[key]) is not None)
     account, region = config["account_id"], config["region"]
     require(config.get("instance_profile") == "adp-dev-gitlab-runner-image-builder")
+    endpoint_ids = config.get("ssm_endpoint_ids", {})
+    require(isinstance(endpoint_ids, dict) and (not endpoint_ids or set(endpoint_ids) == {"ssm", "ssmmessages"}))
+    require(all(isinstance(value, str) and re.fullmatch(r"vpce-[0-9a-f]{8,17}", value)
+                for value in endpoint_ids.values()) and len(set(endpoint_ids.values())) == len(endpoint_ids))
     require(isinstance(config.get("expected_role_arn"), str)
             and re.fullmatch(rf"arn:aws:iam::{account}:role/[a-zA-Z0-9+=,.@_/-]+", config["expected_role_arn"]) is not None)
     require(images.get("status") == "images_published" and images.get("local_only") is False
@@ -57,7 +62,8 @@ def source_inputs(config, images, root=ROOT):
     values = {key: config[key] for key in fields if key != "cluster_name"}
     values.update(instance_profile=config["instance_profile"], job_image=images["images"]["job"],
                   helper_image=images["images"]["helper"], image_verifier_sha256=verifier_hash,
-                  bootstrap_sha256=hashlib.sha256((root / "templates/job-user-data.sh.tftpl").read_bytes()).hexdigest())
+                  bootstrap_sha256=hashlib.sha256((root / "templates/job-user-data.sh.tftpl").read_bytes()).hexdigest(),
+                  buildkit_sha256=hashlib.sha256((root / "image/buildkit.py").read_bytes()).hexdigest())
     values["images_sha256"] = hashlib.sha256((values["job_image"] + "\n" + values["helper_image"] + "\n").encode()).hexdigest()
     return values
 
@@ -118,6 +124,53 @@ def verify_published_images(config, images, call=aws):
                 and details[0].get("imageDigest") == images["images"][name].split("@", 1)[1])
 
 
+def verify_ssm_endpoints(config, call=aws):
+    """Resolve AWS-owned endpoint DNS without changing VPC-wide service DNS."""
+    selected = config.get("ssm_endpoint_ids", {})
+    if not selected:
+        return {}
+    account, region = config["account_id"], config["region"]
+    rows = call("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", *selected.values(),
+                "--region", region)["VpcEndpoints"]
+    require(len(rows) == 2 and {row.get("VpcEndpointId") for row in rows} == set(selected.values()))
+    result = {}
+    for service, endpoint_id in selected.items():
+        row = next(row for row in rows if row["VpcEndpointId"] == endpoint_id)
+        require(row.get("VpcId") == config["vpc_id"] and row.get("OwnerId") == account
+                and row.get("VpcEndpointType") == "Interface" and row.get("State") == "available"
+                and row.get("ServiceName") == f"com.amazonaws.{region}.{service}"
+                and row.get("PrivateDnsEnabled") is False)
+        tags = {entry["Key"]: entry["Value"] for entry in row.get("Tags", [])}
+        require(tags.get("Module") == "gitlab-runner-image-builder" and tags.get("Project") == "adp"
+                and tags.get("Environment") == "dev")
+        policy = json.loads(row["PolicyDocument"])
+        require(policy == {"Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Principal": "*", "Action": f"{service}:*", "Resource": "*",
+            "Condition": {"ArnEquals": {"aws:PrincipalArn": f"arn:aws:iam::{account}:role/adp-dev-gitlab-runner-image-builder"}},
+        }]})
+        # Select the regional, endpoint-specific hostname, excluding AZ aliases.
+        pattern = re.escape(endpoint_id) + r"-[a-z0-9]+\." + re.escape(f"{service}.{region}.vpce.amazonaws.com")
+        names = [entry["DnsName"] for entry in row.get("DnsEntries", [])
+                 if re.fullmatch(pattern, entry.get("DnsName", ""))]
+        require(len(names) == 1)
+        result[service] = names[0]
+    return result
+
+
+def ssm_bootstrap(config, endpoint_hosts, root=ROOT):
+    """Render only provider-verified DNS names into disposable-builder user data."""
+    require(set(endpoint_hosts) == {"ssm", "ssmmessages"})
+    content = (root / "image/bootstrap-ssm.sh.tftpl").read_text()
+    for service, hostname in endpoint_hosts.items():
+        pattern = re.escape(config["ssm_endpoint_ids"][service]) + r"-[a-z0-9]+\." + re.escape(
+            f"{service}.{config['region']}.vpce.amazonaws.com")
+        require(isinstance(hostname, str) and re.fullmatch(pattern, hostname) is not None)
+        content = content.replace("${" + service + "_endpoint}", hostname)
+    content = content.replace("${region}", config["region"])
+    require("${" not in content)
+    return content
+
+
 def retain(path, value):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value, indent=2) + "\n")
@@ -140,16 +193,17 @@ def verify_candidate(config, values, manifest, runtime, call=aws):
     tags = {entry["Key"]: entry["Value"] for entry in image.get("Tags", [])}
     require(tags.get("Module") == "gitlab-runner-image-builder" and tags.get("OperationId") == config["operation_id"]
             and tags.get("SourceRevision") == config["source_revision"])
-    for name, key in (("bootstrap_sha256", "bootstrap-sha256"), ("images_sha256", "images-sha256"),
+    for name, key in (("bootstrap_sha256", "bootstrap-sha256"), ("buildkit_sha256", "buildkit-sha256"), ("images_sha256", "images-sha256"),
                       ("image_verifier_sha256", "image-verifier-sha256")):
         require(tags.get("adp:gitlab-runner:" + key) == values[name])
-    require(runtime.get("image_check_after_docker_restart") is True
+    require(runtime.get("buildkit_installed_verified") is True
+            and runtime.get("image_check_after_docker_restart") is True
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", runtime.get("docker_engine_version", "")) is not None)
     require(all(item.get("Ebs", {}).get("Encrypted") is True for item in image.get("BlockDeviceMappings", [])))
     require(bool(image.get("BlockDeviceMappings")))
     return {"image_id": image_id, "owner_id": config["account_id"], "architecture": "x86_64",
             "docker_engine_version": runtime["docker_engine_version"],
-            **{key: values[key] for key in ("bootstrap_sha256", "images_sha256", "image_verifier_sha256")}}
+            **{key: values[key] for key in ("bootstrap_sha256", "buildkit_sha256", "images_sha256", "image_verifier_sha256")}}
 
 
 def main():
@@ -171,7 +225,6 @@ def main():
     args.output.mkdir(mode=0o700, parents=True)
     values["output_directory"] = str(args.output.resolve())
     variables = args.output / "build.pkrvars.json"
-    retain(variables, values)
     receipt = {"source_revision": config["source_revision"], "operation_id": config["operation_id"],
                "images_receipt_sha256": args.images_sha256,
                "status": "preparing", "ami_produced": False, "live_qualified": False,
@@ -181,6 +234,26 @@ def main():
     try:
         verify_target(config)
         verify_published_images(config, images)
+        endpoint_hosts = verify_ssm_endpoints(config)
+        values["ssm_bootstrap_file"] = ""
+        if endpoint_hosts:
+            bootstrap = args.output.resolve() / "builder-ssm-user-data.sh"
+            bootstrap.write_text(ssm_bootstrap(config, endpoint_hosts))
+            bootstrap.chmod(0o600)
+            values["ssm_bootstrap_file"] = str(bootstrap)
+            receipt["builder_ssm_endpoints"] = endpoint_hosts
+            receipt["builder_ssm_user_data_sha256"] = hashlib.sha256(bootstrap.read_bytes()).hexdigest()
+        retain(variables, values)
+        retain(receipt_path, receipt)
+        # The private builder can reach SSM/ECR/S3 only. Fetch and verify public
+        # release archives here, then transfer them through Packer's SSM channel.
+        # Installation independently rechecks every original source pin.
+        archives = args.output.resolve() / "buildkit-archives"
+        if args.execute:
+            subprocess.run([sys.executable, str(ROOT / "image/buildkit.py"), "stage",
+                            "--destination", str(archives)], check=True, timeout=600)
+        else:
+            archives.mkdir(mode=0o700)
         template = ROOT / "image/job-host.pkr.hcl"
         for operation in ("init", "validate") + (("build",) if args.execute else ()):
             command = ["packer", operation]
@@ -196,7 +269,13 @@ def main():
             candidate = verify_candidate(config, values,
                                          json.loads((args.output / "packer-manifest.json").read_text()),
                                          json.loads((args.output / "host-runtime.json").read_text()))
-            receipt.update(status="candidate_produced", ami_produced=True, host_ami_candidate=candidate)
+            runtime = json.loads((args.output / "host-runtime.json").read_text())
+            identity = runtime.get("builder_identity", {})
+            require(re.fullmatch(r"[0-9a-f]{64}", identity.get("machine_id_sha256", "")) is not None
+                    and bool(identity.get("ssh_host_public_key_sha256"))
+                    and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in identity["ssh_host_public_key_sha256"]))
+            receipt.update(status="candidate_produced", ami_produced=True, host_ami_candidate=candidate,
+                           builder_identity=identity)
         else:
             receipt["status"] = "preflight_passed_no_build"
         retain(receipt_path, receipt)

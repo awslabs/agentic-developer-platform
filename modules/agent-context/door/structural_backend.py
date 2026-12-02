@@ -10,9 +10,15 @@ later route through the AgentCore Gateway as a packaging change.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import re
 from typing import Any
+
+from adp_platform_common.product_trace import trace_product_records
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
+from fastapi import HTTPException
 
 from .acl import SearchHit, _normalize_repo_name
 from .tracing import get_tracer
@@ -20,6 +26,421 @@ from .tracing import get_tracer
 log = logging.getLogger(__name__)
 
 _structural_tracer = get_tracer("knowledge-layer.door.structural")
+
+
+def trace_product_structure(publications: list[dict], target: str, *, destination: str | None = None,
+                            max_depth: int = 3, max_nodes: int = 200) -> dict:
+    """Trace only records returned by the graph-disabled Product reader."""
+    return trace_product_records(publications, target, destination=destination,
+                                 max_depth=max_depth, max_nodes=max_nodes)
+
+
+def read_product_structure(
+    pool,
+    acl_store,
+    principal,
+    product_id: str,
+    asset_id: str,
+    *,
+    s3_client,
+    bucket: str,
+    source_revision: str | None = None,
+    target: str | list[str] | None = None,
+    max_nodes: int = 200,
+    max_depth: int = 3,
+) -> dict:
+    """Read one current Product publication without consulting Neptune or legacy S3."""
+    if (principal is None or not principal.is_resolved or not principal.run_bound
+            or not principal.tenant_id or principal.product_id != product_id
+            or not isinstance(asset_id, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", asset_id)):
+        raise HTTPException(404, "Product structure not found")
+    if pool is None or acl_store is None or s3_client is None or not bucket:
+        raise HTTPException(503, "Product structure storage unavailable")
+    if source_revision is not None and (not isinstance(source_revision, str) or not 0 < len(source_revision) <= 128):
+        raise HTTPException(422, "Invalid source revision")
+    try:
+        permitted = acl_store.get_allowed_product_assets(principal, {asset_id})
+    except Exception:
+        raise HTTPException(503, "Product structure authority unavailable") from None
+    attempt_id = permitted.get(asset_id)
+    if not attempt_id:
+        raise HTTPException(404, "Product structure not found")
+    window_truncated = False
+    windowed = False
+    publication_seed = None
+    try:
+        connection = pool.getconn()
+    except Exception:
+        raise HTTPException(503, "Product structure storage unavailable") from None
+    try:
+        with connection.cursor() as cursor:
+            archive = source_revision is not None
+            attempt_column = "p.attempt_id::text AS artifact_attempt," if archive else ""
+            current_join = "" if archive else """AND asset.ingestion_attempt_id=p.attempt_id
+                  AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision
+                  AND (asset.metadata->'context_plan'->>'configuration_revision')::bigint=p.configuration_revision"""
+            revision_clause = ("AND p.source_revision=%s AND p.state IN ('current','superseded')"
+                               if archive else "AND p.attempt_id=%s::uuid AND p.state='current'")
+            cursor.execute(f"""SELECT p.id::text, p.source_revision, p.source_hash, p.producer_version,
+                p.configuration_revision, p.binding_generation, p.artifact_manifest,
+                {attempt_column}
+                r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs,
+                r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
+                FROM understanding_publications AS p
+                JOIN knowledge_assets AS asset ON asset.id=p.asset_id
+                  AND asset.tenant_id=p.tenant_id AND asset.product_id=p.product_id
+                  {current_join}
+                  AND asset.status IN ('complete', 'partial')
+                  AND asset.product_source IS NOT NULL
+                  AND (asset.product_source->>'binding_generation')::bigint=p.binding_generation
+                JOIN understanding_records AS r ON r.publication_id=p.id
+                WHERE p.tenant_id=%s AND p.product_id=%s AND p.asset_id=%s::uuid
+                  {revision_clause} AND p.producer='structure' AND r.kind!='annotation'
+                ORDER BY r.record_id LIMIT %s""",
+                (principal.tenant_id, product_id, asset_id, source_revision if archive else attempt_id, MAX_UNDERSTANDING_RECORDS + 1))
+            columns = [column.name for column in cursor.description]
+            rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+            publication_seed = rows[0] if rows else None
+            if len(rows) > MAX_UNDERSTANDING_RECORDS and target is not None:
+                from door.product_neighborhood import neighborhood
+
+                targets = target if isinstance(target, list) else [target]
+                if (
+                    not 0 < len(targets) <= 32
+                    or any(
+                        not isinstance(value, str) or not 0 < len(value) <= 512 for value in targets
+                    )
+                    or type(max_nodes) is not int
+                    or type(max_depth) is not int
+                    or not 1 <= max_nodes <= 200
+                    or not 0 <= max_depth <= 8
+                ):
+                    raise ValueError("Invalid structural neighborhood")
+                if len({row["id"] for row in rows}) != 1:
+                    raise ValueError("Ambiguous publication")
+                rows, window_truncated = neighborhood(
+                    cursor, rows[0], target, max_nodes=max_nodes, max_depth=max_depth
+                )
+                windowed = True
+    except Exception:
+        raise HTTPException(503, "Product structure storage unavailable") from None
+    finally:
+        pool.putconn(connection)
+    if not rows and not windowed:
+        raise HTTPException(404, "Product structure not found")
+    if (len(rows) > MAX_UNDERSTANDING_RECORDS and not windowed) or (
+        rows and len({row["id"] for row in rows}) != 1
+    ):
+        raise HTTPException(503, "Product structure publication exceeds limits")
+    publication = rows[0] if rows else publication_seed
+    # Cache checkpoints attach an immutable publication to the new active
+    # attempt. Its versioned evidence retains the original attempt path.
+    owned_prefix = (
+        f"tenants/{principal.tenant_id}/products/{product_id}/content/assets/{asset_id}/attempts/"
+    )
+    origin_pattern = (
+        re.escape(owned_prefix) + r"([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/structure/"
+    )
+    manifest = publication["artifact_manifest"]
+    if (
+        not isinstance(manifest, list)
+        or not 0 < len(manifest) <= 128
+        or not all(isinstance(ref, dict) for ref in manifest)
+    ):
+        raise HTTPException(503, "Product structure artifact unavailable")
+    origin = re.match(origin_pattern, str(manifest[0].get("object_key", "")))
+    if origin is None:
+        raise HTTPException(503, "Product structure artifact unavailable")
+    expected_prefix = origin.group(0)
+    artifacts = {}
+    for artifact in manifest:
+        key = (
+            artifact.get("bucket"),
+            artifact.get("object_key"),
+            artifact.get("version_id"),
+            artifact.get("sha256"),
+        )
+        if (
+            not all(isinstance(value, str) and value for value in key)
+            or key[0] != bucket
+            or not key[1].startswith(expected_prefix)
+            or not (
+                key[1] == expected_prefix + publication["source_hash"] + ".bin"
+                or re.fullmatch(
+                    re.escape(expected_prefix + publication["source_hash"]) + r"/[0-9]{4}\.bin",
+                    key[1],
+                )
+            )
+            or not re.fullmatch(r"[a-f0-9]{64}", key[3])
+            or key in artifacts
+        ):
+            raise HTTPException(503, "Product structure artifact unavailable")
+        artifacts[key] = artifact
+    wanted = set()
+    for row in rows:
+        if not isinstance(row.get("evidence_refs"), list) or not row["evidence_refs"]:
+            raise HTTPException(503, "Product structure artifact unavailable")
+        for ref in row["evidence_refs"]:
+            if not isinstance(ref, dict):
+                raise HTTPException(503, "Product structure artifact unavailable")
+            key = tuple(ref.get(name) for name in ("bucket", "object_key", "version_id", "sha256"))
+            if (
+                not all(isinstance(value, str) for value in key)
+                or key not in artifacts
+                or type(ref.get("start")) is not int
+                or type(ref.get("end")) is not int
+                or not 0 <= ref["start"] < ref["end"] <= 4 * 1024 * 1024
+            ):
+                raise HTTPException(503, "Product structure artifact unavailable")
+            wanted.add(key)
+    bodies = {}
+    try:
+        for key in sorted(wanted):
+            response = s3_client.get_object(Bucket=bucket, Key=key[1], VersionId=key[2])
+            try:
+                content = response["Body"].read(4 * 1024 * 1024 + 1)
+            finally:
+                response["Body"].close()
+            if (
+                len(content) > 4 * 1024 * 1024
+                or response.get("VersionId") != key[2]
+                or hashlib.sha256(content).hexdigest() != key[3]
+            ):
+                raise ValueError("Evidence object differs")
+            bodies[key] = content
+        if any(
+            ref["end"]
+            > len(
+                bodies[
+                    tuple(ref[name] for name in ("bucket", "object_key", "version_id", "sha256"))
+                ]
+            )
+            for row in rows
+            for ref in row["evidence_refs"]
+        ):
+            raise ValueError("Evidence span exceeds object")
+    except Exception:
+        raise HTTPException(503, "Product structure artifact unavailable") from None
+    try:
+        if acl_store.get_allowed_product_assets(principal, {asset_id}).get(asset_id) != attempt_id:
+            raise HTTPException(404, "Product structure not found")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "Product structure authority unavailable") from None
+    result = {
+        "publication_id": publication["id"],
+        "source_revision": publication["source_revision"],
+        "source_hash": publication["source_hash"],
+        "producer_version": publication["producer_version"],
+        "configuration_revision": publication["configuration_revision"],
+        "binding_generation": publication["binding_generation"],
+        "artifacts": publication["artifact_manifest"],
+        "source_window_truncated": window_truncated,
+        "records": [
+            {
+                key: row[key]
+                for key in (
+                    "record_id",
+                    "kind",
+                    "native_ref",
+                    "payload",
+                    "evidence_refs",
+                    "origin",
+                    "coverage",
+                    "from_id",
+                    "to_id",
+                    "relation_type",
+                )
+            }
+            for row in rows
+        ],
+    }
+    if source_revision is not None:
+        result["source_bytes"] = next(iter(bodies.values())) if len(bodies) == 1 else bodies
+    return result
+
+
+def understand_product_structure(
+    publication: dict, target: str, *, max_depth: int = 3, max_nodes: int = 200
+) -> dict:
+    """Resolve an exact Product symbol or file and walk only admitted local calls."""
+    if (not isinstance(target, str) or not 0 < len(target) <= 512
+            or type(max_depth) is not int or not 0 <= max_depth <= 8
+            or type(max_nodes) is not int or not 1 <= max_nodes <= 200):
+        raise ValueError("Invalid Product structural target or traversal bounds")
+    records = publication["records"]
+    entities = {record["record_id"]: record for record in records if record["kind"] == "entity"}
+    symbols = {record_id: record for record_id, record in entities.items()
+               if record["payload"].get("type") == "symbol"}
+    files = {record["payload"]["file"]: record for record in entities.values()
+             if record["payload"].get("type") == "file"}
+    path, separator, name = target.partition("::")
+    matches = sorted((record for record in symbols.values()
+                      if (record["record_id"] == target or record["payload"].get("symbol") == target
+                          or (record["payload"].get("name") == (name if separator else target)
+                              and (not separator or record["payload"].get("file") == path)))),
+                     key=lambda record: record["record_id"])
+    result = {
+        "target": target,
+        "source_revision": publication["source_revision"],
+        "producer_version": publication["producer_version"],
+        "publication_id": publication["publication_id"],
+        "coverage": {"dynamic_calls": "unknown", "max_depth": max_depth, "max_nodes": max_nodes},
+        "truncated": publication.get("source_window_truncated", False),
+        "definitions": [],
+        "calls": [],
+        "imports": [],
+    }
+    if not matches and target in files:
+        matches = sorted((record for record in symbols.values() if record["payload"].get("file") == target),
+                         key=lambda record: record["record_id"])
+        result["definitions"] = [_product_definition(files[target])]
+    elif len(matches) > 1:
+        result["status"] = "ambiguous"
+        result["candidates"] = [_product_definition(record) for record in matches[:max_nodes]]
+        result["total_candidates"] = len(matches)
+        result["truncated"] = result["truncated"] or len(matches) > max_nodes
+        return result
+    elif not matches:
+        result["status"] = "not_found"
+        return result
+
+    roots = [record["record_id"] for record in matches]
+    if len(roots) > max_nodes:
+        result["truncated"] = True
+    selected = set(roots[:max_nodes])
+    edges = sorted((record for record in records if record["kind"] == "edge"
+                    and record["relation_type"] == "calls"
+                    and record["from_id"] in symbols and record["to_id"] in symbols),
+                   key=lambda record: record["record_id"])
+    frontier = set(selected)
+    for depth in range(max_depth + 1):
+        neighbors = {edge["to_id"] if edge["from_id"] in frontier else edge["from_id"]
+                     for edge in edges if edge["from_id"] in frontier or edge["to_id"] in frontier}
+        candidates = sorted(neighbors - selected)
+        if not candidates:
+            break
+        if depth == max_depth:
+            result["truncated"] = True
+            break
+        free = max_nodes - len(selected)
+        selected.update(candidates[:free])
+        if len(candidates) > free:
+            result["truncated"] = True
+        frontier = set(candidates[:free])
+        if not frontier:
+            break
+    result["definitions"] += [_product_definition(symbols[record_id]) for record_id in sorted(selected)]
+    included_edges = [edge for edge in edges if edge["from_id"] in selected and edge["to_id"] in selected]
+    result["calls"] = [{"from_id": edge["from_id"], "to_id": edge["to_id"],
+                        "file": edge["payload"]["file"], "line": edge["payload"].get("line"),
+                        "evidence_refs": edge["evidence_refs"]} for edge in included_edges[:200]]
+    if len(included_edges) > 200:
+        result["truncated"] = True
+    selected_files = {symbols[record_id]["payload"]["file"] for record_id in selected}
+    if target in files:
+        selected_files.add(target)
+    imports = sorted((record for record in entities.values() if record["payload"].get("type") == "import"
+                      and record["payload"].get("file") in selected_files), key=lambda record: record["record_id"])
+    result["imports"] = [_product_definition(record) for record in imports[:max_nodes]]
+    if len(imports) > max_nodes:
+        result["truncated"] = True
+    result["status"] = "ok"
+    return result
+
+
+def _product_definition(record: dict) -> dict:
+    return {"record_id": record["record_id"], "native_ref": record["native_ref"],
+            "evidence_refs": record["evidence_refs"], "origin": record["origin"],
+            "coverage": record["coverage"], **record["payload"]}
+
+
+def read_product_impact_publications(
+    pool,
+    acl_store,
+    principal,
+    product_id: str,
+    source_binding_id: str,
+    base_revision: str,
+    head_revision: str,
+    *,
+    s3_client,
+    bucket: str,
+    paths: list[str] | None = None,
+    max_nodes=200,
+    max_depth=3,
+) -> tuple[dict, dict]:
+    """Resolve a binding only through its current authorized asset, then read exact revisions."""
+    if (principal is None or not principal.is_resolved or not principal.run_bound
+            or not principal.tenant_id or principal.product_id != product_id
+            or not isinstance(source_binding_id, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", source_binding_id)):
+        raise HTTPException(404, "Product structure not found")
+    if pool is None or acl_store is None:
+        raise HTTPException(503, "Product structure storage unavailable")
+    try:
+        connection = pool.getconn()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT id::text, ingestion_attempt_id::text
+                    FROM knowledge_assets WHERE tenant_id=%s AND product_id=%s
+                    AND product_source->>'binding_id'=%s
+                    AND status IN ('complete','partial') AND product_source IS NOT NULL
+                    ORDER BY id LIMIT 2""", (principal.tenant_id, product_id, source_binding_id))
+                rows = cursor.fetchall()
+        finally:
+            pool.putconn(connection)
+    except Exception:
+        raise HTTPException(503, "Product structure storage unavailable") from None
+    if len(rows) != 1:
+        raise HTTPException(404, "Product structure not found")
+    asset_id, attempt_id = rows[0]
+    try:
+        permitted = acl_store.get_allowed_product_assets(principal, {asset_id})
+    except Exception:
+        raise HTTPException(503, "Product structure authority unavailable") from None
+    if permitted.get(asset_id) != attempt_id:
+        raise HTTPException(404, "Product structure not found")
+    base = read_product_structure(
+        pool,
+        acl_store,
+        principal,
+        product_id,
+        asset_id,
+        s3_client=s3_client,
+        bucket=bucket,
+        source_revision=base_revision,
+        target=paths,
+        max_nodes=max_nodes,
+        max_depth=max_depth,
+    )
+    head = read_product_structure(
+        pool,
+        acl_store,
+        principal,
+        product_id,
+        asset_id,
+        s3_client=s3_client,
+        bucket=bucket,
+        source_revision=head_revision,
+        target=paths,
+        max_nodes=max_nodes,
+        max_depth=max_depth,
+    )
+    if base["binding_generation"] != head["binding_generation"]:
+        raise HTTPException(404, "Product structure not found")
+    for publication in (base, head):
+        revision = publication["source_revision"]
+        records = publication["records"]
+        publication["records"] = [record for record in records
+                                  if isinstance(record.get("native_ref"), dict)
+                                  and all(record["native_ref"].get(key) == value for key, value in (
+                                      ("tenant_id", principal.tenant_id), ("product_id", product_id),
+                                      ("source_id", asset_id), ("native_revision", revision)))]
+        publication["excluded_cross_source"] = len(publication["records"]) != len(records)
+    return base, head
 
 
 def _normalize_repo_id(repo_id: str) -> str:

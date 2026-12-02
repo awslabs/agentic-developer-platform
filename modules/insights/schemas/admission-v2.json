@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Engineering Insights admission-v2 JSONL record",
+  "type": "object",
+  "required": ["tenant_id", "project_id", "source_connection_id", "record_id"],
+  "properties": {
+    "tenant_id": {"type": "string", "minLength": 1},
+    "project_id": {"type": "string", "minLength": 1},
+    "source_connection_id": {"type": "string", "minLength": 1},
+    "record_id": {"type": "string", "minLength": 1}
+  }
+}

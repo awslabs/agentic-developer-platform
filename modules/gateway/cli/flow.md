@@ -34,6 +34,50 @@ renew expired plans, or reset attempts. A refusal exits nonzero, including with
 You supply no tokens. These commands reuse the session `adp login` already
 established — there is no second credential store and nothing to paste.
 
+## GitLab Product repositories
+
+Choose **GitLab** in **Delivery flows → Start planning**, then select a registered
+repository for the selected Product and Project. The CLI uses the same registry:
+
+```sh
+adp flow start "Deliver the checkout feature" --provider gitlab \
+  --product PRODUCT_ID --project PROJECT_ID \
+  --repo acme/checkout/service --issue 12 --plan
+```
+
+Omit `--project` to use the Product's Base Project. If the same repository path
+is registered on multiple instances, select one with
+`--instance https://gitlab.example.com`. Resuming the session preserves its
+provider, repository, Product and Project. Planning does not grant execution
+authority; review and accept the proposed limits through the usual flow controls.
+
+GitLab code delivery uses the shared engine and Codex developer/reviewer worker.
+Its MR and current-head CI evidence appear on the story, with development, review
+and repair links into Agent Activity. Native GitLab branch protections still
+apply. A project Developer token cannot merge into a Maintainer-only target.
+
+The deployment setting `orchestration_gitlab_flow_enabled` defaults to false.
+Enable it only after the gateway, scheduled engine and worker have the compatible
+release. The deployment verifies that gateway and engine settings agree.
+The GitLab developer infrastructure module can grant the existing engine role
+read access to explicitly selected registered projects using `flow_engine_role_name`
+and `flow_project_ids`. It preserves the other project credentials and all write
+restrictions. The engine reads the deployment-owned registry through an SSM
+parameter reference.
+
+GitLab delivery stories explicitly select the `agent-codex-developer` develop
+executor. Acceptance refuses unsupported executors and deployment adapters.
+In a flow that also grants deployment authority, mark a GitLab code-delivery story
+`delivery_mode: code_only` with `evidence_expectations: [verified-merge]`.
+
+For automated code evaluation, use `repository-evaluation/v1` with the GitLab
+connection in `runner.repository_connection` and required checks shaped as
+`{"provider":"gitlab","name":"test"}`. The evaluator requires flow-owned,
+independently reviewed merge receipts and successful jobs on the exact MR head.
+It does not attest a deployed application. Native `@agent-engine` control notes
+and GitLab CI deployment/evaluation jobs remain pending; use the ADP UI or CLI
+for flow controls.
+
 ## Output
 
 Readable output is the default. `--json` prints a machine-readable envelope on

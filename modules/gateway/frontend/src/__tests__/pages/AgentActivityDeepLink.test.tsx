@@ -20,6 +20,7 @@ vi.mock('@/services/activity', () => ({
   getMyInvocationChain: vi.fn(),
   getAdminInvocationChain: vi.fn(),
   getMyInvocationDetail: vi.fn(),
+  getAdminInvocationDetail: vi.fn(),
 }));
 
 // Mock the permissions hook
@@ -31,6 +32,8 @@ import {
   getMyInvocations,
   getMyChains,
   getMyInvocationDetail,
+  getAdminInvocationDetail,
+  getAllInvocations,
 } from '@/services/activity';
 import { usePermissions } from '@/hooks/usePermissions';
 
@@ -143,6 +146,22 @@ describe('AgentActivity Deep Link (Issue #3632)', () => {
     mockGetMine.mockResolvedValue({ items: [], last_key: null });
     mockGetMyChains.mockResolvedValue({ chains: [], count: 0, last_key: null });
     mockGetMyDetail.mockResolvedValue(makeInvocation());
+  });
+
+  it('opens a tool activity run through the admin reader only for an authorized admin', async () => {
+    mockUsePermissions.mockReturnValue({ ...mockUsePermissions(), isPlatformAdmin: () => true });
+    vi.mocked(getAllInvocations).mockResolvedValue({ items: [], last_key: null });
+    vi.mocked(getAdminInvocationDetail).mockResolvedValue(makeInvocation({ topic: 'Organization tool run' }));
+    renderWithParams('?view=runs&scope=all&id=org-run');
+    await waitFor(() => expect(getAdminInvocationDetail).toHaveBeenCalledWith('org-run'));
+    expect(mockGetMyDetail).not.toHaveBeenCalled();
+    expect(await screen.findByText('Organization tool run')).toBeVisible();
+  });
+
+  it('does not enable the admin reader from an ordinary user query string', async () => {
+    renderWithParams('?view=runs&scope=all&id=my-run');
+    await waitFor(() => expect(mockGetMyDetail).toHaveBeenCalledWith('my-run'));
+    expect(getAdminInvocationDetail).not.toHaveBeenCalled();
   });
 
   it('?id=valid_id fetches detail and auto-opens the detail modal', async () => {

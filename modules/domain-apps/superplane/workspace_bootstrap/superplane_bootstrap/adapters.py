@@ -554,11 +554,14 @@ class KubectlClusterAccess:
             )
         self._bound_target = target
         self._operation_binding = binding
+        # A failed rebind must not leave an older transport usable for the new
+        # target. Client selection is local and precedes even config inspection.
+        self.close()
+        self._kubectl_command = self._select_client(target)
         payload = self._verify_transport()
         import os
         from tempfile import TemporaryDirectory
 
-        self.close()
         self._transport_directory = TemporaryDirectory(
             prefix="adp-bootstrap-transport-"
         )
@@ -568,6 +571,52 @@ class KubectlClusterAccess:
         )
         with os.fdopen(descriptor, "w") as handle:
             json.dump(payload, handle)
+
+    def _select_client(self, target) -> tuple[str, ...]:
+        """Select a reviewed client using the fresh AWS-observed server minor."""
+        import re
+
+        version = getattr(target, "version", None)
+        if not isinstance(version, str) or not re.fullmatch(r"1\.[1-9][0-9]*", version):
+            raise BootstrapRefused("verified Kubernetes server version is required")
+        supported = ["1.31", "1.32", "1.33", "1.34", "1.35"]
+        if version not in supported:
+            raise BootstrapRefused("server version has no reviewed kubectl client")
+        result = self.runner.run(("kubectl", "version", "--client", "-o", "json"))
+        payload = _parse_json(
+            _require_success(result, "reading local Kubernetes client version"),
+            "local Kubernetes client version",
+        )
+        if not isinstance(payload, Mapping):
+            raise BootstrapRefused("Kubernetes client version metadata is unavailable")
+        client = payload.get("clientVersion")
+        revision = client.get("gitVersion") if isinstance(client, Mapping) else None
+        match = (
+            re.fullmatch(
+                r"v([0-9]+)\.([0-9]+)\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", revision
+            )
+            if isinstance(revision, str)
+            else None
+        )
+        if match is None:
+            raise BootstrapRefused("Kubernetes client version metadata is unavailable")
+        if "adpClientSelector" in payload:
+            selector = payload["adpClientSelector"]
+            if (
+                not isinstance(selector, Mapping)
+                or set(selector) != {"version", "supportedServerMinors"}
+                or type(selector["version"]) is not int
+                or selector["version"] != 1
+                or selector["supportedServerMinors"] != supported
+                or match.groups() != ("1", "31")
+            ):
+                raise BootstrapRefused("kubectl selector differs from reviewed clients")
+            return "kubectl", f"--adp-server-version={version}"
+        if int(match[1]) != 1 or abs(int(match[2]) - int(version.split(".")[1])) > 1:
+            raise BootstrapRefused(
+                "kubectl client is outside supported server version skew"
+            )
+        return ("kubectl",)
 
     def close(self) -> None:
         directory = getattr(self, "_transport_directory", None)
@@ -584,7 +633,7 @@ class KubectlClusterAccess:
         _binding_identity(self._operation_binding)
         result = self.runner.run(
             (
-                "kubectl",
+                *self._kubectl_command,
                 "--kubeconfig",
                 str(self.kubeconfig),
                 "config",
@@ -630,7 +679,7 @@ class KubectlClusterAccess:
             # The caller's bootstrap journal fence remains held across retries.
             result = self.runner.run(
                 (
-                    "kubectl",
+                    *getattr(self, "_kubectl_command", ("kubectl",)),
                     "--kubeconfig",
                     str(getattr(self, "_transport_path", self.kubeconfig)),
                     f"--request-timeout={self.request_timeout}",
@@ -1452,13 +1501,15 @@ class KubectlClusterAccess:
             "system:serviceaccounts",
             f"system:serviceaccounts:{namespace}",
         )
-        answers = {}
-        for verb, resource in (
+        permissions = (
             *REQUIRED_CONTROLLER_PERMISSIONS,
             *FORBIDDEN_CONTROLLER_PERMISSIONS,
-        ):
+        )
+
+        def check(permission):
+            verb, resource = permission
             try:
-                answers[(verb, resource)] = review(
+                return review(
                     self,
                     user=subject,
                     groups=groups,
@@ -1473,8 +1524,31 @@ class KubectlClusterAccess:
                     else namespace,
                 )
             except BootstrapRefused:
-                continue  # Missing is unanswered, not a denial.
-        return answers
+                return None  # Missing is unanswered, not a denial.
+
+        if self.permission_client is None:
+            observations = [
+                (permission, check(permission)) for permission in permissions
+            ]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            from contextvars import copy_context
+
+            # Only independent scoped SDK reads overlap. The caller keeps the
+            # original journal fence, and every future joins even on refusal.
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                reads = [
+                    (permission, executor.submit(copy_context().run, check, permission))
+                    for permission in permissions
+                ]
+                observations = [
+                    (permission, future.result()) for permission, future in reads
+                ]
+        return {
+            permission: answer
+            for permission, answer in observations
+            if answer is not None
+        }
 
 
 @dataclass(frozen=True)
@@ -1510,7 +1584,10 @@ class AwsPrerequisiteAccess:
             )
 
         return eks_tenant_principals(
-            read, cluster_arn.rsplit("/", 1)[-1], bootstrap_principal
+            read,
+            cluster_arn.rsplit("/", 1)[-1],
+            bootstrap_principal,
+            cluster_arn=cluster_arn,
         )
 
     def access_entry(

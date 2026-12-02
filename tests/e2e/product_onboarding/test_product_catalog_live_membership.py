@@ -137,3 +137,18 @@ def test_membership_live_readback_rejects_foreign_or_stale_state_before_reportin
     with pytest.raises((AssertionError, ValueError)):
         verify_live_membership(provider, "https://catalog.example.invalid", path,
                                provider.binding["source_revision"])
+
+
+def test_live_catalog_collection_does_not_load_offline_gateway_environment():
+    environment = {**os.environ, "PRODUCT_CATALOG_LIVE_ENABLED": "1",
+                   "DATABASE_URL": "postgresql://sentinel.invalid/live"}
+    code = """
+import os, sys, pytest
+result = pytest.main(['--collect-only', '-q', 'tests/e2e/product_onboarding/test_v12.py::live_catalog_membership'])
+assert result == 0
+assert 'modules.gateway.tests.conftest' not in sys.modules
+assert os.environ['DATABASE_URL'] == 'postgresql://sentinel.invalid/live'
+"""
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=environment,
+                            text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr

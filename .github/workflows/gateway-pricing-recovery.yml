@@ -1,0 +1,100 @@
+name: Gateway Pricing Recovery
+run-name: Gateway pricing recovery for ${{ inputs.release_run }}
+on:
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: Original Gateway run whose only failed job is pricing finalization
+        type: string
+        required: true
+      release_source:
+        description: Exact already deployed main commit
+        type: string
+        required: true
+      allow_partial_refresh:
+        description: Resume scheduled refresh after reviewing retained rates; freshness alarms remain active
+        type: boolean
+        default: false
+      review_reference:
+        description: Review of the observed source gaps and original failed job
+        type: string
+        required: true
+      environment:
+        type: choice
+        options: [dev]
+        default: dev
+concurrency:
+  group: gateway-release-${{ inputs.environment }}
+  cancel-in-progress: false
+  queue: max
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: arc-runner-org
+    environment: adp-gateway-deploy-${{ inputs.environment }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_source }}
+          path: release
+          fetch-depth: 0
+      - name: Verify reviewed release source
+        env:
+          SOURCE: ${{ inputs.release_source }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git -C release rev-parse HEAD)" = "$SOURCE"
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+      - name: Prepare isolated evidence verifier
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pricing-recovery-venv"
+          "$RUNNER_TEMP/pricing-recovery-venv/bin/pip" install 'boto3==1.43.102' 'PyJWT[crypto]==2.14.0'
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - uses: ./.github/actions/load-deploy-config
+        with:
+          environment: ${{ inputs.environment }}
+      - name: Recover only pricing finalization
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.release_run }}
+          RELEASE_SOURCE: ${{ inputs.release_source }}
+          ALLOW_PARTIAL: ${{ inputs.allow_partial_refresh }}
+          REVIEW: ${{ inputs.review_reference }}
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
+          args=()
+          if [ "$ALLOW_PARTIAL" = true ]; then args+=(--allow-partial-refresh); fi
+          "$RUNNER_TEMP/pricing-recovery-venv/bin/python" modules/gateway/scripts/gateway-pricing-recovery.py \
+            --release-run "$RELEASE_RUN" --release-source "$RELEASE_SOURCE" --release-directory release \
+            --review-reference "$REVIEW" --proof "$RUNNER_TEMP/pricing-recovery.json" "${args[@]}"
+      - name: Publish signed recovery receipt
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          EXPECTED_SOURCE_REVISION: ${{ github.workflow_sha }}
+        run: |
+          "$RUNNER_TEMP/pricing-recovery-venv/bin/python" modules/gateway/scripts/publish-deployment-evidence.py \
+            workflow-artifact gateway-pricing-recovery "$RUNNER_TEMP/pricing-recovery.json"
+      - name: Retain finalization evidence
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: gateway-pricing-recovery
+          path: |
+            ${{ runner.temp }}/pricing-recovery.json
+            ${{ runner.temp }}/pricing-recovery.log
+          if-no-files-found: warn

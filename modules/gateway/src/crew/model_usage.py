@@ -11,6 +11,8 @@ from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from src.agentauth.chat_authority import tenant_member_principal
+from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.crew.model_token import verify_model_token
 from src.shared.models.onboarding import TenantMembership
 
@@ -205,9 +207,15 @@ class CrewModelUsage:
     async def receipts(self, run_id, identity, db):
         if identity.account_type != "human" or not isinstance(run_id, str) or not run_id:
             raise _denied()
+        try:
+            # Receipts carry the same canonical owner as the Crew target, not the
+            # caller's Cognito subject or home-organization user row.
+            principal = await tenant_member_principal(db, identity.org_id, identity.user_id, username=getattr(identity, "cognito_username", ""))
+        except ChatAuthorizationRefusedError:
+            raise _denied() from None
         member = await db.scalar(
             select(TenantMembership).where(
-                TenantMembership.user_id == identity.user_id,
+                TenantMembership.user_id == principal.id,
                 TenantMembership.tenant_id == identity.org_id,
                 TenantMembership.revoked_at.is_(None),
             )
@@ -222,7 +230,7 @@ class CrewModelUsage:
                 options["ExclusiveStartKey"] = last_key
             page = await asyncio.to_thread(self.table.query, **options)
             for row in page.get("Items", []):
-                if row.get("tenant_id") != identity.org_id or (row.get("user_id") != identity.user_id and member.role not in ("owner", "admin")):
+                if row.get("tenant_id") != identity.org_id or (row.get("user_id") != principal.id and member.role not in ("owner", "admin")):
                     raise _denied()
                 items.append(
                     {

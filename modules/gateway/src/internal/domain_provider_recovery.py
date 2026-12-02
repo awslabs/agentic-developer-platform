@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
+from src.agentauth.execution import ExecutionStatus
 from src.agentauth.grants import AUTHORITY_PAID_DOMAIN_OPERATION
 from src.internal.domain_current_identity import revalidate_original_humans
 from src.internal.domain_operation_approval import current_approval
@@ -263,7 +264,7 @@ async def recovered_delivery(binding, envelope, store):
         if identity != expected:
             return False
         lease = await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", operation_id)
-        if lease is None or lease["holder"] == invocation + "#1":
+        if lease is None:
             return False
         # A newer retry must not hide an older delivery's qualifying receipt.
         # Validate every original intent and link before selecting any ancestor;
@@ -276,10 +277,145 @@ async def recovered_delivery(binding, envelope, store):
             for receipt in receipts
         ):
             return False
+        if identity["mode"] == "execution" and await superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
+            return True
+        if identity["mode"] == "recovery" and await unused_recovery_delivery(connection, binding, envelope, store, operation, lease):
+            return True
+        if lease["holder"] == invocation + "#1":
+            return False
     for receipt in receipts:
         if await _recovered_receipt_delivery(binding, envelope, store, expected, receipt, lease["fence_token"]):
             return True
     return False
+
+
+async def unused_recovery_delivery(connection, binding, envelope, store, operation, lease):
+    """An expired, never-bound recovery delivery cannot observe its source lease.
+
+    Keep its grant, execution and the complete native retry history unchanged.
+    This applies only to exact mappings of the current expired, still-open fence.
+    """
+    invocation, identity = envelope["message_id"], envelope["domain_operation"]
+    principal, now = invocation + "#1", datetime.now(UTC)
+    if (
+        lease["closed_at"] is not None
+        or lease["expires_at"] is None
+        or lease["expires_at"] > now
+        or principal in (lease["holder"], lease["attempt_id"])
+        or await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_execution_audit WHERE operation_id=$1 AND actor=$2 AND allowed)",
+            operation["operation_id"],
+            principal,
+        )
+    ):
+        return False
+    record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
+    grant = await run_in_threadpool(store.authority.load_grant, principal=principal, tenant_id=binding.adp_org_id)
+    if (
+        record is None
+        or record.status != ExecutionStatus.PENDING
+        or record.current_attempt != 1
+        or record.workload_binding is not None
+        or record.tenant_id != binding.adp_org_id
+        or await run_in_threadpool(metadata, store, record) != identity
+        or grant is None
+        or grant.principal != principal
+        or grant.tenant_id != binding.adp_org_id
+        or grant.authority.kind != AUTHORITY_PAID_DOMAIN_OPERATION
+        or grant.expires_at is None
+        or grant.expires_at > now
+    ):
+        return False
+    digests = [
+        hashlib.sha256(canonical({**identity, "generation": lease["fence_token"], "bootstrap_retry": retry}).encode()).hexdigest()
+        for retry in range(6)
+    ]
+    matches = [digest for digest in digests if grant.authority.reference_id == "paid-domain:" + digest]
+    if len(matches) != 1:
+        return False
+    raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + matches[0])
+    if raw is None:
+        return False
+    mapping = json.loads(raw["mapping"]["S"])
+    expiry = datetime.fromisoformat(mapping["not_after"].replace("Z", "+00:00"))
+    return bool(
+        mapping["envelope"] == envelope
+        and mapping["identity"] == identity
+        and mapping["plan_digest"] == operation["plan_digest"]
+        and mapping["approval_id"] == operation["approval_id"]
+        and expiry.tzinfo is not None
+        and datetime.fromisoformat(envelope["arrived_at"].replace("Z", "+00:00")) <= grant.expires_at <= expiry <= now
+    )
+
+
+async def superseded_execution_delivery(connection, binding, envelope, store, operation, lease):
+    """An expired, already-bound execution cannot consume another worker.
+
+    A newer lease fences the attempt, or its own lease and grant have expired.
+    This recognizes only its queue redelivery; it does not settle the attempt
+    or change its grant, provider intent, budget, receipt or current lease.
+    """
+    invocation = envelope["message_id"]
+    principal = invocation + "#1"
+    claims = await connection.fetch(
+        "SELECT * FROM harness_execution_audit WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 "
+        "AND event='lease.acquire' AND actor=$4 AND attempt_id=$4 AND allowed=true",
+        operation["operation_id"],
+        binding.org_id,
+        operation["workspace_id"],
+        principal,
+    )
+    if len(claims) != 1 or claims[0]["fence_token"] <= 0:
+        return False
+    now = datetime.now(UTC)
+    superseded = claims[0]["fence_token"] < lease["fence_token"] and lease["holder"] != principal
+    expired_current = (
+        claims[0]["fence_token"] == lease["fence_token"]
+        and lease["holder"] == lease["attempt_id"] == principal
+        and lease["closed_at"] is None
+        and lease["expires_at"] is not None
+        and lease["expires_at"] <= now
+    )
+    if not (superseded or expired_current):
+        return False
+    record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
+    grant = await run_in_threadpool(store.authority.load_grant, principal=principal, tenant_id=binding.adp_org_id)
+    identity = envelope["domain_operation"]
+    if (
+        record is None
+        or record.current_attempt != 1
+        or record.principal != principal
+        or not record.workload_binding
+        or await run_in_threadpool(metadata, store, record) != identity
+        or grant is None
+        or grant.principal != principal
+        or grant.tenant_id != binding.adp_org_id
+        or grant.authority.kind != AUTHORITY_PAID_DOMAIN_OPERATION
+        or grant.expires_at is None
+        or grant.expires_at > now
+    ):
+        return False
+    digests = [
+        hashlib.sha256(canonical({**identity, "generation": claims[0]["fence_token"] - 1, "bootstrap_retry": retry}).encode()).hexdigest()
+        for retry in range(5)
+    ]
+    matches = [digest for digest in digests if grant.authority.reference_id == "paid-domain:" + digest]
+    if len(matches) != 1:
+        return False
+    raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + matches[0])
+    if raw is None:
+        return False
+    mapping = json.loads(raw["mapping"]["S"])
+    expiry = datetime.fromisoformat(mapping["not_after"].replace("Z", "+00:00"))
+    return bool(
+        mapping["envelope"] == envelope
+        and mapping["identity"] == identity
+        and mapping["plan_digest"] == operation["plan_digest"]
+        and mapping["approval_id"] == operation["approval_id"]
+        and expiry.tzinfo is not None
+        and grant.expires_at <= expiry <= now
+        and datetime.fromisoformat(envelope["arrived_at"].replace("Z", "+00:00")) <= claims[0]["recorded_at"] <= expiry
+    )
 
 
 async def _recovered_receipt_delivery(binding, envelope, store, expected, receipt, current_fence):
@@ -338,7 +474,10 @@ async def _recovered_receipt_delivery(binding, envelope, store, expected, receip
             generations.extend(claim["fence_token"] for claim in closure["claims"])
         matches = []
         for generation in generations:
-            for retry in range(5):
+            # Five ordinary deliveries plus the single version/fence-guarded
+            # observer slot. The same expired grant and superseded native claim
+            # proof is required for every exact delivery; execution stays at five.
+            for retry in range(6):
                 digest = hashlib.sha256(canonical({**expected, "generation": generation, "bootstrap_retry": retry}).encode()).hexdigest()
                 raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
                 if raw is not None:

@@ -11,6 +11,7 @@ dependencies = [
     "asyncpg>=0.30.0",
     "alembic>=1.14.0",
     "pydantic[email]>=2.7.0",
+    "dnspython>=2.9.2,<3",
     "pydantic-settings>=2.3.0",
     # Issue #5601 (S02). PyJWT, NOT python-jose. `python-jose` declares `ecdsa` as an
     # UNCONDITIONAL requirement — `Requires-Dist: ecdsa!=0.15`, outside every extra —
@@ -39,6 +40,8 @@ dependencies = [
     "httpx>=0.27.0",
     "pyyaml>=6.0",
     "kubernetes>=29.0.0",
+    # requests-oauthlib is used by Kubernetes; include the security floor in pip builds.
+    "oauthlib>=4.0.1,<5",
     # Security floor for Kubernetes' HTTP dependency, including pip-based image builds.
     "aiohttp>=3.14.5,<4",
     # Issue #6116 (security residual). Replace stdlib xml.etree.ElementTree with

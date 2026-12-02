@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ScheduleAvailability, ServiceSection } from './L5ServiceJourney';
+import { ServiceSection } from './L5ServiceJourney';
 import {
   checkTransformConfiguration, getTransformArtifact, getTransformResult, getTransformRun, listTransformBindings, listTransformResults, listTransformRuns,
   mutateTransformRun, readTransformPatch, submitTransformRun, type SecurityBinding, type SecurityScope,
@@ -9,8 +9,14 @@ import {
 interface Props { productId: string; projectId: string; tenantId: string;
   configuration: Versioned<TransformConfiguration>; onAccessDenied: () => void }
 const statusOf = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
-const failure = (error: unknown) => statusOf(error) === 503 ? 'Unavailable (HTTP 503); no run was started.' :
-  `Request failed${typeof statusOf(error) === 'number' ? ` (HTTP ${statusOf(error)})` : ''}; no success is implied.`;
+const failure = (error: unknown) => {
+  const detail = typeof error === 'object' && error !== null && 'detail' in error ? error.detail : null;
+  const code = typeof detail === 'object' && detail !== null && 'code' in detail ? detail.code : null;
+  if (code === 'transform_budget_unavailable') return 'Transform budget could not be verified. Ask a tenant administrator to review the budget and current policy reference.';
+  if (code === 'budget_exhausted') return 'Transform allowance cannot cover this run. Ask a tenant administrator to review committed allowances and active or unknown carryover.';
+  return statusOf(error) === 503 ? 'Unavailable (HTTP 503); no run was started.' :
+    `Request failed${typeof statusOf(error) === 'number' ? ` (HTTP ${statusOf(error)})` : ''}; no success is implied.`;
+};
 
 export default function TransformRunsResults({ productId, projectId, tenantId, configuration, onAccessDenied }: Props) {
   const [bindings, setBindings] = useState<SecurityBinding[]>([]);
@@ -171,8 +177,7 @@ export default function TransformRunsResults({ productId, projectId, tenantId, c
 
   return <div className="space-y-4" aria-label="Transform runs and evidence">
     <ServiceSection service="transform" step="runs" description="Start work from a saved configuration and follow its observed progress.">
-    <ScheduleAvailability service="transform" />
-    <p>Manual runs use an existing linked, qualified binding. New Transform binding setup: Not available yet. Saving executor references alone does not establish readiness.</p>
+    <p>Manual and recurring runs use the linked, qualified binding and saved trigger selections. Review current owner consent after each configuration change.</p>
     <button type="button" disabled={busy} onClick={() => void load()}>Refresh Transform status</button>
     {message && <p role="status">{message}</p>}
     {runError && <p role="alert">Runs: {runError}</p>}

@@ -54,8 +54,30 @@ class Client:
         return {"items": []}
 
 
-def call(client, *parts):
-    return service.execute(service.parser().parse_args([*parts, *SCOPE]), client)
+def call(client, *parts, service_id="transform"):
+    scope = [service_id if value == "transform" else value for value in SCOPE]
+    return service.execute(service.parser().parse_args([*parts, *scope]), client)
+
+
+@pytest.mark.parametrize("service_id", ["transform", "well_architected"])
+def test_native_budget_cli_preserves_exact_scope_and_precondition(tmp_path, service_id):
+    client = Client()
+    base = BASE.rsplit("/", 1)[0] + "/" + service_id
+    call(client, "budget", "show", "--period", "daily", service_id=service_id)
+    assert client.calls[-1][:2] == ("GET", base + "/budget/daily")
+    body = {"budget_amount_usd": "50", "reason": "Set native service allowance"}
+    filename = tmp_path / "native-budget.json"
+    filename.write_text(json.dumps(body))
+    call(client, "budget", "set", "--period", "daily", "--input", str(filename), "--if-none-match", service_id=service_id)
+    assert client.calls[-1] == ("PUT", base + "/budget/daily", body, {"extra_headers": {"If-None-Match": "*"}})
+    call(client, "budget", "set", "--period", "daily", "--input", str(filename), "--if-match", '"revision-one"', service_id=service_id)
+    assert client.calls[-1][3]["extra_headers"] == {"If-Match": '"revision-one"'}
+    with pytest.raises(service.common.CliError):
+        call(client, "budget", "set", "--period", "daily", "--input", str(filename), service_id=service_id)
+    for other in ("finops", "devops", "security"):
+        args = service.parser().parse_args(["budget", "show", "--period", "daily", "--product", "p", "--project", "q", "--service", other])
+        with pytest.raises(service.common.CliError):
+            service.execute(args, client)
 
 
 def test_transform_cli_scoped_admission_is_accepted_not_verified(tmp_path):

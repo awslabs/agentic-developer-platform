@@ -70,7 +70,7 @@ def run_repository_recovery(run, source_revision, requirements_revision):
             or not re.fullmatch(r"[a-f0-9]{64}", run["cli_sha256"])
             or fixture.get("evidence_context", {}).get("deployment", {}).get("observed", {}).get("product_onboarding_enabled") is not True
             or not all(callable(run.get(name)) for name in
-                       ("navigate", "provider_observer", "resume_cli", "cleanup"))
+                       ("navigate", "provider_observer", "resume_cli", "verify_callbacks", "cleanup"))
             or not all(run.get(name) for name in
                        ("page", "provider", "base_url", "session_id", "plan", "keys"))):
         raise ValueError("V08 repository needs a pinned deployed release and authorized owned provider fixture")
@@ -80,6 +80,11 @@ def run_repository_recovery(run, source_revision, requirements_revision):
             run["page"], run["provider"], run["base_url"], fixture, run["session_id"],
             run["plan"], run["keys"], run["provider_observer"], navigate=run["navigate"],
         )
+        from tests.e2e.product_onboarding.product_v08_callbacks import check_result
+
+        callbacks = check_result(run["verify_callbacks"](), result["operation"]["id"])
+        if callbacks.get("provider_unchanged") is not True or not callbacks.get("receipt_ref"):
+            raise AssertionError("Callback verification has no independent provider evidence")
         cli_session = run["resume_cli"](run["session_id"])
         root = (run["base_url"].rstrip("/") + "/api/v1/products/" + quote(fixture["product_id"], safe="")
                 + "/projects/" + quote(fixture["project_id"], safe="") + "/operations/"
@@ -98,7 +103,7 @@ def run_repository_recovery(run, source_revision, requirements_revision):
                 or cleanup.get("owned_absent") is not True or cleanup.get("shared_unchanged") is not True
                 or not cleanup.get("receipt_ref")):
             raise AssertionError("V08 repository cleanup was not independently verified")
-    return {"result": result, "cli_session": cli_session, "cleanup": cleanup}
+    return {"result": result, "callbacks": callbacks, "cli_session": cli_session, "cleanup": cleanup}
 
 
 @pytest.mark.live_only

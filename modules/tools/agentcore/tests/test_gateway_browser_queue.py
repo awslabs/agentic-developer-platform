@@ -398,6 +398,164 @@ def test_ambiguous_browser_start_stays_unknown_when_cleanup_cannot_identify_prov
     assert calls == []
 
 
+@pytest.mark.parametrize("close_races_start", [False, True])
+def test_trusted_pre_start_failure_closes_only_its_original_claim(browser, close_races_start):
+    from agentcore_tools.browser_runtime.errors import BrowserBrokerError
+
+    submit(browser, "start", START)
+    message = receive(browser)
+    calls = []
+
+    def fail(operation, arguments):
+        calls.append(operation)
+        if close_races_start:
+            assert close_execution(browser)["status"] == "pending"
+        raise BrowserBrokerError("driver unavailable", browser_start_unattempted=True)
+
+    consumer = GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                                     GatewayBrowserProvider(browser, request=fail))
+    consumer.consume(message)
+    consumer.consume(message)
+    restarted = GatewayBrowser(table=browser.table, queue=browser.queue, clock=browser.clock)
+    receipt = submit(restarted, "start", START)
+    assert receipt["status"] == "failed" and receipt["request_id"] == START_ID
+    assert receipt["result"] == {"status": "failed", "reason": "browser_start_unattempted"}
+    partition = browser._partition(CLAIMS, EXECUTION)
+    original = browser._read(partition, "OP#" + START_ID)
+    assert original["provider_dispatch"] == "sent"
+    assert original["cleanup_proof"] == "provider_start_unattempted"
+    closed = close_execution(restarted)
+    assert closed == {"execution_id": EXECUTION, "status": "confirmed", "termination_confirmed": True,
+                      "provider_status": "NOT_STARTED", "cleanup_proof": "provider_start_unattempted"}
+    assert close_execution(restarted) == closed and calls == ["start"]
+    session = browser._read(partition, "SESSION")
+    assert session["state"] == "closed" and session["cleanup_status"] == "confirmed"
+    assert "cleanup_partition" not in session and "provider_id" not in session
+
+
+@pytest.mark.parametrize("kind", ["generic_flag", "missing_flag", "truthy_flag", "provider_identity", "open_session"])
+def test_nonproof_start_failures_remain_unknown(browser, kind):
+    from agentcore_tools.browser_runtime.errors import BrowserBrokerError
+
+    submit(browser, "start", START)
+
+    def fail(*args):
+        if kind == "generic_flag":
+            error = RuntimeError("untrusted annotation")
+            error.browser_start_unattempted = True
+        else:
+            error = BrowserBrokerError("uncertain",
+                browser_start_unattempted="yes" if kind == "truthy_flag" else kind in {"provider_identity", "open_session"},
+                cleanup=({"session_id": "provider-session"} if kind == "provider_identity" else
+                         {"session_id": None, "session_open": True} if kind == "open_session" else None))
+        raise error
+
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                           GatewayBrowserProvider(browser, request=fail)).consume(receive(browser))
+    original = browser._read(browser._partition(CLAIMS, EXECUTION), "OP#" + START_ID)
+    assert original["state"] == "unknown" and "cleanup_proof" not in original
+    assert close_execution(browser)["status"] == "pending"
+
+
+def test_legacy_unknown_cannot_borrow_a_later_local_no_start_proof(browser):
+    from botocore.exceptions import ClientError
+    from agentcore_tools.browser_runtime.errors import BrowserBrokerError
+
+    submit(browser, "start", START)
+    message = receive(browser)
+    calls = []
+
+    def lost_start(*args):
+        calls.append("original_ambiguous_start")
+        raise RuntimeError("response lost")
+
+    provider = GatewayBrowserProvider(browser, request=lost_start)
+    consumer = GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"], provider)
+    consumer.consume(message)
+    assert close_execution(browser)["status"] == "pending"
+    partition = browser._partition(CLAIMS, EXECUTION)
+    original = browser._read(partition, "OP#" + START_ID)
+    session = browser._read(partition, "SESSION")
+
+    def later_failure(*args):
+        calls.append("later_local_failure")
+        raise BrowserBrokerError("driver unavailable", browser_start_unattempted=True)
+
+    provider.request = later_failure
+    consumer.consume(message)
+    assert submit(browser, "start", START)["status"] == "unknown"
+    with pytest.raises(ClientError):
+        provider("start", START, CLAIMS)
+    with pytest.raises(ClientError):
+        browser.fail_unattempted_start(START, CLAIMS, session)
+    # A real later local failure in a separate claim may settle that claim only.
+    later = {**START, "execution_id": "00000000-0000-4000-8000-000000000111",
+             "request_id": "00000000-0000-4000-8000-000000000112"}
+    later_claims = {**CLAIMS, "receipt_id": "later-receipt"}
+    submit(browser, "start", later, later_claims)
+    consumer.consume(receive(browser))
+    later_close = {"execution_id": later["execution_id"]}
+    proof = browser.execution_close(later_close, later_claims,
+        lambda: (later_claims, later_close, "browser", "execution_close"))
+    assert proof["cleanup_proof"] == "provider_start_unattempted"
+    assert proof["execution_id"] == later["execution_id"]
+    assert close_execution(browser)["status"] == "pending"
+    assert browser._read(partition, "OP#" + START_ID) == original
+    assert browser._read(partition, "SESSION") == session
+    assert calls == ["original_ambiguous_start", "later_local_failure"]
+
+
+@pytest.mark.parametrize("target,field,value", [
+    ("SESSION", "generation", 2), ("SESSION", "deadline_at", 2000),
+    ("SESSION", "start_id", "other"), ("SESSION", "provider_id", "provider-session"),
+    ("OP", "digest", "other"), ("OP", "receipt_id", "other"),
+    ("OP", "provider_token", "provider-token"), ("OP", "execution_id", "other"),
+])
+def test_no_start_proof_rechecks_binding_and_absent_provider_identity(browser, target, field, value):
+    from agentcore_tools.browser_runtime.errors import BrowserBrokerError
+
+    submit(browser, "start", START)
+    partition = browser._partition(CLAIMS, EXECUTION)
+
+    def fail(*args):
+        key = browser._key(partition, "SESSION" if target == "SESSION" else "OP#" + START_ID)
+        browser.table.update_item(Key=key, UpdateExpression="SET #field = :value",
+            ExpressionAttributeNames={"#field": field}, ExpressionAttributeValues={":value": value})
+        raise BrowserBrokerError("driver unavailable", browser_start_unattempted=True)
+
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                           GatewayBrowserProvider(browser, request=fail)).consume(receive(browser))
+    assert browser._read(partition, "OP#" + START_ID)["state"] == "unknown"
+    assert "cleanup_proof" not in browser._read(partition, "SESSION")
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_lost_no_start_proof_acknowledgement_uses_original_atomic_state(browser, monkeypatch, committed):
+    from botocore.exceptions import ReadTimeoutError
+    from agentcore_tools.browser_runtime.errors import BrowserBrokerError
+
+    submit(browser, "start", START)
+    original_transact = browser._transact
+
+    def transact(writes):
+        if any("cleanup_proof = :proof" in entry.get("Update", {}).get("UpdateExpression", "") for entry in writes):
+            if committed:
+                original_transact(writes)
+            raise ReadTimeoutError(endpoint_url="https://dynamodb.example")
+        return original_transact(writes)
+
+    monkeypatch.setattr(browser, "_transact", transact)
+
+    def fail(*args):
+        raise BrowserBrokerError("driver unavailable", browser_start_unattempted=True)
+
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                           GatewayBrowserProvider(browser, request=fail)).consume(receive(browser))
+    restarted = GatewayBrowser(table=browser.table, queue=browser.queue, clock=browser.clock)
+    assert submit(restarted, "start", START)["status"] == ("failed" if committed else "unknown")
+    assert close_execution(restarted)["status"] == ("confirmed" if committed else "pending")
+
+
 def test_browser_provider_receives_original_bounded_deadline(browser):
     claims = {**CLAIMS, "execution_deadline_at": 1200}
     assert submit(browser, "start", START, claims)["status"] == "pending"

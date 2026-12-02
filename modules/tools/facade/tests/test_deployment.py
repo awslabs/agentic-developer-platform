@@ -43,14 +43,19 @@ def test_deadline_worker_has_its_own_minute_schedule_and_identity():
     assert pod["containers"][0]["command"] == ["python", "-m", "tools_facade.reconciler"]
     facade_image = manifest("deployment.yaml")["spec"]["template"]["spec"]["containers"][0]["image"]
     assert pod["containers"][0]["image"] == facade_image
-    values = {entry["name"]: entry["value"] for entry in pod["containers"][0]["env"]}
+    values = {entry["name"]: entry["value"] for entry in pod["containers"][0]["env"] if "value" in entry}
     assert values["ADP_TOOLS_RECONCILER_KEY_ARN"] == "__TOOLS_RECONCILER_SIGNING_KEY_ARN__"
     assert values["ADP_TOOLS_RECONCILER_ROLE_ARN"] == "__TOOLS_RECONCILER_IRSA_ROLE_ARN__"
     assert values["ADP_TOOLS_CLEANUP_LAMBDA_ARN"] == "__TOOLS_CLEANUP_LAMBDA_ARN__"
     assert values["ADP_TOOLS_CLEANUP_BATCH_SIZE"] == "50"
     assert values["ADP_TOOLS_NATIVE_CLEANUP_URL"] == "__TOOLS_NATIVE_CLEANUP_URL__"
     assert values["ADP_TOOLS_OUTCOME_REPAIR_URL"] == "__TOOLS_OUTCOME_REPAIR_URL__"
-    assert values["ADP_TOOLS_ATLASSIAN_READBACK_URL"] == "__TOOLS_ATLASSIAN_READBACK_URL__"
+    readback = next(
+        entry for entry in pod["containers"][0]["env"] if entry["name"] == "ADP_TOOLS_ATLASSIAN_READBACK_URL"
+    )
+    assert readback["valueFrom"]["configMapKeyRef"] == {
+        "name": "adp-tool-adapter-runtime", "key": "ADP_TOOLS_ATLASSIAN_READBACK_URL", "optional": True,
+    }
     eks = (ROOT / "platform/infra/modules/eks/main.tf").read_text()
     policy = eks.split('resource "aws_iam_role_policy" "tools_reconciler"', 1)[1].split("resource ", 1)[0]
     assert '"dynamodb:GetItem", "dynamodb:UpdateItem"' in policy
@@ -71,7 +76,7 @@ def test_deadline_worker_has_its_own_minute_schedule_and_identity():
     assert '.Environment.Variables.ADP_TOOLS_RECONCILER_KEY_ARN == $key' in release
     assert 's|__TOOLS_RECONCILER_IRSA_ROLE_ARN__|${reconciler_role}|' in release
     assert '__TOOLS_OUTCOME_REPAIR_URL__|${auth_base}/internal/v1/tools/outcome-repair|' in release
-    assert '__TOOLS_ATLASSIAN_READBACK_URL__|${auth_base}/internal/v1/tools/atlassian/reconcile|' in release
+    assert "__TOOLS_ATLASSIAN_READBACK_URL__" not in release
 
 
 def test_edge_and_sigv4_agent_routes_preserve_facade_paths():
@@ -121,7 +126,10 @@ def test_only_dedicated_irsa_can_invoke_tools_gateway():
     # discover them — the interceptor refuses calls without a façade assertion.
     # Everyone else is denied explicitly.
     assert "gateway_invokers = concat([var.tools_facade_role_arn], local.gateway_verifier_role_arns)" in tools
-    assert '["arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"]' in tools
+    assert (
+        'var.gateway_primary_verifier_role_arn : '
+        '"arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"'
+    ) in tools
     assert "Principal = { AWS = local.gateway_verifier_role_arns }" in tools
     assert 'Condition = { ArnNotEquals = { "aws:PrincipalArn" = local.gateway_invokers } }' in tools
     assert "var.adp_gateway_role_arn" not in tools

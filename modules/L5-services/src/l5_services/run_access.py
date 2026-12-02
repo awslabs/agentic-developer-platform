@@ -253,6 +253,10 @@ class RunStore:
                 raise HTTPException(409, detail={"code": "work_pending"})
             instant = now or datetime.now(UTC)
             if attempted is None and run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) > instant:
+                if run.input.get("capability") == "vulnerability_remediation":
+                    from l5_services.continuum_admission import require_continuum_admission
+
+                    await require_continuum_admission(self.session, run)
                 run.state, run.provider_state = "admitted", "not_started"
                 work_kind = "execute"
         if self.service_id == "well_architected":
@@ -273,6 +277,11 @@ class RunStore:
                 Work.completed_at.is_(None), Work.blocked_at.is_(None)).limit(1))
             if pending is not None:
                 raise HTTPException(409, detail={"code": "work_pending"})
+            from l5_services.well_architected_recovery import request_recovery
+
+            run.monitoring = request_recovery(run, now or datetime.now(UTC))
+            if recovery_authorization is not None:
+                run.monitoring["well_architected_recovery"]["authorization"] = recovery_authorization
         run.revision += 1
         self.session.add(Work(
             tenant_id=self.tenant_id, work_id=str(uuid4()), run_id=run_id,

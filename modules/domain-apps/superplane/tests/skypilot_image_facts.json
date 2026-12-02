@@ -4,11 +4,11 @@
     "The release pins the OCI index; amd64_manifest_digest identifies its runtime platform manifest.",
     "Source-derived startup facts are retained after exact equality of every SkyPilot Python file; see derivation_receipt."
   ],
-  "image_reference": "oci-layout:sha256:398c9bf405f449c9fcc51a2752e830c329e02c211cbc8bdf114b67c76a100851",
+  "image_reference": "oci-layout:sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636",
   "skypilot_version": "0.12.3",
-  "image_index_digest": "sha256:398c9bf405f449c9fcc51a2752e830c329e02c211cbc8bdf114b67c76a100851",
-  "amd64_manifest_digest": "sha256:4084403de39a3d9835da36638108a0d7168c5b432d06ffe73850d34fc114570c",
-  "config_blob_digest": "sha256:3dd4e4a2786f6f1a71a304b0843bb424a3bdbf06c49e67b78da6c77764b1b37c",
+  "image_index_digest": "sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636",
+  "amd64_manifest_digest": "sha256:a679708f020cafb74fea791e923f1e54147a1a66f531cafeab18e10a585bca6f",
+  "config_blob_digest": "sha256:873649ed213a08ece41a596928ac36b48b58dc38ee2b0f7f9af75541fa60b35c",
   "config": {
     "Entrypoint": null,
     "Cmd": [
@@ -80,5 +80,5 @@
     "deploy_flag_enables_consolidation_mode": true,
     "deploy_flag_source": "sky/jobs/utils.py: setup_consolidation_mode_on_startup(deploy)"
   },
-  "derivation_receipt": "docs/security/runs/2026-10-25/system-ca/startup-source-preservation.json"
+  "derivation_receipt": "docs/security/runs/2026-11-19/dependabot/startup-source-preservation.json"
 }

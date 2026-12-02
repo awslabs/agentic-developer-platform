@@ -3,6 +3,7 @@
 import hashlib
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -59,6 +60,7 @@ async def test_gateway_release_uses_project_repository_and_explicit_authority(mo
             "enabled": True,
             "visibility": "only_me",
             "capabilities": ["release_readiness"],
+            "profile_ref": {**reference, "record_type": "product", "record_id": "product-one", "record_revision": "1"},
             "devops": {"trigger_policies": [trigger, investigation]},
         },
     )
@@ -131,6 +133,12 @@ async def test_gateway_release_uses_project_repository_and_explicit_authority(mo
             return {"scope": scope, "connection_ref": hosting, "native_space_ref": space, "trigger": selected_trigger}, None
 
         backend.current = current
+        backend.profile = AsyncMock(
+            return_value={
+                "revision": 1,
+                "configuration": {"selected_capabilities": [{"capability": "devops", "ownership_mode": "managed"}]},
+            }
+        )
         backend._devops_work_target = target
         verified, source = await backend.admission_authority("product-one", "project-one", "devops", request)
         assert verified["release_eligibility"] == eligibility

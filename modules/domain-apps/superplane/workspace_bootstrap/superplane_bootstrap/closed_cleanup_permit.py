@@ -73,7 +73,12 @@ def validate(value, *, now=None, fresh=True):
     require(
         authority["status"] == "active"
     )  # An expired enrollment is a pinned baseline, never authority.
-    require(qualified["evidence_kind"] == "bootstrap-reader-components-revoked-v1")
+    if qualified["evidence_kind"] == "bootstrap-acquisition-revoked-v1":
+        from .closed_cleanup_acquisition import validate_qualification
+
+        validate_qualification(qualified)
+    else:
+        require(qualified["evidence_kind"] == "bootstrap-reader-components-revoked-v1")
     require(
         qualified["original_authority_expired"] is True
         and qualified["issued_sessions_expired"] is True
@@ -154,10 +159,15 @@ def object_scope(permit):
             metadata["name"],
         )
         reads[key] = copy.deepcopy(body)
-        if spec["lifetime"] != "resource" and progress[spec["key"]]["phase"] not in {
-            "adopted",
-            "revoked",
-        }:
+        if (
+            spec["key"] in progress
+            and spec["lifetime"] != "resource"
+            and progress[spec["key"]]["phase"]
+            not in {
+                "adopted",
+                "revoked",
+            }
+        ):
             if body["kind"] not in {
                 "Role",
                 "RoleBinding",
@@ -169,7 +179,7 @@ def object_scope(permit):
                 require(spec in retirement)
             deletes[key] = copy.deepcopy(progress[spec["key"]]["identity"])
     for component in qualified.get(
-        "inherited_components", progress["components"]
+        "inherited_components", progress.get("components", {})
     ).values():
         body = component["desired"]
         metadata = body["metadata"]

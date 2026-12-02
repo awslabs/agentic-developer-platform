@@ -832,13 +832,33 @@
         {"if": {"properties": {"target": {"const": "repository_pipeline"}}}, "then": {"required": ["pipeline_plan", "binding_id"], "properties": {"action": {"const": "propose_pipeline"}}}}
       ]
     },
+    "RepositoryPlan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["connection_ref", "owner_native_id", "name", "visibility", "template_ref", "protections_ref", "confirmed"],
+      "properties": {
+        "connection_ref": {"$ref": "#/$defs/ConnectionRef"}, "owner_native_id": {"$ref": "#/$defs/NativeId"},
+        "name": {"$ref": "#/$defs/Name"}, "visibility": {"enum": ["private", "internal", "public"]},
+        "template_ref": {"$ref": "#/$defs/RecordRef"}, "protections_ref": {"$ref": "#/$defs/RecordRef"}, "confirmed": {"type": "boolean"}
+      }
+    },
+    "RepositoryReceipt": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "native_id": {"$ref": "#/$defs/NativeId"}, "owner_native_id": {"$ref": "#/$defs/NativeId"},
+        "applied_plan": {"$ref": "#/$defs/RepositoryPlan"}, "protections_applied": {"type": "boolean"},
+        "coverage": {"enum": ["complete", "partial"]}, "error": {"type": "object"}
+      },
+      "anyOf": [{"required": ["native_id", "owner_native_id", "applied_plan"]}, {"required": ["error"]}]
+    },
     "Operation": {
       "type": "object", "additionalProperties": false, "required": ["id", "tenant_id", "product_id", "project_id", "revision", "state", "kind"],
       "properties": {
         "id": {"$ref": "#/$defs/Id"}, "tenant_id": {"$ref": "#/$defs/Id"}, "product_id": {"$ref": "#/$defs/Id"}, "project_id": {"$ref": "#/$defs/Id"}, "revision": {"$ref": "#/$defs/Revision"}, "kind": {"$ref": "#/$defs/Name"},
         "state": {"enum": ["pending", "running", "waiting_external", "succeeded", "failed", "outcome_unknown", "cancelled", "expired"]},
         "proposals": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/Proposal"}}, "resources": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/DiscoveredResource"}}, "coverage": {"enum": ["complete", "partial", "unavailable", "denied"]}, "cursor": {"type": "string", "maxLength": 2048},
-        "next_action": {"$ref": "#/$defs/Text"}, "resume_path": {"type": "string", "pattern": "^/"}, "peer_receipt": {"$ref": "#/$defs/PeerReceipt"}, "error": {"$ref": "#/$defs/ErrorDetail"}
+        "next_action": {"$ref": "#/$defs/Text"}, "resume_path": {"type": "string", "pattern": "^/"}, "peer_receipt": {"$ref": "#/$defs/PeerReceipt"}, "callback_sequence": {"type": "integer", "minimum": 1}, "error": {"$ref": "#/$defs/ErrorDetail"},
+        "repository": {"$ref": "#/$defs/RepositoryReceipt"}, "repository_plan": {"$ref": "#/$defs/RepositoryPlan"},
+        "handoff_operation_id": {"anyOf": [{"$ref": "#/$defs/Id"}, {"type": "null"}]}
       }
     },
     "PeerReceipt": {
@@ -1052,6 +1072,196 @@
     "ProjectPage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Project"}}, "next_cursor": {"type": ["string", "null"]}}},
     "BindingPage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Binding"}}, "next_cursor": {"type": ["string", "null"]}}},
     "SourcePage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor", "coverage"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Source"}}, "next_cursor": {"type": ["string", "null"]}, "coverage": {"enum": ["complete", "partial", "unavailable"]}}},
-    "ChangePage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Change"}}, "next_cursor": {"type": ["string", "null"]}}}
+    "ChangePage": {"type": "object", "additionalProperties": false, "required": ["items", "next_cursor"], "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/Change"}}, "next_cursor": {"type": ["string", "null"]}}},
+    "OnboardingReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "step_id",
+        "action",
+        "confirmed_paths",
+        "idempotency_fingerprint",
+        "profile_revision"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "step_id": {
+          "enum": [
+            "information",
+            "basic",
+            "advanced",
+            "financials"
+          ]
+        },
+        "action": {
+          "enum": [
+            "save",
+            "confirm",
+            "not_applicable",
+            "later"
+          ]
+        },
+        "confirmed_paths": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^/configuration/financials/"
+          }
+        },
+        "idempotency_fingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "profile_revision": {
+          "$ref": "#/$defs/Revision"
+        }
+      }
+    },
+    "OnboardingReceiptPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tenant_id",
+        "product_id",
+        "project_id",
+        "session_id",
+        "idempotency_fingerprint_algorithm",
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "product_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "session_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotency_fingerprint_algorithm": {
+          "const": "sha256-json-key-v1"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/OnboardingReceipt"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+        }
+      }
+    },
+    "ProductOperationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "state",
+        "attempt_count",
+        "callback_sequence",
+        "has_provider_operation",
+        "receipt_fingerprint"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "attempt_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "callback_sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_provider_operation": {
+          "type": "boolean"
+        },
+        "receipt_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "ProductOperationPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tenant_id",
+        "product_id",
+        "project_id",
+        "visibility",
+        "state_semantics",
+        "receipt_fingerprint_algorithm",
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "product_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "visibility": {
+          "const": "current_actor"
+        },
+        "state_semantics": {
+          "const": "stored"
+        },
+        "receipt_fingerprint_algorithm": {
+          "const": "sha256-json-receipt-v1"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/ProductOperationSummary"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+        }
+      }
+    }
   }
 }

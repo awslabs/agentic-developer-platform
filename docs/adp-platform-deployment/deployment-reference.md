@@ -966,16 +966,14 @@ platform account, and it refuses with a named input when any is missing. What it
    platform VPC (the VPC has ECR/S3 endpoints only), and the AMI CodeBuild project
    `adp-<env>-dev-box-image`. Handed to the next steps through SSM
    `/adp/<env>/dev-box/{kms-key-arn,ssm-endpoint-security-group-id,image-builder-project}`.
-2. **Image**: reuses `/adp/<env>/dev-box/image-id` or runs
-   `scripts/build-dev-box-image.sh` (Packer in CodeBuild, Session Manager transport,
-   private build instance) to publish it. Base image only by default; a Crew image
-   needs the approved bundle + profile (`--crew-bundle --crew-manifest --profile-revision`),
-   which `scripts/release-crew-image.sh --env <env> --crew-model-id <id> --apply` produces
-   from the pins in `image/crew-bundle.pins` (`scripts/build-crew-bundle.sh`, CodeBuild
-   `image/bundle-buildspec.yml`), builds, reads back against the AMI tags, pins in SSM
-   `image-id` / `image-revision` / `profile-revision` / `crew-model-id` + `dev-box.tfvars`
-   `crew_model_id`, and rolls out with `deploy-dev-box.sh --skip-image --skip-verify`
-   (README "Crew image pipeline"; validation lines in `deployment-manifest.md`).
+2. **Image**: verifies and reuses the published Crew AMI, or invokes
+   `scripts/release-crew-image.sh --pin` to build the bundle and Crew AMI when
+   absent or base-only. The model must be selected before provisioning. This
+   existing pipeline builds from `image/crew-bundle.pins`, checks the AMI tags,
+   and pins image/profile/model before the stage continues to the foundation.
+   No second manual image command is needed. Explicit `--crew-bootstrap user-data`
+   retains the separate base-AMI plus pinned-bundle path. For customer input
+   transport and owner enrollment, follow [Dev Box setup](dev-box-setup.md).
 3. **Foundation** (`infra`, key `<env>/modules/dev-box/terraform.tfstate`): guest and
    fenced controller roles, launch template, the controller runtime IRSA role, and
    SSM `/adp/<env>/dev-box/*` (deployment id, deployment-wide bounds, role ARNs).
@@ -1004,8 +1002,8 @@ platform account, and it refuses with a named input when any is missing. What it
 `BG_DEV_BOX_SSH_GRANT_ROLE_ARN` hold the same role ARN (then `adp devbox ssh <box>`
 reaches the guest, #8049); the gateway's
 `GET /cloud-desktops/policy` answers `admission_allowed: true` for a member of the
-policy's organization; the UI shows Settings → Runtime → "Kiro Crew on my EC2 box"
-and the chat "Open my EC2 Crew" action.
+policy's organization; open Settings → Dev Box → "Provision and open my Dev Box"
+on first use. Existing boxes show "Start and open my Dev Box" or "Open my Dev Box".
 
 **Known limits (dev, 2026-10-17)**: the guest reaches only the gateway group and the
 SSM endpoints (module contract; plus the S3 gateway endpoint prefix list when
@@ -1385,7 +1383,7 @@ credentials retain their separate cleanup policy.
 # Dry-run first (recommended) — shows what exists, what would be destroyed
 ./platform/scripts/undeploy.sh --dry-run
 
-# Include state backend destruction
+# Request backend destruction (requires every backend state to be empty)
 ./platform/scripts/undeploy.sh --bootstrap
 ```
 
@@ -1417,6 +1415,14 @@ recovery; do not upload it to public issues. Re-run the same command after resol
 a failure: live state is re-read and plans are rebuilt, rather than trusting a
 previous "complete" flag. A stale `running.lock` may be removed only after checking
 that the recorded process has exited.
+
+The backend bucket policy is retained at its original Terraform state address
+when its bucket exactly matches this run's backend. This preserves backend
+protections such as the HTTPS-only requirement through teardown and reinstall;
+unrelated bucket policies and application-only lifecycle rules remain eligible
+for deletion. A retained policy is still a tracked resource, so `--bootstrap`
+refuses backend destruction until its separate removal is authorized and every
+backend state is empty. Do not remove its state binding to bypass that gate.
 
 Use `--retain-vpc` when independent resources occupy the ADP VPC. The VPC and default
 security group remain in Terraform state; the script does not delete unfamiliar

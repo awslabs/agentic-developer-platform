@@ -97,6 +97,7 @@ export function publishCrewHostScope(scope: HostRestoreScope, gatewayExecuteArn:
   if (!/^[A-Za-z0-9_.:-]{1,256}$/.test(modelId) || !profileRevision || scope.lease_expires_at <= Date.now() / 1000) {
     throw new Error('Crew host profile unavailable');
   }
+  if (typeof scope.checkpoints_enabled !== 'boolean') throw new Error('Crew checkpoint configuration unavailable');
   trustedDirectory(root, uid);
   trustedDirectory(join(root, 'crew-host'), uid);
   const key = lstatSync(join(root, 'crew-host', 'server.key'));
@@ -117,6 +118,8 @@ export function publishCrewHostScope(scope: HostRestoreScope, gatewayExecuteArn:
   publish(join(root, 'crew-host.json'), JSON.stringify(authority), uid, key.gid);
   publish(join(root, 'crew-model.json'), JSON.stringify({ run_id: scope.run_id,
     lease_generation: scope.lease_generation, gateway_execute_arn: gatewayExecuteArn, model_id: modelId }), uid, key.gid);
+  publish(join(root, 'crew-checkpoints.json'), JSON.stringify({ run_id: scope.run_id,
+    lease_generation: scope.lease_generation, enabled: scope.checkpoints_enabled }), uid, key.gid);
 }
 
 export function provisionCrewHost(request: ProvisionRequest): string {

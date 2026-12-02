@@ -268,7 +268,10 @@ class WorkspaceReconciler:
         Returns: "retried", "max_retries_exceeded", or "skipped"
         """
         from app.operation_activation import dispatch_enabled
+        from app.services.external_ownership import workspace_has_external_cluster
 
+        if await workspace_has_external_cluster(session, workspace):
+            return "skipped"
         if not dispatch_enabled():
             return "skipped"
         now = datetime.now(timezone.utc)
@@ -301,6 +304,8 @@ class WorkspaceReconciler:
 
         try:
             await session.refresh(workspace, with_for_update=True)
+            if await workspace_has_external_cluster(session, workspace, lock=True):
+                return "skipped"
             if workspace.status != STATUS_FAILED or (
                 isinstance(workspace.teardown_operation_id, str)
                 and workspace.teardown_operation_id
@@ -503,6 +508,10 @@ class WorkspaceReconciler:
 
         Returns True if drift was detected.
         """
+        from app.services.external_ownership import is_external_cluster
+
+        if is_external_cluster(cluster):
+            return False
         now = datetime.now(timezone.utc)
 
         desired = _parse_json_state(cluster.desired_state_json)
@@ -563,6 +572,8 @@ class WorkspaceReconciler:
 
         Returns a result dict describing what action was taken.
         """
+        from app.services.external_ownership import workspace_has_external_cluster
+
         async with self._session_factory() as session:
             # Find the workspace
             result = await session.execute(
@@ -572,6 +583,14 @@ class WorkspaceReconciler:
 
             if workspace is None:
                 return {"status": "error", "message": "Workspace not found"}
+
+            if await workspace_has_external_cluster(session, workspace):
+                return {
+                    "status": "ok",
+                    "action": "no_action",
+                    "message": "Externally managed cluster is not reconciled",
+                    "workspace_id": str(workspace_id),
+                }
 
             # If workspace is in Failed state, attempt retry
             if workspace.status in (STATUS_FAILED, STATUS_MAX_RETRIES_EXCEEDED):

@@ -86,6 +86,9 @@ async def repair_publication(sessions, client, tenant_id, publication_id, *, now
         return False
     publication, owner = claimed
     try:
+        from l5_services.continuum_eligibility import require_publication_eligibility
+
+        await require_publication_eligibility(sessions, publication, now=now)
         try:
             receipt = await client.read_receipt(publication)
         except httpx.HTTPStatusError as error:

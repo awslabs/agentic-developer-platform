@@ -196,11 +196,12 @@ variable "credential_broker_role_arn" {
 }
 
 variable "gateway_arn" {
-  description = "Exact pre-existing AgentCore gateway ARN, reviewed for the bootstrap façade caller policy."
+  description = "Exact AgentCore gateway ARN from the original release state. Leave empty for the foundation stage before that gateway exists; no gateway invoke permission is granted until a later reviewed plan binds the actual ARN."
   type        = string
+  default     = ""
   validation {
-    condition     = can(regex("^arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/[A-Za-z0-9_-]+$", var.gateway_arn))
-    error_message = "Supply the reviewed gateway ARN from bootstrap output."
+    condition     = var.gateway_arn == "" || can(regex("^arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/[A-Za-z0-9_-]+$", var.gateway_arn))
+    error_message = "Supply the actual same-account gateway ARN, or leave it empty before gateway creation. Placeholders and wildcard gateway grants are not supported."
   }
 }
 

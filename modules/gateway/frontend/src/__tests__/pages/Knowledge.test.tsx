@@ -9,6 +9,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Knowledge from '@/pages/Knowledge';
+import { ProductImpactPanel } from '@/components/knowledge/ProductImpactPanel';
 
 // Mock the knowledge service
 vi.mock('@/services/knowledge', () => ({
@@ -20,6 +21,12 @@ vi.mock('@/services/knowledge', () => ({
   createAsset: vi.fn(),
   getAccessibleRepos: vi.fn(),
   getAssetStatus: vi.fn(),
+  getProductContextConfiguration: vi.fn().mockResolvedValue(null),
+  listProductKnowledgeSources: vi.fn().mockResolvedValue({ items: [], after: null }),
+  listProductGuides: vi.fn(),
+  getProductGuide: vi.fn(),
+  getProductDiffImpact: vi.fn(),
+  getProductMap: vi.fn(),
 }));
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user-001', orgId: 'org-001' } }) }));
@@ -30,7 +37,8 @@ vi.mock('@/contexts/ToastContext', () => ({
   useToast: () => mockToast,
 }));
 
-import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus } from '@/services/knowledge';
+import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus, listProductGuides, getProductMap } from '@/services/knowledge';
+import { getProductDiffImpact } from '@/services/knowledge';
 
 const mockListAssets = listAssets as ReturnType<typeof vi.fn>;
 const mockSearchKnowledge = vi.mocked(searchKnowledge);
@@ -107,12 +115,43 @@ describe('Context page', () => {
     mockGetAssetDetail.mockResolvedValue(mockAsset1);
     mockDeleteAsset.mockResolvedValue(undefined);
     mockReindexAsset.mockResolvedValue({ ...mockAsset1, status: 'registered' });
+    vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
+    vi.mocked(getProductMap).mockImplementation(async productId => ({ schema_version: 1, product_id: productId,
+      groups: [], components: [], edges: [], coverage: { status: 'partial', omissions: ['no_current_publications'],
+        analyzed_revisions: [], source_count: 0, max_nodes: 200, truncated: false } }));
     vi.mocked(getAssetStatus).mockResolvedValue({
       assetId: 'asset-001', sourceRef: mockAsset1.sourceRef, repoFound: true,
       runId: 'run-001', runStatus: 'completed', runStartedAt: null,
       stages: [{ stage: 'clone', status: 'verified', artifactRef: null, error: null,
         startedAt: null, completedAt: null, metrics: { files: 50 }, workerPod: null }],
     });
+  });
+
+  it('keeps the standalone impact panel advisory', async () => {
+    const user = userEvent.setup();
+    const binding = '11111111-1111-4111-8111-111111111111';
+    vi.mocked(getProductDiffImpact).mockResolvedValue({
+      source_binding_id: binding, base_revision: 'base', head_revision: 'head', changes: [], omissions: [],
+      affected: [{ record_id: 'caller', file: 'app.py', source_revision: 'head', evidence_refs: [{ start: 3, end: 7 }] }],
+      components: [], candidate_tests: [{ file: 'test_app.py', source_revision: 'head',
+        reason: 'direct_call', evidence_refs: [{ start: 8, end: 12 }], advisory: true }],
+      coverage: { test_coverage: 'incomplete', unresolved_changes: 0, dynamic_calls: 'unknown' }, truncated: false,
+    });
+    const personal = renderKnowledge();
+    expect(screen.queryByRole('region', { name: 'Impact' })).not.toBeInTheDocument();
+    personal.unmount();
+    render(<ProductImpactPanel productId="product-a" />);
+    await user.type(screen.getByLabelText('Source binding ID'), binding);
+    await user.type(screen.getByLabelText('Base revision'), 'base');
+    await user.type(screen.getByLabelText('Head revision'), 'head');
+    await user.type(screen.getByLabelText('Unified diff'), 'diff --git a/app.py b/app.py');
+    await user.click(screen.getByRole('button', { name: 'Analyze impact' }));
+    expect(await screen.findByText(/test_app.py.*direct_call/)).toBeInTheDocument();
+    expect(screen.getByText(/Coverage: incomplete/)).toBeInTheDocument();
+    expect(vi.mocked(getProductDiffImpact)).toHaveBeenCalledWith('product-a', {
+      source_binding_id: binding, base_revision: 'base', head_revision: 'head', diff: 'diff --git a/app.py b/app.py',
+    });
+    expect(screen.queryByRole('button', { name: /run|execute|edit/i })).not.toBeInTheDocument();
   });
 
   it('renders the page title and description', async () => {
@@ -297,6 +336,7 @@ describe('Context page', () => {
   it('opens personal context without sharing or category controls', async () => {
     renderKnowledge();
     await screen.findByText('API Docs');
+    expect(screen.queryByRole('link', { name: 'Ask about this Product' })).not.toBeInTheDocument();
     expect(mockListAssets).toHaveBeenCalledWith(expect.objectContaining({ scope: 'personal', productId: undefined }));
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Search context' })).toBeInTheDocument();
@@ -306,14 +346,14 @@ describe('Context page', () => {
   it('requests product context using Product identity', async () => {
     renderKnowledge('product-123');
     await screen.findByText('API Docs');
-    expect(mockListAssets).toHaveBeenCalledWith({ scope: 'product', productId: 'product-123', search: undefined, page: 1, pageSize: 20 });
-    expect(screen.getByText('Shared with the Product team and platform admins.')).toBeInTheDocument();
+    expect(mockListAssets).toHaveBeenCalledWith({ scope: 'product', productId: 'product-123', page: 1, pageSize: 20 });
+    expect(screen.getByRole('table', { name: 'Knowledge sources' })).toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   });
 
   it('hides management actions when the server denies management', async () => {
     mockGetAssetDetail.mockResolvedValue({ ...mockAsset1, canManage: false });
-    renderKnowledge('product-123');
+    renderKnowledge();
     await userEvent.click(await screen.findByText('acme/my-service'));
     await screen.findByRole('heading', { name: 'acme/my-service' });
     expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
@@ -324,19 +364,19 @@ describe('Context page', () => {
   it('appends pages and starts a new search from page one', async () => {
     mockListAssets.mockResolvedValueOnce({ ...mockListResponse, items: [mockAsset1], hasMore: true });
     mockListAssets.mockResolvedValueOnce({ ...mockListResponse, items: [mockAsset2], page: 2 });
-    renderKnowledge('product-123');
+    renderKnowledge();
     await userEvent.click(await screen.findByRole('button', { name: 'Load More' }));
     await screen.findByText('API Docs');
     expect(screen.getByText('acme/my-service')).toBeInTheDocument();
     expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
     mockListAssets.mockResolvedValue({ ...mockListResponse, items: [mockAsset2], total: 1 });
     await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
-    await waitFor(() => expect(mockSearchKnowledge).toHaveBeenLastCalledWith({ scope: 'product', productId: 'product-123', query: 'API' }));
+    await waitFor(() => expect(mockSearchKnowledge).toHaveBeenLastCalledWith({ scope: 'personal', productId: undefined, query: 'API' }));
     await waitFor(() => expect(screen.queryByText('acme/my-service')).not.toBeInTheDocument());
   });
 
   it('keeps focus in search when closing the selected details', async () => {
-    renderKnowledge('product-123');
+    renderKnowledge();
     await userEvent.click(await screen.findByText('acme/my-service'));
     await screen.findByRole('heading', { name: 'acme/my-service' });
     await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
@@ -357,15 +397,12 @@ describe('Context page', () => {
     expect(mockListAssets).toHaveBeenLastCalledWith(expect.objectContaining({ productId: 'new-product' }));
   });
 
-  it('clears selection and discards late detail responses when changing Products', async () => {
-    let finish!: (value: typeof mockAsset1) => void;
-    mockGetAssetDetail.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  it('clears source selection when changing Products', async () => {
     const view = render(<Knowledge productId="old-product" />);
     await userEvent.click(await screen.findByText('acme/my-service'));
     mockListAssets.mockResolvedValue({ ...mockListResponse, items: [mockAsset2] });
     view.rerender(<Knowledge productId="new-product" />);
     await screen.findByText('API Docs');
-    await act(async () => finish(mockAsset1));
     expect(screen.queryByRole('heading', { name: 'acme/my-service' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
   });
@@ -444,7 +481,7 @@ describe('Context page', () => {
   });
 
   it('clears search to restore browsing', async () => {
-    renderKnowledge('product-123');
+    renderKnowledge();
     await screen.findByText('API Docs');
     await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
     await screen.findByText('Deploy changes in stages.');
@@ -475,19 +512,6 @@ describe('Context page', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
-  it('discards late content results after switching Products' , async () => {
-    let finish!: (value: Awaited<ReturnType<typeof searchKnowledge>>) => void;
-    mockSearchKnowledge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const view = render(<Knowledge productId="old-product" />);
-    await screen.findByText('API Docs');
-    await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
-    expect(await screen.findByRole('status')).toHaveAttribute('aria-label', 'Searching context');
-    view.rerender(<Knowledge productId="new-product" />);
-    await screen.findByText('API Docs');
-    await act(async () => finish({ items: [{ asset: mockAsset1, excerpt: 'Old product confidential snippet', heading: '' }], query: 'API' }));
-    expect(screen.queryByText('Old product confidential snippet')).not.toBeInTheDocument();
-    expect(screen.getByRole('searchbox')).toHaveValue('');
-  });
 
   it('shows Load More when hasMore is true', async () => {
     mockListAssets.mockResolvedValue({

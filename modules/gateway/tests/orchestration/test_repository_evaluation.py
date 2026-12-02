@@ -253,6 +253,65 @@ async def run(ctx):
         return node.state, node.attempts, decisions
 
 
+async def test_gitlab_evaluation_settles_the_shared_graph_without_a_github_installation(repository_evaluation, monkeypatch):
+    from src.orchestration.merge_controller import MERGE_KIND
+    from src.orchestration.models import OrchestrationAction, OrchestrationPullRequestBinding
+
+    ctx = repository_evaluation
+    instance = "https://gitlab.example.test"
+    connection = {"provider": "gitlab", "instance": instance, "project_id": ctx.binding.provider_repository_id}
+    async with ctx.factory() as db:
+        parent = await db.get(OrchestrationNode, ctx.node.id)
+        parent.repository_connection = connection
+        parent.repository_identity = ctx.binding.repo
+        parent.provider_repository_id = ctx.binding.provider_repository_id
+        binding = await db.get(OrchestrationPullRequestBinding, ctx.binding.id)
+        binding.provider, binding.provider_instance, binding.installation_id = "gitlab", instance, None
+        actions = list(await db.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == MERGE_KIND)))
+        assert actions
+        for action in actions:
+            detail = deepcopy(action.detail)
+            if detail.get("merge_receipt"):
+                detail["merge_receipt"].update(provider="gitlab", provider_instance=instance)
+                action.detail = detail
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        document = deepcopy(plan.plan_document)
+        for declaration in document["nodes"]:
+            if declaration["kind"] == "eval":
+                declaration["evaluation"]["runner"]["repository_connection"] = connection
+                declaration["evaluation"]["predecessors"][0]["required_checks"] = [{"provider": "gitlab", "name": "test"}]
+            elif declaration["kind"] == "story":
+                declaration["repository_connection"] = connection
+        plan.plan_document = document
+        await db.commit()
+
+    async def observe(binding, spec, sources):
+        assert binding.provider == "gitlab" and binding.provider_instance == instance
+        assert binding.installation_id is None and binding.flow_id == ctx.node.flow_id
+        assert spec.runner.repository_connection.model_dump() == connection
+        assert len(sources) == 1 and sources[0]["provider_instance"] == instance
+        return dict(
+            pull_requests=[
+                {
+                    **{key: value for key, value in sources[0].items() if key != "required_checks"},
+                    "merged_at": datetime.now(UTC).isoformat(),
+                    "review_acceptance": "engine",
+                    "checks": [{"provider": "gitlab", "name": "test", "pipeline_id": 12, "job_id": 13, "head_sha": sources[0]["head_sha"]}],
+                }
+            ],
+            workflows=[],
+            mandatory_passed=True,
+        )
+
+    ctx.provider.observe.side_effect = observe
+    github = AsyncMock(side_effect=AssertionError("GitHub installation must not be resolved"))
+    monkeypatch.setattr("src.orchestration.dispatch_pass.resolve_installation_id", github)
+    state, attempts, decisions = await run(ctx)
+    assert state == "passed" and attempts == 1, [decision.reason for decision in decisions]
+    github.assert_not_awaited()
+    ctx.claim_spy.assert_not_awaited()
+
+
 @pytest.mark.parametrize("case", ["complete", "missing-source", "stale-source", "deployed-merge-only", "deployed-no-receipt"])
 async def test_multi_repository_source_lineage_reads_real_merge_ledger(repository_evaluation, monkeypatch, case):
     from src.orchestration import repository_binding
@@ -401,6 +460,110 @@ async def test_verified_repository_evidence_passes_through_engine_without_worker
     async with ctx.factory() as db:
         plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
         assert plan.plan_document == accepted_plan
+    ctx.claim_spy.assert_not_awaited()
+
+
+@pytest.mark.parametrize("foreign_app", [False, True])
+async def test_native_evaluation_uses_service_intent_without_execution(repository_evaluation, monkeypatch, foreign_app):
+    import json
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import devlake_completion_service as completion_routes
+    from src.orchestration.models import OrchestrationCompletionIntent, OrchestrationExecution
+
+    ctx = repository_evaluation
+    state, attempts, decisions = await run(ctx)
+    assert state == "passed" and len(decisions) == 1
+    async with ctx.factory() as db:
+        assert not list(await db.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == ctx.eval_id)))
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        decision = decisions[0]
+        observed = json.loads(decision.reason)["receipt"]
+        selected = {
+            "workflow_path": ".github/workflows/insights-poc-finalize.yml",
+            "source_revision": "a" * 40,
+            "definition_revision": "b" * 40,
+            "run_id": 31,
+            "run_attempt": 1,
+        }
+        body = completion_routes.ClosureWrite(
+            node_id=ctx.eval_id, decision_id=decision.id, plan_hash=plan.plan_hash, selected=selected, issue_number=31
+        )
+        requirement = "approved requirement"
+        digest = hashlib.sha256(requirement.encode()).hexdigest()
+        target = {"repository": "example/repo", "provider_repository_id": 321, "issue_number": 31, "requirement_revision": digest}
+        issue = {
+            "id": 95,
+            "number": 31,
+            "repository_url": "https://api.github.com/repos/example/repo",
+            "html_url": "https://github.com/example/repo/issues/31",
+            "body": requirement,
+            "state": "open",
+        }
+        verified = {
+            "native": {"cycle": attempts, "accepted_plan_version": observed["accepted_plan_version"]},
+            "accepted_issue_bindings": [target],
+            "issue_readback": [{**target, "issue_id": 95, "state": "open"}],
+        }
+
+        async def preview(*_args, **kwargs):
+            assert kwargs["require_service"] is True
+            return {**verified, "issue_readback": [{**verified["issue_readback"][0], "state": issue["state"]}]}
+
+        closer = {"id": 51, "login": "completion[bot]", "type": "Bot"}
+        requests = []
+
+        async def request(_binding, method, path, *, token, **_kwargs):
+            assert token == "test-token"
+            requests.append((method, path))
+            if path == "/apps/completion":
+                assert method == "GET"
+                return SimpleNamespace(json=lambda: {"id": 2 if foreign_app else 1, "slug": "completion"})
+            if path == "/users/completion[bot]":
+                assert method == "GET"
+                return SimpleNamespace(json=lambda: dict(closer))
+            assert path == "/repos/example/repo/issues/31"
+            assert method in ("GET", "PATCH")
+            if method == "PATCH":
+                issue["state"] = "closed"
+                issue["closed_by"] = dict(closer)
+            return SimpleNamespace(json=lambda: dict(issue))
+
+        provider = SimpleNamespace(credentials=AsyncMock(return_value=("test-token", 1)), repository=AsyncMock(), request=request)
+        monkeypatch.setattr(completion_routes, "preview", preview)
+        monkeypatch.setattr(completion_routes, "resolve_installation_id", AsyncMock(return_value=42))
+        if foreign_app:
+            with pytest.raises(ValueError, match="not attributable"):
+                await completion_routes.close_one(db, ctx.node.org_id, ctx.node.flow_id, body, write_provider=provider, service_completion=True)
+        else:
+            result = await completion_routes.close_one(db, ctx.node.org_id, ctx.node.flow_id, body, write_provider=provider, service_completion=True)
+            assert result["status"] == "closed"
+        stored = list(
+            await db.scalars(
+                select(OrchestrationCompletionIntent).where(
+                    OrchestrationCompletionIntent.org_id == ctx.node.org_id, OrchestrationCompletionIntent.node_id == ctx.eval_id
+                )
+            )
+        )
+        assert len(stored) == 1 and stored[0].status == ("unknown" if foreign_app else "succeeded")
+        assert not list(await db.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == ctx.eval_id)))
+    original_requests = list(requests)
+    async with ctx.factory() as resumed:
+        if foreign_app:
+            with pytest.raises(ValueError, match="already attempted; independent reconciliation"):
+                await completion_routes.close_one(resumed, ctx.node.org_id, ctx.node.flow_id, body, write_provider=provider, service_completion=True)
+        else:
+            replay = await completion_routes.close_one(
+                resumed, ctx.node.org_id, ctx.node.flow_id, body, write_provider=provider, service_completion=True
+            )
+            assert replay["status"] == "replayed"
+        intents = list(await resumed.scalars(select(OrchestrationCompletionIntent)))
+        assert len(intents) == 1 and intents[0].status == ("unknown" if foreign_app else "succeeded")
+    assert issue["state"] == "closed"
+    assert requests == original_requests
+    assert requests.count(("PATCH", "/repos/example/repo/issues/31")) == 1
+    assert ("GET", "/apps/completion") in requests
+    assert (("GET", "/users/completion[bot]") in requests) is (not foreign_app)
     ctx.claim_spy.assert_not_awaited()
 
 

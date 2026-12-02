@@ -13,7 +13,9 @@ import time
 from src.agentauth.envelope import SIGNING_KEY_ID_ENV, EnvelopeError, _signing_key
 
 
-def sign_door_identity(*, principal: str, tenant_id: str, identity: dict[str, str], method: str, path: str, body: bytes, env=None) -> str:
+def sign_door_identity(
+    *, principal: str, tenant_id: str, identity: dict[str, str], method: str, path: str, body: bytes, env=None, l5_source: dict | None = None
+) -> str:
     source = os.environ if env is None else env
     kid = source.get(SIGNING_KEY_ID_ENV, "")
     if not kid or not principal or not tenant_id:
@@ -37,6 +39,8 @@ def sign_door_identity(*, principal: str, tenant_id: str, identity: dict[str, st
         payload["asset_owner_id"] = identity["x-asset-owner-id"]
     if identity.get("x-product-id"):
         payload["product_id"] = identity["x-product-id"]
+    if l5_source is not None:
+        payload["l5_source"] = l5_source
     encoded = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).rstrip(b"=")
     signed = b"adpd1." + encoded
     signature = base64.urlsafe_b64encode(_signing_key(source).sign(signed)).rstrip(b"=")

@@ -12,6 +12,9 @@ fi
 systemctl --no-reload mask amazon-ssm-agent.service
 rm -rf /root/.aws /root/.docker /home/ec2-user/.aws /home/ec2-user/.docker
 rm -rf /var/lib/amazon/ssm /var/log/amazon/ssm
+# This file contains only disposable-builder endpoint overrides. The shipped
+# vendor template remains intact; candidate job hosts never inherit overrides.
+rm -f /etc/amazon/ssm/amazon-ssm-agent.json
 rm -f /root/.ssh/authorized_keys /home/ec2-user/.ssh/authorized_keys /etc/ssh/ssh_host_*
 # AL2023's cloud-init 22.2 lacks the newer --machine-id option.
 cloud-init clean --logs --seed

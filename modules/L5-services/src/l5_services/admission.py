@@ -36,15 +36,23 @@ FINOPS_AUTHORITY_FIELDS = frozenset({
     "binding_state", "connection_ref", "binding_connection_ref", "delegation_id",
     "delegation_version", "delegation_active", "native_qualified", "native_agent_ref",
     "native_agent_display_name", "provider_identity", "billing_scope", "profile_ref", "trigger", "adapter_revision", "visibility", "classification",
-    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits", "event_id",
+    "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits", "event_id", "source_refs",
 })
 
 
-async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt, work: Work) -> None:
+async def persist_admission(session: AsyncSession, run: Run, receipt: RunReceipt, work: Work, *, admission_guard=None) -> None:
     if not (run.tenant_id == receipt.tenant_id == work.tenant_id
             and run.run_id == receipt.run_id == work.run_id):
         raise ValueError("run, receipt and work must describe the same scoped admission")
     try:
+        # Host authority must lock its Product scope before our Configuration
+        # lock, and retain those locks until this atomic admission commits.
+        if admission_guard is not None:
+            await admission_guard(session, run)
+        if run.service_id == "security" and run.input.get("capability") == "vulnerability_remediation":
+            from l5_services.continuum_admission import require_continuum_admission
+
+            await require_continuum_admission(session, run, receipt)
         if run.service_id == "well_architected":
             locked = await session.execute(update(Configuration).where(
                 Configuration.tenant_id == run.tenant_id,
@@ -122,7 +130,7 @@ def _exact_sources(run_input, scope):
         return []
     sources = run_input.get("sources")
     capability = run_input.get("capability")
-    source_type = {"threat_model": "document", "code_review": "repository_commit"}.get(capability)
+    source_type = {"threat_model": "document", "code_review": "repository_commit", "vulnerability_remediation": "repository_commit"}.get(capability)
     if run_input.get("service_id") == "transform":
         source_type = "repository_commit"
     if run_input.get("service_id") == "well_architected":
@@ -276,7 +284,7 @@ def _validate_target(run_input, verified):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
     if verified.get("connection_ref") != verified.get("binding_connection_ref"):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
-    if run_input.get("capability") in {"code_review", "threat_model"}:
+    if run_input.get("capability") in {"code_review", "threat_model", "vulnerability_remediation"}:
         space = verified.get("native_space_ref") or {}
         identity = verified.get("provider_identity") or {}
         registration = verified.get("source_registration") or {}
@@ -309,7 +317,7 @@ def _validate_target(run_input, verified):
 async def admit_run(
     session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
     *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
-    budget_guard=None, verification_reader=None, replay_only=False,
+    budget_guard=None, verification_reader=None, replay_only=False, admission_guard=None,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
     verification_clock = None if now is not None else lambda: datetime.now(UTC)
@@ -420,7 +428,7 @@ async def admit_run(
             raise HTTPException(422, detail={"code": "verification_description_too_large"}) from None
         require_qualified_test_profile()
     sources = _exact_sources(run_input, scope)
-    if service_id == "security" and run_input.get("capability") == "code_review":
+    if service_id == "security" and run_input.get("capability") in {"code_review", "vulnerability_remediation"}:
         from l5_services.source_archive import verify_review_selection
         from l5_services.source_manifest import SourceIntegrityError
 
@@ -515,6 +523,9 @@ async def admit_run(
                          generation_creator=verified["native_creator"])
     elif service_id == "finops":
         admission["service_id"] = "finops"
+        admission["actor_type"] = verified["actor_type"]
+        if verified.get("event_id") is not None:
+            admission["event_kind"] = verified["trigger"]["kind"]
         admission["provider_identity"] = verified["provider_identity"]
         admission["native_agent_ref"] = verified["native_agent_ref"]
         if "native_agent_display_name" in verified:
@@ -535,7 +546,13 @@ async def admit_run(
     elif service_id == "security":
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
-        if run_input["capability"] == "code_review":
+        if run_input["capability"] in {"code_review", "vulnerability_remediation"}:
+            if run_input.get("continuum_target") is not None:
+                admission["continuum_target"] = verified["continuum_target"]
+            if run_input["capability"] == "vulnerability_remediation":
+                admission["continuum"] = verified["continuum"]
+                if run_input.get("continuum_verification") is not None:
+                    admission["continuum_verification"] = verified["continuum_verification"]
             admission["source_registration"] = verified["source_registration"]
             admission["event_kind"] = verified["trigger"]["kind"]
             admission["event_source_ref"] = verified.get("event_source_ref")
@@ -571,7 +588,7 @@ async def admit_run(
         if original.input != run_input:
             raise HTTPException(409, detail={"code": "stale_revision"})
     try:
-        await persist_admission(session, run, receipt, work)
+        await persist_admission(session, run, receipt, work, admission_guard=admission_guard)
     except IntegrityError:
         previous = await replay()
         if previous is None:
@@ -582,7 +599,7 @@ async def admit_run(
 
 async def retry_and_dispatch(
     session, sessions, source_client, publish, verified, run_id, reason, idempotency_key, *, now=None,
-    budget_guard=None, verification_reader=None,
+    budget_guard=None, verification_reader=None, admission_guard=None,
 ):
     scope = verified["scope"]
     store = RunStore(session, scope["tenant_id"], scope["product_id"], scope["project_id"],
@@ -590,7 +607,7 @@ async def retry_and_dispatch(
     original = await store.owned(run_id)
     await submit_and_dispatch(session, sessions, source_client, publish, original.input, verified,
                               idempotency_key, now=now, retry_of=run_id, reason=reason,
-                              budget_guard=budget_guard, verification_reader=verification_reader)
+                              budget_guard=budget_guard, verification_reader=verification_reader, admission_guard=admission_guard)
     receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
     return receipt.response
 
@@ -615,7 +632,7 @@ async def cancel_and_dispatch(store, sessions, publish, run_id, reason, idempote
 async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idempotency_key, *, now=None,
                                  recovery_authorization=None, recovery_request=None):
     extra = ({"recovery_authorization": recovery_authorization, "recovery_request": recovery_request}
-             if recovery_request is not None else {})
+             if recovery_request is not None or recovery_authorization is not None else {})
     response = await store.reconcile(run_id, reason, idempotency_key, now=now, **extra)
     try:
         async with sessions() as independent:
@@ -634,12 +651,12 @@ async def submit_and_dispatch(
     session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
     idempotency_key: str, *, now: datetime | None = None,
     retry_of: str | None = None, reason: str | None = None, budget_guard=None, verification_reader=None,
-    replay_only=False,
+    replay_only=False, admission_guard=None,
 ) -> Run:
     """Attempt immediate publication only after a durable admission or replay."""
     run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
                           retry_of=retry_of, reason=reason, budget_guard=budget_guard,
-                          verification_reader=verification_reader, replay_only=replay_only)
+                          verification_reader=verification_reader, replay_only=replay_only, admission_guard=admission_guard)
     if replay_only:
         return run
     try:

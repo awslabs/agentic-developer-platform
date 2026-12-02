@@ -305,7 +305,12 @@ async def test_scoped_sweep_without_an_observer_retains(connection):
     assert report.results[0].budget_disposition == "retain"
 
 
-async def test_claim_binding_and_preparation_outside_settlement_transaction(connection):
+@pytest.mark.parametrize("claim_seconds", [60, 300])
+async def test_claim_binding_and_preparation_outside_settlement_transaction(
+    connection, claim_seconds
+):
+    from datetime import timedelta
+
     record, old = await _expired_operation(
         OperationStore(), connection, key="claim-binding", org="org-a", workspace="ws-1"
     )
@@ -325,11 +330,22 @@ async def test_claim_binding_and_preparation_outside_settlement_transaction(conn
         assert binding["subject"] == actor.subject
         assert binding["holder"] == lease.holder != old.holder
         assert binding["attempt_id"] == lease.attempt_id
+        assert (
+            abs(
+                (lease.runtime_deadline - lease.acquired_at).total_seconds()
+                - claim_seconds
+            )
+            < 0.1
+        )
         seen.append(lease)
         raise RuntimeError("fresh inventory unavailable")
 
     report = await sweep_scoped_expired_leases(
-        connection, principal=actor, observe_call=_succeeded, prepare_settlement=prepare
+        connection,
+        principal=actor,
+        observe_call=_succeeded,
+        prepare_settlement=prepare,
+        claim_duration=timedelta(seconds=claim_seconds),
     )
     assert seen and report.results[0].action == "deferred"
     assert (
@@ -378,3 +394,56 @@ async def test_claim_expiring_during_inventory_cannot_settle(connection):
         )
         is None
     )
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_only_cancelled_prefix_prepares_inventory(connection, cancelled):
+    from .test_recovery_postgres import _derive_step_key, _plan_operation
+
+    record, lease = await _plan_operation(
+        OperationStore(),
+        connection,
+        steps=[
+            dict(
+                step_id="step-1", provider="prov", operation_kind="create", target="t1"
+            ),
+            dict(
+                step_id="step-2", provider="prov", operation_kind="create", target="t2"
+            ),
+        ],
+    )
+    await record_intent(
+        connection,
+        lease,
+        idempotency_key=await _derive_step_key(record, "step-1"),
+        provider="prov",
+        operation_kind="create",
+        target="t1",
+    )
+    await connection.execute(
+        "UPDATE harness_operation_leases "
+        "SET expires_at=clock_timestamp()-interval '1 second' "
+        "WHERE operation_id=$1",
+        record.operation_id,
+    )
+    if cancelled:
+        await connection.execute(
+            "UPDATE harness_operations SET cancel_requested_at=clock_timestamp() "
+            "WHERE operation_id=$1",
+            record.operation_id,
+        )
+    prepared = []
+
+    async def prepare(claim, calls):
+        assert not connection.is_in_transaction()
+        prepared.append(claim.operation_id)
+        return True
+
+    report = await sweep_scoped_expired_leases(
+        connection,
+        principal=principal(org="org-a", workspace="ws-1"),
+        observe_call=_succeeded,
+        prepare_settlement=prepare,
+    )
+    assert prepared == ([record.operation_id] if cancelled else [])
+    assert report.results[0].action == ("cancelled" if cancelled else "retried")

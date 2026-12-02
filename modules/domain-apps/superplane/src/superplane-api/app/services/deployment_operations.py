@@ -5,9 +5,10 @@ import uuid
 
 from harness_jobs.identity import decode_payload, encode_payload, payload_digest
 from sqlalchemy import select
+from superplane_contracts.registered_request import is_registered_aws_request
 from superplane_executor.deployment_plan import (
-    DeploymentPreview,
     MODEL_FIELDS,
+    DeploymentPreview,
     compact,
     document_digest,
     teardown_request,
@@ -17,6 +18,7 @@ from superplane_executor.deployment_registry import registration_values
 from app.config import settings
 from app.models.controller_deployment import ControllerDeploymentOperation
 from app.models.deployment import Deployment
+from app.models.workspace import Workspace
 from app.schemas.proxy import CreateBatchRequest
 from app.services.controller_deployments import (
     admit_controller_deployment,
@@ -24,7 +26,7 @@ from app.services.controller_deployments import (
     require_current_approval,
 )
 from app.services.provisioning import ProvisioningRefused, ProvisioningUnavailable
-from app.services.proxy import get_workspace_cluster
+from app.services.proxy import ProxyError, get_workspace_cluster
 from app.services.quota import reserve_deployment_gpus
 from app.services.workspace_namespace import resolve_workspace_namespace
 
@@ -47,17 +49,36 @@ def composition(request):
 
 
 def request_document(body):
+    mode = getattr(body, "execution_mode", None)
+    if mode is not None and getattr(body, "planning", None) is None:
+        raise ProvisioningRefused("direct execution requires registered planning")
     if isinstance(body, CreateBatchRequest):
         return {
             "name": body.name,
             "profile_id": body.profile_id,
             "kind": "batch",
+            **({"execution_mode": mode} if mode is not None else {}),
             **body.batch_options.model_dump(),
+            **(
+                {"planning": body.planning, "product_run_id": body.product_run_id}
+                if body.planning is not None
+                else {}
+            ),
         }
     return {
+        **({"execution_mode": mode} if mode is not None else {}),
         "name": body.name,
         "profile_id": body.profile_id,
-        **({"expected_namespace":body.expected_namespace} if body.expected_namespace is not None else {}),
+        **(
+            {"planning": body.planning, "product_run_id": body.product_run_id}
+            if body.planning is not None
+            else {}
+        ),
+        **(
+            {"expected_namespace": body.expected_namespace}
+            if body.expected_namespace is not None and body.planning is None
+            else {}
+        ),
         **{key: getattr(body, key) for key in MODEL_FIELDS},
     }
 
@@ -67,10 +88,21 @@ async def preview_create(db, org_id, workspace_id, body):
         raise ProvisioningUnavailable(
             "select an installed controller deployment profile"
         )
+    if getattr(body, "planning", None) is not None:
+        from app.services.registered_dispatch import preview_registered
+
+        return await preview_registered(db, org_id, workspace_id, body)
+    if getattr(body, "product_run_id", None) is not None:
+        raise ProvisioningRefused("Product run requires registered planning")
     workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
     namespace = resolve_workspace_namespace(workspace)
-    if getattr(body, "expected_namespace", None) is not None and body.expected_namespace != namespace:
-        raise ProvisioningRefused("Requested namespace does not match the workspace-owned namespace")
+    if (
+        getattr(body, "expected_namespace", None) is not None
+        and body.expected_namespace != namespace
+    ):
+        raise ProvisioningRefused(
+            "Requested namespace does not match the workspace-owned namespace"
+        )
     return await preview_controller_deployment(
         db,
         policy_path=settings.superplane_controller_profiles_file,
@@ -141,19 +173,36 @@ def require_target(deployment, workspace, cluster):
 
 async def create(request, db, org_id, workspace_id, body):
     from app.operation_activation import require_admission_enabled
+    from app.services.compute_connection import require_current_consent
 
-    require_admission_enabled()
+    require_admission_enabled(execution_mode=getattr(body, "execution_mode", None))
     owner = composition(request)
     if not body.approval_id or not body.plan_revision:
         raise ProvisioningRefused(
             "review the deployment preview and supply its human approval and plan revision"
         )
-    workspace, cluster = await get_workspace_cluster(
-        workspace_id, org_id, db, for_update=True
-    )
+    registered = getattr(body, "planning", None) is not None
+    if not registered and getattr(body, "product_run_id", None) is not None:
+        raise ProvisioningRefused("Product run requires registered planning")
+    if registered:
+        from app.services.registered_dispatch import registered_destination
+
+        destination, _ = await registered_destination(
+            db, org_id, workspace_id, for_update=True
+        )
+        workspace, cluster = destination[:2]
+    else:
+        workspace, cluster = await get_workspace_cluster(
+            workspace_id, org_id, db, for_update=True
+        )
     namespace = resolve_workspace_namespace(workspace)
-    if getattr(body, "expected_namespace", None) is not None and body.expected_namespace != namespace:
-        raise ProvisioningRefused("Requested namespace does not match the workspace-owned namespace")
+    if (
+        getattr(body, "expected_namespace", None) is not None
+        and body.expected_namespace != namespace
+    ):
+        raise ProvisioningRefused(
+            "Requested namespace does not match the workspace-owned namespace"
+        )
     intent = await db.scalar(
         select(Deployment)
         .where(
@@ -168,6 +217,22 @@ async def create(request, db, org_id, workspace_id, body):
     replicas = 1 if batch else body.replicas
     gpu_count = body.batch_options.gpu_count if batch else body.gpu_per_replica
     if intent is not None:
+        if intent.controller_request_payload:
+            from app.services.registered_dispatch import registered_handoff_digest
+
+            original = decode_payload(intent.controller_request_payload)
+            if is_registered_aws_request(original.parameters) or registered:
+                original_run = original.parameters.get("product_run_id")
+                original_handoff = original.parameters.get("registered_handoff_sha256")
+                if (
+                    original_run != body.product_run_id
+                    or original_handoff != registered_handoff_digest(body.planning)
+                ):
+                    raise ProvisioningRefused(
+                        "registered operation replay changed its planning handoff or Product run"
+                    )
+        elif registered:
+            raise ProvisioningRefused("original registered operation is unavailable")
         if (
             intent.workspace_id != workspace_id
             or intent.workload_kind != ("batch" if batch else "serving")
@@ -178,6 +243,7 @@ async def create(request, db, org_id, workspace_id, body):
                 "operation ID was already used for a different deployment request"
             )
         review = stored_preview(intent)
+        await require_current_consent(request, db, review.request)
         require_target(intent, workspace, cluster)
         if payload_digest(review.request) != body.plan_revision:
             raise ProvisioningRefused(
@@ -197,6 +263,13 @@ async def create(request, db, org_id, workspace_id, body):
             request=review.request,
             approval_id=body.approval_id,
         )
+        await require_current_consent(request, db, review.request)
+        from app.services.capacity_requests import require_unclaimed_slots
+
+        await require_unclaimed_slots(request, db, review, body.approval_id)
+        reviewed_plan = json.loads(review.request.parameters["controller_plan"])
+        if batch and "registered_hybrid" in review.request.parameters:
+            replicas = reviewed_plan.get("batch_parallelism", 1)
         # This is the maintained namespace/quota owner. Its durable Pending row
         # precedes shared admission, and remains reserved across a lost reply.
         intent = await reserve_deployment_gpus(
@@ -229,9 +302,15 @@ async def create(request, db, org_id, workspace_id, body):
             },
             request=request,
         )
-        workspace, cluster = await get_workspace_cluster(
-            workspace_id, org_id, db, for_update=True
-        )
+        if registered:
+            destination, _ = await registered_destination(
+                db, org_id, workspace_id, for_update=True
+            )
+            workspace, cluster = destination[:2]
+        else:
+            workspace, cluster = await get_workspace_cluster(
+                workspace_id, org_id, db, for_update=True
+            )
         await db.refresh(intent, with_for_update=True)
         require_target(intent, workspace, cluster)
     if payload_digest(review.request) != body.plan_revision:
@@ -280,26 +359,61 @@ async def intent_for(
     return intent
 
 
+async def teardown_destination(
+    db, org_id, workspace_id, deployment_id, *, workload_kind, for_update=False
+):
+    workspace_query = select(Workspace.id).where(
+        Workspace.id == workspace_id, Workspace.org_id == org_id
+    )
+    if for_update:
+        workspace_query = workspace_query.with_for_update()
+    if await db.scalar(workspace_query) is None:
+        raise ProxyError("Workspace not found", status_code=404)
+    intent = await intent_for(
+        db, org_id, workspace_id, deployment_id, workload_kind=workload_kind
+    )
+    original = stored_preview(intent)
+    from superplane_executor.registered_target import is_registered_request
+
+    if is_registered_request(original.request):
+        from app.services.registered_dispatch import registered_destination
+
+        destination, _ = await registered_destination(
+            db, org_id, workspace_id, for_update=for_update
+        )
+        workspace, cluster = destination[:2]
+    else:
+        workspace, cluster = await get_workspace_cluster(
+            workspace_id, org_id, db, for_update=for_update
+        )
+    if for_update:
+        await db.refresh(intent, with_for_update=True)
+        if stored_preview(intent) != original:
+            raise ProvisioningRefused("original deployment source request changed")
+    require_target(intent, workspace, cluster)
+    return intent, original
+
+
 async def preview_delete(
     request, db, org_id, workspace_id, deployment_id, body, *, workload_kind="serving"
 ):
     owner = composition(request)
-    workspace, cluster = await get_workspace_cluster(workspace_id, org_id, db)
-    intent = await intent_for(
+    intent, original = await teardown_destination(
         db, org_id, workspace_id, deployment_id, workload_kind=workload_kind
     )
     if intent.status == "CancelledBeforeDispatch":
         raise ProvisioningRefused(
             "workload was cancelled before dispatch; no teardown is required"
         )
-    original = stored_preview(intent)
-    require_target(intent, workspace, cluster)
     graph = snapshot = None
+    domain = await db.connection()
+    raw = (await domain.get_raw_connection()).driver_connection
     async with owner.operation_connect() as connection:
         from superplane_executor.cleanup_binding import source_for, validate
 
         source = await source_for(
-            connection,
+            raw,
+            operation_connection=connection,
             org_id=str(org_id),
             workspace_id=str(workspace_id),
             deployment_id=str(deployment_id),
@@ -309,7 +423,9 @@ async def preview_delete(
         if body.cleanup_mode == "staged-v1":
             from superplane_executor.cleanup_snapshot import select as select_snapshot
 
-            graph, snapshot = await select_snapshot(connection, source)
+            graph, snapshot = await select_snapshot(
+                raw, source, operation_connection=connection
+            )
         planned = teardown_request(
             original.request,
             org_id=str(org_id),
@@ -318,9 +434,10 @@ async def preview_delete(
             source_operation_id=source["operation_id"],
             cleanup_graph=graph,
         )
-        await validate(connection, source, planned)
+        await validate(raw, source, planned, operation_connection=connection)
         await registration_values(
-            connection,
+            raw,
+            operation_connection=connection,
             operation_id=source["operation_id"],
             org_id=str(org_id),
             workspace_id=str(workspace_id),
@@ -340,16 +457,12 @@ async def delete(
 ):
     from app.operation_activation import require_admission_enabled
 
-    require_admission_enabled()
     owner = composition(request)
     if body is None or not body.approval_id or not body.plan_revision:
         raise ProvisioningRefused(
             "review teardown and supply its request ID, human approval and plan revision"
         )
-    workspace, cluster = await get_workspace_cluster(
-        workspace_id, org_id, db, for_update=True
-    )
-    intent = await intent_for(
+    intent, _ = await teardown_destination(
         db,
         org_id,
         workspace_id,
@@ -357,7 +470,6 @@ async def delete(
         for_update=True,
         workload_kind=workload_kind,
     )
-    require_target(intent, workspace, cluster)
     review = await preview_delete(
         request,
         db,
@@ -366,6 +478,9 @@ async def delete(
         deployment_id,
         body,
         workload_kind=workload_kind,
+    )
+    require_admission_enabled(
+        execution_mode=review.request.parameters.get("registered_execution_mode")
     )
     await admit_controller_deployment(
         owner,
@@ -387,6 +502,7 @@ async def progress(owner, db, intent):
     operation_id, state, provider_uid = None, None, intent.provider_uid
     source_operation_id = None
     cancellation_requested = False
+    cleanup_review_required = False
     registrations = (
         await db.scalars(
             select(ControllerDeploymentOperation).where(
@@ -404,7 +520,7 @@ async def progress(owner, db, intent):
         source_operation_id = selected.source_operation_id or selected.operation_id
         async with owner.operation_connect() as connection:
             row = await connection.fetchrow(
-                "SELECT operation_id,state,cancel_requested_at IS NOT NULL AS cancellation_requested "
+                "SELECT operation_id,state,request_payload,cancel_requested_at IS NOT NULL AS cancellation_requested "
                 "FROM harness_operations WHERE operation_id=$1 "
                 "AND org_id=$2 AND workspace_id=$3 AND plan_digest=$4",
                 selected.operation_id,
@@ -418,6 +534,15 @@ async def progress(owner, db, intent):
                 )
             operation_id, state = row["operation_id"], row["state"]
             cancellation_requested = row["cancellation_requested"]
+            original = decode_payload(row["request_payload"])
+            cleanup_review_required = (
+                selected.action == "provision"
+                and original.parameters.get("registered_retention") == "cleanup"
+                and (
+                    state in {"failed", "cancelled", "unknown"}
+                    or cancellation_requested
+                )
+            )
             references = await connection.fetch(
                 "SELECT provider_reference FROM harness_allocation_resource WHERE org_id=$1 "
                 "AND workspace_id=$2 AND allocation_id=$3 AND provider='aws' AND operation_id=$4",
@@ -462,5 +587,11 @@ async def progress(owner, db, intent):
         "cancellation_requested": cancellation_requested,
         "cleanup_status": "not-required"
         if intent.status == "CancelledBeforeDispatch"
-        else ("confirmed" if intent.status == "Deleted" else "unconfirmed"),
+        else (
+            "confirmed"
+            if intent.status == "Deleted"
+            else "review-required"
+            if cleanup_review_required
+            else "unconfirmed"
+        ),
     }

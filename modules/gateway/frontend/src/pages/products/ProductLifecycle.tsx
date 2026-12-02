@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import ProductReleaseAgent from './ProductReleaseAgent';
 import { serviceCapabilities, type L5Service } from './services/L5ServiceJourney';
 import { productServices } from './services/productServiceNavigation';
 import { agentPath, workspacePath } from './productWorkspaceNavigation';
@@ -59,8 +60,9 @@ export function ProductLifecycle({ workspace, ...props }: Props & { workspace: '
   </section>;
 }
 
-export function ProductAgents(props: Props) {
+export function ProductAgents(props: Props & { isOwner: boolean }) {
   return <section className="blueprint-card product-card product-lifecycle" aria-label="Product agents"><header><h2>Agents</h2><p className="product-muted">Shared setup, capabilities, runs and retained results for all five AWS agents.</p></header>
+    <ProductReleaseAgent key={`${props.productId}:${props.projectId}`} productId={props.productId} projectId={props.projectId} isOwner={props.isOwner} />
     <ul>{productServices.map(service => <li className="product-activity-row" key={service.id}><div><h3>{agentNames[service.id]}</h3><p className="product-muted">{service.description}</p>
       <details><summary>Capabilities</summary><ul>{serviceCapabilities[service.id].map(capability => <li key={capability.id}>{capability.title}{capability.unavailable && ' · Not available yet in ADP'}</li>)}</ul></details></div>
       <Link className="product-action-link" to={agentPath(props.productId, props.projectId, service.id)}>Open {service.name}</Link></li>)}</ul>

@@ -159,6 +159,7 @@ def run_parser(
     # Import the SCIP indexer functions (these are the only external imports)
     try:
         from scip_indexer import (
+            _consolidate_languages,
             cleanup_indexing_artifacts,
             detect_languages,
             index_repo,
@@ -252,18 +253,23 @@ def run_parser(
             try:
                 # Copy rather than move — source may be read-only
 
-                shutil.copy2(idx_result.scip_path, dest_path)
+                if os.environ.get("SCIP_SOURCE_ONLY") == "1":
+                    from scip_structure_wire import compact_structure_scip
+                    compact_structure_scip(idx_result.scip_path, dest_path,
+                                           limit=manifest.resource_limits.output_bytes_max)
+                else:
+                    shutil.copy2(idx_result.scip_path, dest_path)
                 output_bytes = os.path.getsize(dest_path)
                 total_bytes += output_bytes
                 digest = compute_file_digest(dest_path)
                 scip_rel_path = scip_filename
-            except (OSError, shutil.Error) as e:
+            except (OSError, shutil.Error, ValueError) as e:
                 log.warning("Failed to copy .scip for %s: %s", idx_result.language, e)
 
         lang_results.append(
             LanguageResult(
                 language=idx_result.language,
-                success=idx_result.success,
+                success=idx_result.success and scip_rel_path is not None,
                 scip_path=scip_rel_path,
                 dep_resolution=idx_result.dep_resolution,
                 error=idx_result.error,
@@ -296,7 +302,11 @@ def run_parser(
         log.warning("Import discipline violation after parse (non-fatal): %s", violations)
 
     # Write output manifest
-    status = "complete" if any(r.success for r in lang_results) else "indexing_failed"
+    expected = set(_consolidate_languages(list(detected)))
+    complete = (bool(expected) and len(lang_results) == len(expected)
+                and {r.language for r in lang_results} == expected
+                and all(r.success for r in lang_results))
+    status = "complete" if complete else "indexing_failed"
     _write_output_manifest(
         output_dir,
         invocation_id=manifest.invocation_id,

@@ -1,9 +1,20 @@
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CapabilitySummary, CompactServiceJourney, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection, ServiceDisclosure } from '@/pages/products/services/L5ServiceJourney';
 
 describe('shared service information', () => {
+  beforeEach(() => window.history.replaceState({}, '', '/'));
+  it.each(['security', 'devops'] as const)('keeps old %s run links usable with only Setup and Results navigation', service => {
+    window.history.replaceState({}, '', `/#l5-${service}-runs`);
+    render(<ServiceJourney service={service}>
+      <ServiceSection service={service} step="setup">Setup card</ServiceSection>
+      <ServiceSection service={service} step="results">Live run</ServiceSection>
+    </ServiceJourney>);
+    expect(within(screen.getByRole('navigation')).getAllByRole('link').map(link => link.textContent)).toEqual(['Setup', 'Results']);
+    expect(screen.getByText('Live run')).toBeVisible();
+    expect(screen.getByText('Setup card')).not.toBeVisible();
+  });
   it('combines setup and capabilities without losing drafts and reveals invalid hidden schedule fields', async () => {
     const previous = window.location.href;
     const submitted = vi.fn();
@@ -12,7 +23,7 @@ describe('shared service information', () => {
       render(<CompactServiceJourney><ServiceJourney service="security">
         <ServiceSection service="security" step="setup"><form id="compact-form" onSubmit={event => { event.preventDefault(); submitted(); }}><button>Save setup</button><label>Region<input defaultValue="us-east-1" /></label></form></ServiceSection>
         <ServiceSection service="security" step="capabilities"><p>Capability selections</p></ServiceSection>
-        <ServiceSection service="security" step="runs"><ServiceDisclosure title="Schedule editor"><label>Schedule interval<input form="compact-form" type="number" min={60} defaultValue={10} /></label></ServiceDisclosure></ServiceSection>
+        <ServiceSection service="security" step="results"><ServiceDisclosure title="Schedule editor"><label>Schedule interval<input form="compact-form" type="number" min={60} defaultValue={10} /></label></ServiceDisclosure></ServiceSection>
       </ServiceJourney></CompactServiceJourney>);
       expect(screen.getByText('Capability selections')).toBeVisible();
       expect(within(screen.getByRole('navigation')).queryByRole('link', { name: 'Capabilities' })).not.toBeInTheDocument();
@@ -82,15 +93,15 @@ describe('shared service information', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('does not imply that monthly FinOps templates are an installed scheduler', () => {
+  it('explains the FinOps monthly period and current execution prerequisites', () => {
     render(<ScheduleAvailability service="finops" />);
-    expect(screen.getByText(/Scheduled inquiries: Not available yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Monthly inquiries cover the previous calendar month/)).toHaveTextContent('provider readiness, and owner consent');
     expect(screen.queryByText(/Existing backend schedules/)).not.toBeInTheDocument();
   });
   it('shows only the selected section while preserving drafts when sections or editors are closed', async () => {
     render(<ServiceJourney service="security">
       <ServiceSection service="security" step="setup"><ServiceDisclosure title="Edit setup"><label>Region<input defaultValue="us-east-1" /></label></ServiceDisclosure></ServiceSection>
-      <ServiceSection service="security" step="runs"><p>Run history</p></ServiceSection>
+      <ServiceSection service="security" step="results"><p>Run history</p></ServiceSection>
     </ServiceJourney>);
     const editor = screen.getByText('Edit setup');
     const input = screen.getByLabelText('Region');
@@ -100,7 +111,7 @@ describe('shared service information', () => {
     await userEvent.type(input, 'us-west-2');
     await userEvent.click(editor);
     expect(input).not.toBeVisible();
-    await userEvent.click(screen.getByRole('link', { name: 'Runs & schedules' }));
+    await userEvent.click(screen.getByRole('link', { name: 'Results' }));
     expect(screen.queryByRole('region', { name: 'Setup' })).not.toBeInTheDocument();
     expect(screen.getByText('Run history')).toBeVisible();
     await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
@@ -138,14 +149,14 @@ describe('shared service information', () => {
     const submitted = vi.fn();
     render(<ServiceJourney service="security">
       <ServiceSection service="security" step="setup"><form id="setup-form" onSubmit={event => { event.preventDefault(); submitted(); }}><button>Save setup</button></form></ServiceSection>
-      <ServiceSection service="security" step="runs"><ServiceDisclosure title="Monitoring"><label>Poll interval<input form="setup-form" type="number" min={60} defaultValue={10} /></label></ServiceDisclosure></ServiceSection>
+      <ServiceSection service="security" step="results"><ServiceDisclosure title="Monitoring"><label>Poll interval<input form="setup-form" type="number" min={60} defaultValue={10} /></label></ServiceDisclosure></ServiceSection>
     </ServiceJourney>);
     const input = screen.getByLabelText('Poll interval');
     expect(input).not.toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     expect(submitted).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('Check the highlighted field before saving');
-    expect(screen.getByRole('region', { name: 'Runs & schedules' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Results' })).toBeVisible();
     expect(input).toBeVisible();
     await waitFor(() => expect(input).toHaveFocus());
     await userEvent.click(screen.getByRole('link', { name: 'Setup' }));

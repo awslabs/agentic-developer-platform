@@ -5,7 +5,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationDecision
 from src.orchestration.plan_lineage import PolicyDisplayLineage
@@ -21,7 +21,8 @@ from tests.orchestration.test_shared_amendment_postgres import session  # noqa: 
 
 @pytest.mark.parametrize("hops", [1, 10, 30])
 @pytest.mark.parametrize("corruption", [None, "foreign_receipt", "missing_plan", "bad_hash"])
-async def test_policy_history_reads_are_bounded_and_match_authority(session, approval, hops, corruption, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("reader", ["admission", "display"])
+async def test_policy_history_reads_are_bounded_and_match_authority(session, approval, hops, corruption, reader, monkeypatch):  # noqa: F811
     compiled = await persist_legacy_plan(session, valid_proposal(execution_policy=_policy()), approval)
     base = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     policy = base.plan_document["execution_policy"]
@@ -96,15 +97,24 @@ async def test_policy_history_reads_are_bounded_and_match_authority(session, app
             session,
             org_id=approval.org_id,
             flow_id=compiled.flow_id,
-            display_lineage=PolicyDisplayLineage(),
+            **({"display_lineage": PolicyDisplayLineage()} if reader == "display" else {}),
         )
     finally:
         stop()
     assert len(statements) <= 10, statements
-    assert len(hash_calls) <= hops + 2, "Each historical plan must be hashed at most once per display snapshot, plus the receipt check"
+    assert len(hash_calls) <= hops + 2, "Hash each historical plan at most once per receipt verification, plus the receipt check"
     assert displayed.refusal == authoritative.refusal
     assert displayed.policy.model_dump(mode="json") == authoritative.policy.model_dump(mode="json")
     assert displayed.policy._shared_budget_decision_id == authoritative.policy._shared_budget_decision_id
     assert displayed.policy._shared_budget_decision_id == (receipt.id if corruption is None else None)
     foreign = await load_in_force_policy(session, org_id="foreign-tenant", flow_id=compiled.flow_id, display_lineage=PolicyDisplayLineage())
     assert foreign.policy is None and foreign.plan_version == 0
+    if reader == "admission" and corruption is None:
+        # Keep the first session and its ORM objects alive. A later admission
+        # must observe a committed change, rather than reuse those objects or
+        # the first verification's hashes/history.
+        async with session.info["factory"]() as writer:
+            await writer.execute(update(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.id == base.id).values(plan_hash="0" * 64))
+            await writer.commit()
+        changed = await load_in_force_policy(session, org_id=approval.org_id, flow_id=compiled.flow_id)
+        assert changed.policy._shared_budget_decision_id is None

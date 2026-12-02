@@ -1,9 +1,23 @@
-# ADP Context Model v1 — practical product and delivery context
+# ADP Product Context — architecture and shared model
 
-**Status: proposed design for review, 2026-10-15.** This specifies a shared context
-contract; it does not claim a deployed registry, connector or API. The companion
-[JSON Schema](context-model-v1.schema.json) makes the proposed record shapes
-checkable. [Examples](examples/) illustrate a minimal profile and a delivery view.
+**Architecture direction recorded:** 2026-11-10.
+**Model baseline:** proposed Context Model v1, 2026-10-15.
+
+This is the central Product Context design document. Product Context gives humans
+and agents one interface to understand a Product across its profile, repositories,
+documents, delivery evidence and specialist services. It normalizes contributions
+and query results while preserving the original systems' authority and context.
+
+The companion [architecture document](architecture.md) records the agreed
+decisions, component boundaries, setup, contributor contracts, processing layers
+and evaluation requirements. The model sections below retain the existing Product
+and delivery contracts. Their [JSON Schema](context-model-v1.schema.json) checks
+the proposed v1 record shapes; it does not yet define every new understanding or
+L5 contribution record. Schema/API extensions and candidate engines still require
+implementation and qualification. These documents do not establish a deployed
+combined query interface.
+
+[Examples](examples/) illustrate a minimal profile and a delivery view.
 The [lineage alignment review](lineage-alignment.md) records compatibility with
 the existing lineage schemas, corrected ambiguities and remaining adapter work.
 The [Product-to-Test contract](product-to-test-lineage.md) defines the drill-down
@@ -28,8 +42,33 @@ sources, with source-backed narrative generated from it. Start with a useful sav
 profile. Add records only when the product actually has the corresponding work,
 assets or capabilities. Do not require users to complete an enterprise inventory.
 
-The daily questions are simple: **What is this product? What are we delivering
-next? What is blocked? What actually shipped? What can ADP help with next?**
+The daily questions are simple: **What is this product? How does it work? What
+have its services learned? What are we delivering next? What is blocked? What
+actually shipped? What can ADP help with next?**
+
+## Unified understanding and service context
+
+| Area | Shared architecture direction |
+| --- | --- |
+| Ownership | Product is the shared configuration and understanding boundary. Multiple Projects, repositories and documents contribute under their existing access rules; personal Context retains its own scope. |
+| Normalization | Common entity identities, typed relationships, knowledge items, source versions, evidence and freshness connect information from supported contributors. Original artifacts, native IDs and domain-specific details remain available. |
+| L5 reuse | Security, DevOps, FinOps, Transform and Well-Architected services own their native context and results. Context indexes selected publications and uses supported read APIs for current/deeper detail. Queries reuse completed work; new assessments remain service execution actions. |
+| Setup | Product → Context → Setup selects sources, one or more capabilities, supported engines, refresh policies and resource limits. Product Profile and L5 configurations supply references and defaults. UI, CLI and agents share the same configuration API. |
+| Contributors | OpenWiki/DeepWiki are documentation alternatives; existing parsers, Graphify and selected Understand Anything components can supply structure and exploration; REA is an optional investigation adapter. Engine selection and coexistence preserve provenance and avoid unnecessary duplicate work. |
+| Storage | Reuse Context-owned PostgreSQL metadata, Product-scoped S3 artifacts/graph snapshots and existing search stores. Neptune remains optional. Native service context stays with its owner. |
+| Consumption | Humans use Product Context Ask/Explore and ADP Chat; agents use the same scoped evidence through MCP/CLI. Combined responses include citations, analyzed versions, uncertainty and coverage. |
+| Degraded operation | Missing or stale enrichment reports its limitations while independent authorized retrieval remains useful. Optional capabilities and suggested context do not create delivery-node failure conditions. |
+
+**Lifecycle:** index and refresh → store → retrieve → serve. Saved capability
+configuration selects the required stages. Compatible contributors share source
+snapshots and work; service publications update searchable projections without
+re-running their originating assessments. Provider context participates where
+supported APIs or exports expose it, with current permissions checked on reads.
+
+The [detailed architecture](architecture.md) owns decisions PC-01 through PC-12 and
+their implementation boundaries. The [delivery story proposal](../understand-anything/story-proposal/README.md)
+maps this direction to 12 core stories and one optional REA adapter story. Research
+folders and individual engine integrations follow this central architecture.
 
 ## 1. The smallest useful experience
 
@@ -67,8 +106,9 @@ interchangeable database schemas. **No source below supplies the entire ADP mode
 **Keep one ADP contract.** Standards inform it; source adapters translate into it.
 Do not force customers to install Backstage or adopt OSLC/IT4IT to use ADP.
 A relational store with typed records and relationship tables is sufficient for
-v1. Storage selection remains implementation work; no knowledge-graph platform
-or generic ontology engine is a prerequisite.
+the v1 model. The [understanding architecture](architecture.md#8-storage-and-identity)
+reuses PostgreSQL, S3 and existing search stores; exact schema extensions remain
+implementation work. A graph database is optional.
 
 ### Existing ADP contracts to reuse
 
@@ -654,6 +694,13 @@ new field authorities require a versioned, authorized mapping decision.
 Persist facts, mappings and source revisions. Derive these views from authorized
 inputs; do not let clients edit a derived score or generated paragraph as truth.
 Corrections create a fact/mapping revision and regenerate affected views.
+
+The shared understanding experience adds **Context → Ask about this Product**
+through ADP Chat and **Context → Explore** for maps, guides and linked evidence.
+Both combine available repository/document understanding with L5 publications and
+supported service reads. Agents receive the same evidence through MCP/CLI, using
+their applicable authorization. **Context → Setup** controls capability selection
+and shows source/refresh health. These are proposed extensions to the existing UI.
 
 | View | Concrete output / rule |
 |---|---|

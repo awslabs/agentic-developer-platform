@@ -503,6 +503,7 @@ async def sweep_scoped_expired_leases(
     max_operations: int = 25,
     max_reconcile_attempts: int = 3,
     observation_timeout_seconds: float = 30,
+    claim_duration=None,
 ) -> RecoveryReport:
     """`sweep_expired_leases` restricted to one tenant, for a domain that holds one.
 
@@ -592,6 +593,7 @@ async def sweep_scoped_expired_leases(
             observe_claim=observe_claim,
             prepare_settlement=prepare_settlement,
             recovery_principal=principal,
+            claim_duration=claim_duration,
             max_attempts=DEFAULT_MAX_EXECUTION_ATTEMPTS,
             max_reconcile_attempts=max_reconcile_attempts,
             observation_timeout_seconds=observation_timeout_seconds,
@@ -699,10 +701,14 @@ async def _recover_one(
     observe_claim=None,
     prepare_settlement=None,
     recovery_principal=None,
+    claim_duration=None,
 ) -> SweepResult:
     """Hold a finite recovery claim and persist bounded provider observation retries."""
     takeover = await fence_expired_lease(
-        connection, operation_id=operation_id, recovery_principal=recovery_principal
+        connection,
+        operation_id=operation_id,
+        recovery_principal=recovery_principal,
+        **({"duration": claim_duration} if claim_duration is not None else {}),
     )
     skipped = SweepResult(operation_id, "skipped", "recovery claim absent or lost")
     if takeover is None:
@@ -833,19 +839,36 @@ async def _recover_one(
     kinds = {d.value for _, d in dispositions}
     budget = next(iter(kinds)) if len(kinds) == 1 else "mixed" if kinds else "release"
     cleanup_complete = False
+    settle_empty = False
+    settlement_prepared = False
+    if not calls and prepare_settlement is not None:
+        empty_operation = await connection.fetchrow(
+            "SELECT cancel_requested_at IS NOT NULL AS cancelled, cleanup_required "
+            "FROM harness_operations WHERE operation_id=$1",
+            operation_id,
+        )
+        settle_empty = (
+            empty_operation["cancelled"] and not empty_operation["cleanup_required"]
+        )
     if (
-        calls
+        (calls or settle_empty)
         and prepare_settlement is not None
         and not any(c.stage is CallStage.INTENDED for c in calls)
     ):
         # Provider inventory uses other database connections and must run outside
         # the settling transaction. Its own writes are fenced; the transaction
-        # below rechecks the claim after all awaited work. Confirmed prefixes must
-        # remain available for bounded continuation rather than being finalized.
+        # below rechecks the claim after all awaited work. Only uncancelled
+        # prefixes remain available for bounded continuation.
         progress = await confirmed_plan_progress(connection, operation_id)
-        if progress is not PlanProgress.PREFIX:
+        cancellation_requested = await connection.fetchval(
+            "SELECT cancel_requested_at IS NOT NULL FROM harness_operations "
+            "WHERE operation_id=$1",
+            operation_id,
+        )
+        if progress is not PlanProgress.PREFIX or cancellation_requested:
             try:
                 cleanup_complete = await prepare_settlement(lease, calls) is True
+                settlement_prepared = True
             except Exception:
                 return SweepResult(
                     operation_id,
@@ -864,8 +887,41 @@ async def _recover_one(
             operation_id,
         )
         cancelled = operation["cancelled"]
-        if cancelled and any(
-            d is not BudgetDisposition.RELEASE for _, d in dispositions
+        if (
+            cancelled
+            and calls
+            and prepare_settlement is not None
+            and not settlement_prepared
+            and not any(c.stage is CallStage.INTENDED for c in calls)
+        ):
+            # Cancellation can arrive after a prefix was left for continuation.
+            # Obtain fresh inventory on the next claim before settling it.
+            return SweepResult(
+                operation_id,
+                "deferred",
+                "allocation finalization pending",
+                "retain",
+                dispositions,
+            )
+        if (
+            not calls
+            and cancelled
+            and prepare_settlement is not None
+            and not settle_empty
+        ):
+            # Cancellation may arrive after the preparation decision. Defer to a
+            # fresh claim rather than proceeding without its cancellation proof.
+            return SweepResult(
+                operation_id,
+                "deferred",
+                "allocation finalization pending",
+                "retain",
+                dispositions,
+            )
+        if (
+            cancelled
+            and not cleanup_complete
+            and any(d is not BudgetDisposition.RELEASE for _, d in dispositions)
         ):
             await connection.execute(
                 "UPDATE harness_operations SET cleanup_required=true "
@@ -897,10 +953,32 @@ async def _recover_one(
             )
         if operation["cleanup_required"] and not cleanup_complete:
             state = OperationState.UNKNOWN
+        elif cancelled and not calls and prepare_settlement is not None:
+            if not cleanup_complete:
+                return SweepResult(
+                    operation_id, "deferred", "cancellation handoff pending", "retain"
+                )
+            # This is not execution retry or inventory settlement. Keep cancellation
+            # and its budget in place; the maintained unheld-cancellation owner can
+            # now fence/classify the original dispatch and settle its reservation.
+            from .leases import release_cancelled_recovery
+
+            await _recovery_audit(connection, lease, "recovery.cancellation_ready")
+            if not await release_cancelled_recovery(
+                connection, lease, principal=recovery_principal
+            ):
+                raise ContractViolation("Recovery claim lost while locked")
+            return SweepResult(
+                operation_id,
+                "cancellation_ready",
+                "claim released for original unheld cancellation",
+                "retain",
+            )
         elif cancelled:
             state = (
                 OperationState.CANCELLED
-                if all(d is BudgetDisposition.RELEASE for _, d in dispositions)
+                if cleanup_complete
+                or all(d is BudgetDisposition.RELEASE for _, d in dispositions)
                 else OperationState.UNKNOWN
             )
         elif not calls and takeover.attempts < lease.max_attempts:
@@ -938,6 +1016,16 @@ async def _recover_one(
                 plan_result = OperationState.UNKNOWN
             state = plan_result  # SUCCEEDED or UNKNOWN
         elif all(d is BudgetDisposition.RELEASE for _, d in dispositions):
+            state = OperationState.FAILED
+        elif (
+            not cancelled
+            and cleanup_complete
+            and await confirmed_plan_progress(connection, operation_id)
+            is PlanProgress.RESOLVED_FAILURE
+        ):
+            # A succeeded launch followed by resolved failed setup is a failed
+            # workflow after fresh complete cleanup, never a completed workload.
+            # Keep per-call dispositions; the domain owns aggregate accounting.
             state = OperationState.FAILED
         else:
             state = OperationState.UNKNOWN
@@ -1270,6 +1358,8 @@ async def _check_all_plan_steps_succeeded(connection, operation_id, calls):
     progress = await confirmed_plan_progress(connection, operation_id)
     return {
         PlanProgress.COMPLETE: OperationState.SUCCEEDED,
+        PlanProgress.RESOLVED_FAILURE: OperationState.FAILED,
+        PlanProgress.RESOLVED_CANCELLATION: OperationState.UNKNOWN,
         PlanProgress.PREFIX: _PLAN_PREFIX,
         PlanProgress.UNKNOWN: OperationState.UNKNOWN,
     }[progress]

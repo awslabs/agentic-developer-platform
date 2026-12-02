@@ -6,6 +6,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, For
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from src.gitlab import home_models as _gitlab_home_models  # noqa: F401
 from src.shared.models.base import Base, new_uuid, utcnow
 
 ProfileJSON = JSON().with_variant(JSONB(), "postgresql")
@@ -129,7 +130,20 @@ class ProductSourceBinding(Base):
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
         ForeignKeyConstraint(["installation_id"], ["channel_tenant_map.id"]),
         ForeignKeyConstraint(["credential_id"], ["user_credentials.id"]),
-        CheckConstraint("(installation_id IS NOT NULL) != (credential_id IS NOT NULL)"),
+        ForeignKeyConstraint(
+            ["tenant_id", "managed_gitlab_product_id"],
+            ["product_gitlab_homes.tenant_id", "product_gitlab_homes.product_id"],
+        ),
+        CheckConstraint(
+            "(CASE WHEN installation_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN credential_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN managed_gitlab_product_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
+            name="ck_source_binding_connection",
+        ),
+        CheckConstraint(
+            "managed_gitlab_product_id IS NULL OR (provider = 'gitlab' AND kind IN ('repository', 'document'))",
+            name="ck_source_binding_managed_gitlab",
+        ),
         CheckConstraint("(status = 'unlinked') = (unlinked_at IS NOT NULL)"),
         CheckConstraint("status IN ('unverified', 'healthy', 'degraded', 'revoked', 'unlinked')"),
         CheckConstraint("generation >= 1 AND revision >= 1"),
@@ -158,6 +172,7 @@ class ProductSourceBinding(Base):
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     installation_id: Mapped[str | None] = mapped_column(String(36))
     credential_id: Mapped[str | None] = mapped_column(String(36))
+    managed_gitlab_product_id: Mapped[str | None] = mapped_column(String(36))
     namespace: Mapped[str] = mapped_column(String(512), nullable=False)
     native_id: Mapped[str] = mapped_column(String(512), nullable=False)
     desired: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)
@@ -167,6 +182,25 @@ class ProductSourceBinding(Base):
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     unlinked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ProductInsightsPolicy(Base):
+    __tablename__ = "product_insights_policies"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        CheckConstraint("revision >= 1"),
+        CheckConstraint("interval_seconds BETWEEN 300 AND 900"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    feeds: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
+    interval_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, default=600, server_default="600")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
@@ -218,6 +252,8 @@ class ConnectorCell(Base):
     role_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     object_prefix: Mapped[str] = mapped_column(String(512), nullable=False)
     workload_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Null retains legacy single-workload cells; an operator may bind a distinct controller.
+    insights_controller_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     audience: Mapped[str] = mapped_column(String(255), nullable=False)
     routing_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="active", server_default="active")
@@ -370,6 +406,7 @@ class ProductOperation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 def initial_onboarding_steps() -> dict:
@@ -454,4 +491,22 @@ class ProductSourceSnapshot(Base):
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     retain_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ProductArchitectureView(Base):
+    """A named selection of repositories, resolved against current authorized indexes."""
+
+    __tablename__ = "product_architecture_views"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
+        Index("ix_product_architecture_views_product", "tenant_id", "product_id", "created_at"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_ids: Mapped[list] = mapped_column(ProfileJSON, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

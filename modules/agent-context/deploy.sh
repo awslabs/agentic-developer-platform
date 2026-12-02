@@ -357,12 +357,15 @@ elif [ "${INGESTION_REFRESH_ENABLED:-true}" = "true" ]; then
 
   # Apply CronJob manifest (with variable substitution)
   source "${SCRIPT_DIR}/scripts/_common.sh"
-  export NAMESPACE SERVICE_ACCOUNT INGESTION_IMAGE INGESTION_REFRESH_SCHEDULE
+  export NAMESPACE SERVICE_ACCOUNT INGESTION_IMAGE INGESTION_REFRESH_SCHEDULE INGESTION_MAINTENANCE_SCHEDULE
   export SQS_QUEUE_URL DYNAMO_TABLE
   resolve_ingestion_authority_config
   verify_ingestion_control_ready
+  INGESTION_CLUSTER_DNS_CIDR=$(python3 "${SCRIPT_DIR}/scripts/ingestion-cluster-dns.py" --cluster "${CLUSTER_NAME}" --region "${AWS_REGION}")
+  export INGESTION_CLUSTER_DNS_CIDR
   template_file "${SCRIPT_DIR}/manifests/ingestion-serviceaccounts.yaml" | kubectl apply -f -
   template_file "${SCRIPT_DIR}/manifests/ingestion-networkpolicy.yaml" | kubectl apply -f -
+  python3 "${SCRIPT_DIR}/scripts/ingestion-endpoint-policy.py" --cluster "${CLUSTER_NAME}" --region "${AWS_REGION}" --namespace "${NAMESPACE}" | kubectl apply -f -
   template_file "${SCRIPT_DIR}/manifests/repo-refresh-cronjob.yaml" | kubectl apply -f -
   template_file "${SCRIPT_DIR}/manifests/knowledge-maintenance-cronjob.yaml" | kubectl apply -f -
 

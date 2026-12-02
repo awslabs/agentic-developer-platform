@@ -362,7 +362,8 @@ _REFUSAL_DETAILS: dict[str, str] = {
     "self_review": (
         "the provider refused to record the verdict because the author and the reviewer "
         "are the same identity; the analysis was published as a comment, which sets no "
-        "review decision. A distinct reviewer identity is required"
+        "review decision. A distinct reviewer identity is required for a formal provider "
+        "verdict; independently verified ADP engine publication is a separate path"
     ),
     "state_downgraded": (
         "the provider accepted the submission but recorded a state carrying no verdict, "
@@ -453,6 +454,20 @@ def publication_from_adp_review(
     raw_reference = result.get("url") or result.get("review_id")
     reference = str(raw_reference)[:500] if raw_reference else None
     provider_commit = _provider_commit(result.get("commit_id"))
+
+    if (result.get("provider") == "github" and outcome == "engine-recorded"
+            and result.get("engine_verdict_recorded") is True and not recorded
+            and result.get("refusal_reason") == "self_review" and provider_commit == reviewed_head_sha
+            and re.fullmatch(r"[0-9a-f]{64}", str(result.get("content_sha256") or ""))
+            and re.fullmatch(r"github-comment:[1-9][0-9]*:[1-9][0-9]*", reference or "")):
+        return {"outcome": "engine-recorded", "published_head_sha": provider_commit, "reference": reference,
+                "content_sha256": result["content_sha256"],
+                "detail": "Independent ADP review published; no formal GitHub approval was recorded. Native review rules still apply."}
+
+    if (result.get("provider") == "gitlab" and outcome == "engine-recorded" and recorded
+            and provider_commit == reviewed_head_sha and re.fullmatch(r"gitlab-note:[1-9][0-9]*:[1-9][0-9]*", reference or "")):
+        return {"outcome": "engine-recorded", "published_head_sha": provider_commit, "reference": reference,
+                "detail": "Independent engine verdict recorded; native GitLab approval rules still apply."}
 
     if recorded and outcome in _PUBLISHED_OUTCOMES:
         if provider_commit is None:
@@ -581,6 +596,7 @@ def build_review_result(
         pr_number=pr_number,
         provider_pr_node_id=provider_pr_node_id,
         reviewed_head_sha=reviewed_head_sha,
+        provider=review_expect.get("provider", "github"),
     )
 
     expected_head = review_expect.get("expected_head_sha")
@@ -616,7 +632,9 @@ def build_review_result(
             "claim_id": strings["claim_id"],
             "claim_generation": integers["claim_generation"],
         },
-        "repository": {"provider_repository_id": provider_repository_id, "repo": repo},
+        "repository": {"provider_repository_id": provider_repository_id, "repo": repo,
+            **({"provider": "gitlab", "provider_instance": review_expect["provider_instance"]}
+               if review_expect.get("provider") == "gitlab" else {})},
         "subject": {
             "pr_number": pr_number,
             "provider_pr_node_id": provider_pr_node_id,
@@ -645,6 +663,7 @@ def _check_subject(
     pr_number: int,
     provider_pr_node_id: str,
     reviewed_head_sha: str,
+    provider: str = "github",
 ) -> None:
     """Refuse an unusable subject here, where the caller that built it is on the stack.
 
@@ -660,7 +679,7 @@ def _check_subject(
     # divergence when it did not.
     if (
         not isinstance(repo, str)
-        or not _REPO_PATTERN.match(repo or "")
+        or not (re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", repo or "") if provider == "gitlab" else _REPO_PATTERN.match(repo or ""))
         or any(part in {".", ".."} for part in repo.split("/"))
     ):
         raise ReviewResultError(
@@ -1300,7 +1319,7 @@ def _local_blockers(document: dict[str, object]) -> list[str]:
             )
 
     publication = document.get("publication") or {}
-    if isinstance(publication, dict) and publication.get("outcome") != "published":
+    if isinstance(publication, dict) and publication.get("outcome") not in {"published", "engine-recorded"}:
         detail = str(publication.get("detail") or "").strip() or "no detail recorded"
         reasons.append(
             f"the formal verdict was not published ({publication.get('outcome')}: {detail}), so "

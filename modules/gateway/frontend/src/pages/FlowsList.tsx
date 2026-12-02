@@ -324,6 +324,7 @@ function DesignStrip({ history }: { history: DesignHistory | null }) {
  */
 function FlowCard({ flow }: { flow: FlowSummary }) {
   const location = useLocation();
+  const sourceControl = flow.source_control_providers?.map(provider => provider === 'github' ? 'GitHub' : 'GitLab').join(' + ');
   const allStories = flow.eval_story_count !== undefined && flow.completed_eval_story_count !== undefined;
   const total = flow.story_count === undefined ? undefined : flow.story_count + (allStories ? flow.eval_story_count! : 0);
   const complete = flow.completed_story_count === undefined ? undefined : flow.completed_story_count + (allStories ? flow.completed_eval_story_count! : 0);
@@ -343,6 +344,13 @@ function FlowCard({ flow }: { flow: FlowSummary }) {
             <p className="mt-0.5 truncate text-xs text-gray-500">{flow.product_id ? 'Product-bound · ' : ''}{flow.intent_ref ? intentLabel(String(flow.intent_ref)) : flow.slug}</p>
           </div>
           <Badge variant={STATUS_VARIANTS[flow.status]}>{flow.status !== 'archived' && flow.changes_requested_count ? 'Changes requested' : STATUS_LABELS[flow.status]}</Badge>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="flow-source-control" title="Source control for the stories’ execution repositories">
+          <span className="text-gray-500 dark:text-gray-400">Source control</span>
+          <Badge size="sm" variant={sourceControl ? 'info' : 'default'}>
+            {sourceControl || (flow.source_control_providers ? 'Not assigned' : 'Not recorded')}
+          </Badge>
+          {sourceControl && flow.has_unassigned_repositories && <span className="text-gray-500 dark:text-gray-400">Some repositories unassigned</span>}
         </div>
         <p className="line-clamp-1 text-sm text-gray-600 dark:text-gray-400" data-testid="flow-next-step">
           {flow.execution_paused && flow.status !== 'complete' && flow.status !== 'archived' ? 'Execution is paused. ' : ''}

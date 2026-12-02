@@ -22,6 +22,14 @@ The full-context bound is deliberately retained: approximate token counts do not
 
 Saving a Task policy does not add OAuth scopes to a Cognito client, register aliases, grant hierarchy assignments or change model preferences. Those identity requirements remain independently enforced.
 
+## Scoped developer repositories
+
+A validated-change Task repository binding can explicitly enroll `path_prefixes` together with an immutable, 40-character `source_revision`. Both fields are required for scoped GitHub sources. Prefixes name complete files or directories, with no wildcards, traversal, duplicate or overlapping entries. The selected `base_branch` must still point to that revision when the source is read and the change is published. For a historical source revision, enroll a dedicated base branch at that commit instead of relaxing the moved-branch check.
+
+The gateway enumerates every selected path and fetches its verified Git blobs. Missing paths, incomplete metadata, selected links or submodules, and exceeded limits stop the transfer. This path supports at most 1,000 selected files, 1 MiB per file and 16 MiB of source content; existing full-repository limits remain unchanged. Existing bindings without these fields continue to fetch the complete repository.
+
+Detached validation checks the scoped workspace. Publication rejects edits outside the enrolled paths and verifies their overlay on the original full provider tree, preserving unselected files. Completion retains the pinned source revision, selected paths, local validation tree and full provider tree separately. The published provider commit is the revision to inspect or rescan; its hash can differ from the local workspace commit. Repository enrollment still requires the existing persona, tool and detached acceptance-check grants and does not grant merge permission.
+
 ## Model selection authorization
 
 Task enrollment authorizes explicit model-selection revisions. Changing a selection can make that authorization stale even when the budget is sufficient. The editor displays the current model and warns about a stale revision. The administrator can explicitly check **Authorize the displayed model selections for enabled personas when saving** to renew authorization. A concurrent model change still fails closed at admission and requires reloading and renewed authorization.

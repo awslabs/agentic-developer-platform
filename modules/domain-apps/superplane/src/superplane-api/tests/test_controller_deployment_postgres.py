@@ -49,39 +49,9 @@ async def workload(lifecycle, monkeypatch, tmp_path, request):  # noqa: F811
 
         configure(profile)
     elif param == "regions":
-        # #5925: a bounded regional profile. The second region reuses the same
-        # account/namespace/cluster target -- only the compute location and
-        # its network/image/identity binding vary.
-        del profile["instance_type"], profile["region"], profile["image_id"]
-        del profile["vpc_name"], profile["security_group"], profile["instance_profile"]
-        profile.update(
-            regions=[
-                {
-                    "region": "us-west-2",
-                    "image_id": "ami-0123456789abcdef0",
-                    "vpc_name": "workspace",
-                    "security_group": "approved-workers",
-                    "vpc_id": "vpc-0123456789abcdef0",
-                    "security_group_id": "sg-0123456789abcdef0",
-                    "subnet_ids": ["subnet-0123456789abcdef0"],
-                    "instance_profile": "approved-nodes",
-                },
-                {
-                    "region": "us-east-1",
-                    "image_id": "ami-0123456789abcdef1",
-                    "vpc_name": "workspace-east",
-                    "security_group": "approved-workers-east",
-                    "vpc_id": "vpc-0123456789abcdef0",
-                    "security_group_id": "sg-0123456789abcdef0",
-                    "subnet_ids": ["subnet-0123456789abcdef0"],
-                    "instance_profile": "approved-nodes-east",
-                },
-            ],
-            accelerators=["A10G:1", "L4:1"],
-            max_gpus_per_node=1,
-            cpus=4,
-            memory_gb=32,
-        )
+        from tests.controller_network_support import configure
+
+        configure(profile, regional=True)
     elif param:
         del profile["instance_type"]
         profile.update(
@@ -164,6 +134,7 @@ async def workload(lifecycle, monkeypatch, tmp_path, request):  # noqa: F811
 
     context.composition = SimpleNamespace(
         operation_connect=context.connections.connect,
+        domain_connect=context.connections.connect,
         dispatcher=SimpleNamespace(ready=ready),
     )
     with context.actor(workspace_id=workspace_id):
@@ -336,6 +307,7 @@ async def test_registration_recheck_refuses_retargeted_or_unpaid_workload(
         with pytest.raises(OperationRefused):
             await registration_values(
                 connection,
+                operation_connection=connection,
                 operation_id=result["operation_id"],
                 org_id=str(workload.org_id),
                 workspace_id=str(workload.workload_id),
@@ -712,6 +684,8 @@ async def test_create_tombstone_replay_requires_original_revision_and_never_recr
 async def worker_runtime(workload, tmp_path):
     """Real paid task registry/RPC/finalizer; only remote I/O is simulated."""
     from dataclasses import replace
+    import hashlib
+    import ipaddress
     from datetime import UTC, datetime, timedelta
     import httpx
     from harness_jobs.execution_rpc import ExecutionGrant
@@ -729,6 +703,15 @@ async def worker_runtime(workload, tmp_path):
     from tests.controller_provider_support import Cloud, Kubernetes
 
     pool = SimpleNamespace(acquire=workload.connections.connect)
+    from app.adapters.harness_connection import HarnessConnections
+
+    # Production uses independent domain and operation pools. Sharing the small
+    # API fixture pool deadlocks nested journal/lease/authority checks.
+    domain_connections = HarnessConnections(
+        workload.connections._dsn, workload.connections._connect_args
+    )
+    await domain_connections.open()
+    domain_pool = SimpleNamespace(acquire=domain_connections.connect)
     from app.models.controller_workload_submission import ControllerWorkloadSubmission
     from app.models.controller_cleanup_snapshot import ControllerCleanupSnapshot
 
@@ -775,6 +758,27 @@ async def worker_runtime(workload, tmp_path):
     cloud.sky_tasks = []
     cloud.capacity_constraints = ["physical_gpu_limit"]
     kube = Kubernetes(cloud)
+    if "controller_node_bootstrap" in workload.preview.request.parameters:
+        from tests.controller_network_support import runtime_support
+        from app.models.controller_node_command import ControllerNodeCommand
+        from app.models.controller_hybrid_activation import ControllerHybridActivation
+
+        runtime = runtime_support()
+        async with workload.sessions.kw["bind"].begin() as connection:
+            for table in (
+                ControllerNodeCommand.__table__,
+                ControllerHybridActivation.__table__,
+            ):
+                await connection.run_sync(
+                    lambda sync, table=table: table.create(sync, checkfirst=True)
+                )
+        cloud.hybrid = runtime.HybridCloud(
+            cloud,
+            kube,
+            json.loads(
+                workload.preview.request.parameters["controller_node_bootstrap"]
+            ),
+        )
     role = f"arn:aws:iam::{data['provider_account_id']}:role/approved"
 
     class Authority:
@@ -803,6 +807,7 @@ async def worker_runtime(workload, tmp_path):
                     "credential_source": "web_identity",
                     "allocation_tags": ["instance", "volume", "network-interface"],
                     "capacity_constraints": cloud.capacity_constraints,
+                    "spot_guard": 1,
                     "regional_binding_guard": getattr(
                         cloud, "regional_binding_guard", 1
                     ),
@@ -854,6 +859,9 @@ async def worker_runtime(workload, tmp_path):
                     ],
                 }
                 try:
+                    if task["resources"].get("use_spot") is True:
+                        args["InstanceMarketOptions"] = {"MarketType": "spot"}
+                    guard.verify_spot_only(args)
                     guard.verify_region_binding(selected_client, args)
                     guard.verify_selected_binding(selected_client, args)
                 except Exception:
@@ -864,6 +872,31 @@ async def worker_runtime(workload, tmp_path):
                     traceback.print_exc()
                     raise
                 cloud.launched_region = region
+                if hasattr(cloud, "hybrid"):
+                    cloud.instance.update(
+                        ImageId=binding["image_id"],
+                        PrivateIpAddress=str(
+                            ipaddress.ip_network(
+                                cloud.network.sides[region]["node_cidr"]
+                            ).network_address
+                            + 10
+                        ),
+                        IamInstanceProfile={
+                            "Arn": f"arn:aws:iam::{data['provider_account_id']}:instance-profile/{binding['instance_profile']}"
+                        },
+                        Tags=[
+                            {"Key": key, "Value": value}
+                            for key, value in chosen["labels"].items()
+                        ]
+                        + [
+                            {
+                                "Key": "ray-cluster-name",
+                                "Value": task["name"]
+                                + "-"
+                                + hashlib.sha256(task["name"].encode()).hexdigest()[:8],
+                            }
+                        ],
+                    )
             cloud.launches += 1
             cloud.exists = cloud.ever_created = True
             if cloud.lose_launch_response:
@@ -889,7 +922,7 @@ async def worker_runtime(workload, tmp_path):
         return httpx.Response(
             200,
             json=None,
-            headers={"X-Skypilot-Request-ID": "test-request-" + uuid.uuid4().hex},
+            headers={"X-Skypilot-Request-ID": str(uuid.uuid4())},
         )
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(sky_transport))
@@ -944,7 +977,7 @@ async def worker_runtime(workload, tmp_path):
         provider = Provider(
             sky=sky,
             workspace=kube,
-            domain_pool=pool,
+            domain_pool=domain_pool,
             execution_pool=pool,
             session=cloud,
         )
@@ -952,7 +985,7 @@ async def worker_runtime(workload, tmp_path):
             original=operation,
             write_private=write_private,
             assignment_file=directory / "assignment.json",
-            domain_pool=pool,
+            domain_pool=domain_pool,
             execution_pool=pool,
             authority=Authority(),
             instance_file=directory / "unused-instance",
@@ -992,7 +1025,7 @@ async def worker_runtime(workload, tmp_path):
     async def execute(worker, *, maintain_assignment=False):
         results = []
         for step in worker.plan.steps:
-            if maintain_assignment:
+            if maintain_assignment or worker.plan.node_bootstrap is not None:
                 # The production task loop republishes its 30-second assignment
                 # and renews through RPC. Long staged tests need the same native
                 # maintenance between steps; do not extend or mock expiry checks.
@@ -1035,6 +1068,7 @@ async def worker_runtime(workload, tmp_path):
         )
     finally:
         await http.aclose()
+        await domain_connections.aclose()
 
 
 async def approved_teardown(workload, created):
@@ -1318,9 +1352,8 @@ async def test_ambiguous_launch_across_regions_retains_without_repeating_creatio
             "instance",
             "volume",
             "network_interface",
-            "kubernetes_node",
         }
-        assert len(members) == 4
+        assert len(members) == 3
         assert all(
             row["provider_reference"].startswith(
                 f"arn:aws:ec2:{other_region}:{worker.plan.data['provider_account_id']}:"
@@ -1328,12 +1361,7 @@ async def test_ambiguous_launch_across_regions_retains_without_repeating_creatio
             for row in members
             if row["kind"] != "kubernetes_node"
         )
-        from superplane_executor.node_inventory import decode
-
-        node = next(row for row in members if row["kind"] == "kubernetes_node")
-        identity = decode(node["provider_reference"])
-        assert identity["region"] == other_region
-        assert identity["uid"] == "allocated-node-uid"
+        assert worker_runtime.cloud.hybrid.bootstrap is None
     # No second allocation: exactly one launch occurred across the retry.
     assert worker_runtime.cloud.launches == 1
     async with worker_runtime.pool.acquire() as connection:
@@ -1341,7 +1369,7 @@ async def test_ambiguous_launch_across_regions_retains_without_repeating_creatio
             await connection.fetchval(
                 "SELECT count(*) FROM harness_allocation_resource"
             )
-            == 4
+            == 3
         )
         assert (
             await connection.fetchval("SELECT state FROM controller_capacity")

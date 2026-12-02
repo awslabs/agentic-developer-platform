@@ -56,6 +56,8 @@ def bootstrap_runtime_review(operation, original, renewal, *, pending_recovery):
 
 
 async def _current_approval(connection, operation, request, *, pending_recovery=False):
+    if str(operation.get("approved_by", "")).startswith("strategy-delegation:"):
+        raise HTTPException(403, "capacity allocations require their original issue execution; broker execution and recovery are not supported")
     row = await connection.fetchrow(
         "SELECT * FROM operation_approvals WHERE approval_id=$1 AND org_id=$2 AND workspace_id=$3 AND requester=$4 AND plan_digest=$5",
         operation["approval_id"],

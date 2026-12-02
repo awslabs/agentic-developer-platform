@@ -1,0 +1,16 @@
+{
+  "kind": "zoekt",
+  "repository": "adp-dev-agent-context-zoekt",
+  "tag": "dependabot-high-20261120-zoekt-300851a81193",
+  "digest": "sha256:300851a81193a685c0b7dd43f4d0f14d6fc8d8d21a764804205ef21ad9035be8",
+  "platform_digest": "sha256:300851a81193a685c0b7dd43f4d0f14d6fc8d8d21a764804205ef21ad9035be8",
+  "config_digest": "sha256:3f7796e52a44ea4c9e1fa6294e08c54934cae0e4aaa567e7becfce2897545b47",
+  "layers": [
+    "sha256:67cc6b045dbc1f5abd8ddc1bd2d9bcdba660e1446f7fc19b2220cee53f7e3703",
+    "sha256:bd8b0551150d5f984c3298f366fb112a17d57ede8c49ead22cd1a30e1ea73cee",
+    "sha256:0f52ca45467945b74963862824cc6d187700430ee9be626bc3be4eb8e4145591",
+    "sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1"
+  ],
+  "source_revision": "f9ffac150c0483cd826901b9609c0ed82ebe20a2",
+  "registry_manifest_byte_identity_verified": true
+}

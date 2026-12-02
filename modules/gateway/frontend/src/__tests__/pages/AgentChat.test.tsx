@@ -17,7 +17,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import AgentChat from '@/pages/AgentChat';
 import { useAgUiEvents } from '@/hooks/useAgUiEvents';
 import type { ToolCallInfo } from '@/types/ag-ui-events';
@@ -34,7 +34,8 @@ vi.mock('@/services/chatSession', async () => {
   return { ...actual, requestServerSessionId: vi.fn() };
 });
 
-vi.mock('@/services/products', () => ({ assignChatProject: vi.fn() }));
+vi.mock('@/services/products', () => ({ assignChatProject: vi.fn(), getProduct: vi.fn().mockRejectedValue(new Error('unavailable')), getProjectBudget: vi.fn().mockRejectedValue(new Error('unavailable')) }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user-001', orgId: 'org-001' } }) }));
 
 vi.mock('@/services/chatMode', () => ({ readChatMode: vi.fn(), selectChatMode: vi.fn(), endChatSession: vi.fn() }));
 
@@ -123,8 +124,14 @@ function renderPage(activityId?: string, installationId?: string) {
   );
 }
 
-function storedConversations(): Array<{ id: string; title: string }> {
-  return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '[]');
+function storedConversations(productId?: string, projectId?: string): Array<{ id: string; title: string }> {
+  const key = productId ? `${STORAGE_KEY}:product:${JSON.stringify(['org-001', 'user-001', productId, projectId ?? null])}` : STORAGE_KEY;
+  return JSON.parse(window.localStorage.getItem(key) ?? '[]');
+}
+
+function SwitchProduct() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate('/chat?product=product-2&project=project-3')}>Switch Product</button>;
 }
 
 function simulateDisabledComposerFocusLoss() {
@@ -151,6 +158,7 @@ describe('AgentChat — server-issued session ids', () => {
   beforeEach(() => {
     HTMLElement.prototype.scrollIntoView = vi.fn();
     window.localStorage.clear();
+    vi.mocked(assignChatProject).mockReset();
     mockSendMessage.mockReset().mockReturnValue(true);
     mockRequestId.mockReset();
     mockReadChatMode.mockReset().mockResolvedValue({ mode: 'ephemeral', health: 'idle', sequence: 0 });
@@ -182,10 +190,75 @@ describe('AgentChat — server-issued session ids', () => {
     vi.mocked(assignChatProject).mockReturnValue(binding.promise);
     render(<MemoryRouter initialEntries={['/chat?product=product-1&project=project-2']}><AgentChat /></MemoryRouter>);
     await waitFor(() => expect(assignChatProject).toHaveBeenCalledWith(ISSUED_ID, 'product-1', 'project-2'));
-    expect(storedConversations()).toEqual([]);
+    expect(storedConversations('product-1', 'project-2')).toEqual([]);
     await act(async () => binding.resolve({ product_id: 'product-1', project_id: 'project-2' }));
-    await waitFor(() => expect(storedConversations()[0]?.id).toBe(ISSUED_ID));
+    await waitFor(() => expect(storedConversations('product-1', 'project-2')[0]?.id).toBe(ISSUED_ID));
+    expect(storedConversations()).toEqual([]);
     expect(mockSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('sends an Ask question only after the server binds the Product session, ignoring URL prompt text', async () => {
+    mockRequestId.mockResolvedValue(ISSUED_ID);
+    const binding = deferred<{ product_id: string; project_id: string }>();
+    vi.mocked(assignChatProject).mockReturnValue(binding.promise);
+    render(<MemoryRouter initialEntries={['/chat?product=product-1&project=project-2&prompt=untrusted']}><AgentChat /></MemoryRouter>);
+    await waitFor(() => expect(assignChatProject).toHaveBeenCalledWith(ISSUED_ID, 'product-1', 'project-2'));
+    expect(screen.getByRole('textbox', { name: 'Message input' })).toBeDisabled();
+    expect(mockSendMessage).not.toHaveBeenCalled();
+    await act(async () => binding.resolve({ product_id: 'product-1', project_id: 'project-2' }));
+    const input = await screen.findByRole('textbox', { name: 'Message input' });
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(input).toHaveValue('');
+    await userEvent.type(input, 'What changed in the runbook?{Enter}');
+    expect(mockSendMessage).toHaveBeenCalledWith('What changed in the runbook?', undefined);
+    expect(mockSendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not expose an Ask conversation when Product binding is denied', async () => {
+    mockRequestId.mockResolvedValue(ISSUED_ID);
+    vi.mocked(assignChatProject).mockRejectedValue(new Error('Product access denied'));
+    render(<MemoryRouter initialEntries={['/chat?product=foreign&project=project-2']}><AgentChat /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Product access denied');
+    expect(storedConversations()).toEqual([]);
+    expect(mockSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('discards a delayed Chat reply when the Product changes', async () => {
+    const nextId = 'sess-11112222333344445555666677778888';
+    mockRequestId.mockResolvedValueOnce(ISSUED_ID).mockResolvedValueOnce(nextId);
+    vi.mocked(assignChatProject).mockImplementation(async (_id, productId, projectId) => ({ product_id: productId, project_id: projectId }));
+    render(<MemoryRouter initialEntries={['/chat?product=product-1&project=project-2']}><SwitchProduct /><AgentChat /></MemoryRouter>);
+    await waitFor(() => expect(storedConversations('product-1', 'project-2')[0]?.id).toBe(ISSUED_ID));
+    const oldCallback = vi.mocked(useAgUiEvents).mock.lastCall?.[0].onMessagesChange;
+    if (!oldCallback) throw new Error('Chat callback unavailable');
+    act(() => oldCallback(ISSUED_ID, [{ id: 'old', role: 'assistant', content: 'Old Product claim', status: 'complete', timestamp: 1 }]));
+    expect(screen.getByRole('log', { name: 'Chat messages' })).toHaveTextContent('Old Product claim');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Switch Product' }));
+    await waitFor(() => expect(assignChatProject).toHaveBeenCalledWith(nextId, 'product-2', 'project-3'));
+    await waitFor(() => expect(storedConversations('product-2', 'project-3')[0]?.id).toBe(nextId));
+    expect(screen.getByRole('log', { name: 'Chat messages' })).not.toHaveTextContent('Old Product claim');
+    act(() => oldCallback(ISSUED_ID, [{ id: 'late', role: 'assistant', content: 'Late foreign snippet private.test', status: 'complete', timestamp: 2 }]));
+    expect(screen.getByRole('log', { name: 'Chat messages' })).not.toHaveTextContent('Late foreign snippet');
+    expect(JSON.stringify(storedConversations('product-1', 'project-2'))).not.toContain('Late foreign snippet');
+    expect(JSON.stringify(storedConversations('product-2', 'project-3'))).not.toContain('Old Product claim');
+    expect(storedConversations()).toEqual([]);
+  });
+
+  it('starts a new Product session despite an unresolved binding for the previous Product', async () => {
+    const nextId = 'sess-11112222333344445555666677778888';
+    const oldBinding = deferred<{ product_id: string; project_id: string }>();
+    mockRequestId.mockResolvedValueOnce(ISSUED_ID).mockResolvedValueOnce(nextId);
+    vi.mocked(assignChatProject).mockImplementation((_id, productId, projectId) => productId === 'product-1'
+      ? oldBinding.promise : Promise.resolve({ product_id: productId, project_id: projectId }));
+    render(<MemoryRouter initialEntries={['/chat?product=product-1&project=project-2']}><SwitchProduct /><AgentChat /></MemoryRouter>);
+    await waitFor(() => expect(assignChatProject).toHaveBeenCalledWith(ISSUED_ID, 'product-1', 'project-2'));
+    await userEvent.click(screen.getByRole('button', { name: 'Switch Product' }));
+    await waitFor(() => expect(assignChatProject).toHaveBeenCalledWith(nextId, 'product-2', 'project-3'));
+    await act(async () => oldBinding.resolve({ product_id: 'product-1', project_id: 'project-2' }));
+    await waitFor(() => expect(storedConversations('product-2', 'project-3')[0]?.id).toBe(nextId));
+    expect(storedConversations('product-1', 'project-2')).toEqual([]);
+    expect(storedConversations()).toEqual([]);
   });
 
   it('selects server-owned mode and restores it on reload without a local mode flag', async () => {

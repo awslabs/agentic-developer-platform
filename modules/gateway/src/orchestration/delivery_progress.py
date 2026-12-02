@@ -46,6 +46,11 @@ EVALUATION_WAIT_DETAILS = {
         "Verify deployment of the current predecessor revision.",
     ),
     "evaluation_predecessor_evidence_missing": ("engine", "A passed predecessor has no acceptance evidence.", "Reconcile the predecessor decision."),
+    "evaluation_predecessor_authority_changed": (
+        "platform-operator",
+        "The predecessor's current execution authority cannot verify its deployment evidence.",
+        "Check the accepted completion boundary and reconcile the predecessor execution and deployment receipt.",
+    ),
     "evaluation_merge_evidence_missing_or_ambiguous": (
         "engine",
         "Current merge and check evidence cannot be verified.",

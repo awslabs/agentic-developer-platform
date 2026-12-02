@@ -63,6 +63,7 @@ from src.activity.liveness import compute_liveness
 from src.shared.logging import get_logger
 
 from .models import ClaimState, OrchestrationWorkClaim
+from .repository_connection import GITHUB_INSTANCE, artifact_scope, validate_provider_scope
 
 logger = get_logger(__name__)
 
@@ -168,8 +169,14 @@ class ClaimBinding:
     org_id: str
     provider_repository_id: int
     issue_number: int
+    provider: str = "github"
+    provider_instance: str = GITHUB_INSTANCE
 
     def __post_init__(self) -> None:
+        try:
+            validate_provider_scope(self.provider, self.provider_instance)
+        except ValueError as exc:
+            raise WorkClaimError("invalid_binding", "A work claim requires its provider and registered instance.") from exc
         if not str(self.org_id).strip():
             raise WorkClaimError("invalid_binding", "A work claim requires a tenant; org_id was empty.")
         # Rejected rather than coerced. A falsy repository id is the shape a
@@ -262,6 +269,8 @@ async def _locked_claim(session: AsyncSession, binding: ClaimBinding) -> Orchest
         select(OrchestrationWorkClaim)
         .where(
             OrchestrationWorkClaim.org_id == binding.org_id,
+            OrchestrationWorkClaim.provider == binding.provider,
+            OrchestrationWorkClaim.provider_instance == binding.provider_instance,
             OrchestrationWorkClaim.provider_repository_id == binding.provider_repository_id,
             OrchestrationWorkClaim.issue_number == binding.issue_number,
         )
@@ -315,6 +324,8 @@ async def claim_work(
         # rather than producing a second owner.
         claim = OrchestrationWorkClaim(
             org_id=binding.org_id,
+            provider=binding.provider,
+            provider_instance=binding.provider_instance,
             provider_repository_id=binding.provider_repository_id,
             issue_number=binding.issue_number,
             owner_kind=owner.kind.value,
@@ -610,6 +621,8 @@ async def _unfinished_bound_review(session: AsyncSession, claim: OrchestrationWo
             OrchestrationPullRequestBinding.org_id == claim.org_id,
             OrchestrationPullRequestBinding.flow_id == claim.owner_ref,
             OrchestrationPullRequestBinding.attempt == OrchestrationExecution.cycle,
+            OrchestrationPullRequestBinding.provider == claim.provider,
+            OrchestrationPullRequestBinding.provider_instance == claim.provider_instance,
             OrchestrationPullRequestBinding.provider_repository_id == claim.provider_repository_id,
             OrchestrationPullRequestBinding.role == "implementation",
             OrchestrationPullRequestBinding.state == "active",
@@ -682,7 +695,12 @@ async def _unfinished_committed_reviewer(session: AsyncSession, claim: Orchestra
     )
     for execution, node in rows:
         binding = await active_binding_for_node(session, org_id=claim.org_id, node_id=node.id, attempt=node.attempts)
-        if binding is None or not binding_scope_matches(binding, node) or binding.provider_repository_id != claim.provider_repository_id:
+        if (
+            binding is None
+            or not binding_scope_matches(binding, node)
+            or artifact_scope(binding) != artifact_scope(claim)
+            or binding.provider_repository_id != claim.provider_repository_id
+        ):
             continue
         actions = await session.scalars(
             select(OrchestrationAction)
@@ -1064,6 +1082,27 @@ async def continue_run(
     review_retry = (
         action.detail.get("review_retry_of") == expected_run_id and action.detail.get("action") in {"review", "repair"} and failed_review(prior)
     )
+    if protected_recovery_id := action.detail.get("protected_recovery_decision_id"):
+        from .execution_runner import RunnerContext
+        from .models import OrchestrationNode
+        from .pr_bindings import active_binding_for_node
+        from .protected_review_recovery import verified_decision
+
+        if action.detail.get("action") != "review" or recovery_services is None:
+            raise WorkClaimError("recovery_not_committed", "Owner recovery must name this committed review action.")
+        node = await session.get(OrchestrationNode, identity.node_id)
+        binding = await active_binding_for_node(session, org_id=identity.org_id, node_id=identity.node_id, attempt=identity.cycle)
+        await verified_decision(
+            session,
+            decision_id=protected_recovery_id,
+            context=RunnerContext(identity, loaded.record, _now()),
+            node=node,
+            binding=binding,
+            services=recovery_services,
+            prior_run_id=expected_run_id,
+            head_sha=action.detail["head_sha"],
+        )
+        review_retry = action.detail.get("review_retry_of") == expected_run_id and failed_review(prior, owner_recovery=True)
     if developer_recovery_decision_id:
         from .developer_review_protocol import verify_transfer
 

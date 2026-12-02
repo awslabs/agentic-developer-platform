@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an idea or a new capability
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Who is it for, and what are they trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Which stage does it fit?
+      options: [Stage 1 · Gateway, Stage 2 · Cloud agents, Stage 3 · Release level, Not sure]
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to help build this

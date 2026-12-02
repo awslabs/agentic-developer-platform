@@ -13,7 +13,8 @@ RUN --network=none python -m pip install --no-index --no-deps --no-cache-dir /tm
     && rm /tmp/pip-26.2.2-py3-none-any.whl
 COPY pyproject.toml .
 # Install core dependencies
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir . \
+    && python -c 'from redis.utils import HIREDIS_AVAILABLE; assert HIREDIS_AVAILABLE'
 COPY common-wheel/ /tmp/common-wheel/
 RUN (cd /tmp/common-wheel && sha256sum -c wheel.sha256) \
     && for wheel in /tmp/common-wheel/adp_common-*.whl; do pip install --no-cache-dir "${wheel}[l5-consumers]"; done \

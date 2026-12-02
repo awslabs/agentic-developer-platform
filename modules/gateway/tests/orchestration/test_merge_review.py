@@ -75,7 +75,13 @@ def _context():
 
 def _patch(monkeypatch):
     monkeypatch.setattr(merge_review, "read_review_document", lambda *a, **k: {"document": True})
-    monkeypatch.setattr(merge_review, "parse_review_result", lambda document: SimpleNamespace())
+    monkeypatch.setattr(
+        merge_review,
+        "parse_review_result",
+        lambda document: SimpleNamespace(
+            repository=SimpleNamespace(provider="github"), publication=SimpleNamespace(outcome=SimpleNamespace(value="published"))
+        ),
+    )
     monkeypatch.setattr(merge_review, "_head_bound_refs", lambda result: [])
     monkeypatch.setattr(merge_review, "current_author_run", AsyncMock(return_value=AUTHOR))
     monkeypatch.setattr(merge_review, "validate_review_result", lambda document, **kwargs: Evidence())

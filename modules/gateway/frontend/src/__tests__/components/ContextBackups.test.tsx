@@ -34,6 +34,18 @@ beforeEach(() => {
 });
 
 describe('owner context backups', () => {
+  it('names disabled backups without scheduling unsupported API reads or claiming successful captures', () => {
+    const health = { state: 'disabled', last_verified_at: timestamp, archive_size: 1024,
+      last_attempt_at: timestamp, last_attempt_outcome: 'failed', consecutive_failures: 2,
+      refusal_reason: 'CheckpointRefused: previous storage failure' };
+    render(<ContextBackups health={health} />);
+    expect(screen.getByTestId('checkpoint-health')).toHaveTextContent('Context backups are disabled');
+    expect(screen.getByTestId('checkpoint-health')).toHaveTextContent('not being backed up');
+    expect(screen.queryByText(/Captured every 15 minutes/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Backup status unavailable/)).not.toBeInTheDocument();
+    fireEvent.focus(window);
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
   it('shows exactly five newest verified rows with absolute and relative time and size, using selection not latest flag', async () => {
     checkpoints = [checkpoint(6), checkpoint(5), checkpoint(4), checkpoint(3), checkpoint(2), checkpoint(1), checkpoint(7, 'failed')]
       .map(row => ({ ...row, archive_size: row.sequence * 1_048_576 })).reverse();
@@ -158,5 +170,41 @@ describe('owner context backups', () => {
     fireEvent.focus(window);
     await screen.findByText('Restore point');
     expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/v1/crew/checkpoints')).toHaveLength(2);
+  });
+
+  // The capture fails open, so nothing in the list below changes when a capture is refused: the
+  // owner's box refused every capture from 2026-11-06 to 11-10 while its newest verified backup
+  // sat in this list looking fine. The controller's verdict about the box is reported separately.
+  it('reports a refused capture and the reason the box gave', async () => {
+    checkpoints = [checkpoint(6)];
+    render(<ContextBackups health={{
+      state: 'failing', last_verified_at: '2026-11-06T09:55:00Z', archive_size: 534_000_000,
+      last_attempt_at: '2026-11-10T19:13:00Z', last_attempt_outcome: 'failed', consecutive_failures: 33,
+      refusal_reason: 'CheckpointRefused: Crew home exceeds the checkpoint size bound',
+    }} />);
+    const health = screen.getByTestId('checkpoint-health');
+    expect(health).toHaveTextContent('33 backups of your Crew home failed');
+    expect(health).toHaveTextContent('Crew home exceeds the checkpoint size bound');
+    expect(health).toHaveTextContent(new Date('2026-11-06T09:55:00Z').toLocaleString());
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1));
+  });
+
+  it('reports a running box whose captures silently stopped', async () => {
+    render(<ContextBackups health={{
+      state: 'stale', last_verified_at: '2026-11-06T09:55:00Z', archive_size: 1024, last_attempt_at: null,
+      last_attempt_outcome: null, consecutive_failures: 0, refusal_reason: null,
+    }} />);
+    expect(screen.getByTestId('checkpoint-health')).toHaveTextContent('has not been backed up since');
+    await screen.findByText(/No backups yet/);
+  });
+
+  it.each(['healthy', 'unknown'] as const)('says nothing extra when backups are %s', async state => {
+    checkpoints = [checkpoint(6)];
+    render(<ContextBackups health={{
+      state, last_verified_at: timestamp, archive_size: 1024, last_attempt_at: timestamp,
+      last_attempt_outcome: 'verified', consecutive_failures: 0, refusal_reason: null,
+    }} />);
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1));
+    expect(screen.queryByTestId('checkpoint-health')).not.toBeInTheDocument();
   });
 });

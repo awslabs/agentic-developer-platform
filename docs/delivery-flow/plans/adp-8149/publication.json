@@ -1,0 +1,45 @@
+{
+  "status": "published_verified",
+  "verified_at": "2026-11-10T10:49:37.952154+00:00",
+  "epic_url": "https://github.com/aws-e/adp/issues/8149",
+  "parent_epic_url": "https://github.com/aws-e/adp/issues/5411",
+  "implementation_stories": 13,
+  "wave_evaluations": 3,
+  "retained_child_url": "https://github.com/aws-e/adp/issues/8238",
+  "native_child_numbers": [
+    8238,
+    9789,
+    9790,
+    9791,
+    9792,
+    9793,
+    9794,
+    9795,
+    9796,
+    9797,
+    9798,
+    9799,
+    9800,
+    9801,
+    9802,
+    9803,
+    9804
+  ],
+  "flow_status": "registered_inert_not_accepted",
+  "registration_prerequisites": [],
+  "preparation_status": "baseline_qualified_actual_github_ci",
+  "activation_prerequisites": [
+    "Initial owner acceptance",
+    "Reconcile preparation usage/holds within the reserved envelope",
+    "Apply and verify scoped run/chain financial limits against the accepted plan"
+  ],
+  "preview": {
+    "would_register": true,
+    "execution_is_unbounded": false,
+    "violations": []
+  },
+  "execution_paused": true,
+  "registered_nodes": 18,
+  "registered_edges": 50,
+  "private_receipt": ".private/submission.json"
+}

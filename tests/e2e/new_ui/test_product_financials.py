@@ -59,6 +59,10 @@ def selective_date_import(page, provider, base_url, fixture, binary, checksums, 
 
 def financial_denial(page, provider, base_url, fixture, binary, checksums, session_id,
                      case, mode, proposal_id, observe_effects, record, source_markers):
+    from tests.e2e.product_onboarding.product_execution_budget_observer import (
+        assert_unfunded_execution_budget, observe_execution_budget,
+    )
+
     if mode not in {"browser", "cli", "api"} or case not in {"stale", "expired", "revoked", "invalid_period"}:
         raise ValueError("Unknown financial denial client or case")
     if case in {"expired", "revoked"} and mode == "browser":
@@ -66,14 +70,17 @@ def financial_denial(page, provider, base_url, fixture, binary, checksums, sessi
     route = "/products/" + quote(fixture["product_id"], safe="") + "/projects/" + quote(fixture["project_id"], safe="")
     path = base_url + "/api/v1" + route + "/onboarding-sessions/" + quote(session_id, safe="") + "/steps/financials"
 
-    def snapshot():
+    def snapshot(execution_budget):
         effects = observe_effects()
-        if not isinstance(effects, dict) or set(effects) != {"operations", "funding", "actuals", "fx"}:
+        if not isinstance(effects, dict) or set(effects) != {"operations", "source_document"}:
             raise AssertionError("Independent financial effect readback is unavailable")
         return deepcopy({"profile": read_profile(provider, base_url, fixture),
-                         "session": read_session(provider, base_url, fixture, session_id), **effects})
+                         "session": read_session(provider, base_url, fixture, session_id),
+                         "execution_budget": execution_budget, **effects})
 
-    before = snapshot()
+    execution_before = observe_execution_budget(provider, fixture, record)
+    assert_unfunded_execution_budget(execution_before)
+    before = snapshot(execution_before)
     body = ({"action": "save", "configuration": {"financials": {
         **before["profile"]["configuration"]["financials"],
         "allocations": [{**before["profile"]["configuration"]["financials"]["allocations"][0],
@@ -113,10 +120,17 @@ def financial_denial(page, provider, base_url, fixture, binary, checksums, sessi
                      "If-Profile-Revision": str(before["session"]["revision"]),
                      "Idempotency-Key": fixture["denial_key"]}, timeout=30_000)
         response = {"status": sent.status, "body": sent.json()}
-    after = snapshot()
+    if not hasattr(record, "denial_events"):
+        record.denial_events = []
+    record.denial_events.append({"case": case, "mode": mode, "response": deepcopy(response)})
+    execution_after = observe_execution_budget(provider, fixture, record)
+    after = snapshot(execution_after)
+    assert_unfunded_execution_budget(execution_after)
+    assert execution_after == execution_before, "Denied financial request changed execution funding or metered spend"
     verify_financial_denial(before, response, after, case=case, source_markers=source_markers)
     return {"case": case, "mode": mode, "status": response["status"], "cli_exit_code":
-            record.cli_events[-1]["exit_code"] if mode == "cli" else None}
+            record.cli_events[-1]["exit_code"] if mode == "cli" else None,
+            "execution_budget": execution_after}
 
 
 def recover_financial_confirmation(page, provider, base_url, fixture, binary, checksums, session_id,
@@ -168,7 +182,8 @@ def recover_financial_confirmation(page, provider, base_url, fixture, binary, ch
     browser_session = read_session(provider, base_url, fixture, session_id)
 
     page.get_by_role("button", name="Financials Later").click()
-    expect(product_session_status(page)).to_contain_text("2/3 checks · 66%")
+    document_connected = source_ref.get("record_type") == "document"
+    expect(product_session_status(page)).to_contain_text("3/4 checks · 75%" if document_connected else "2/3 checks · 66%")
     later_session = read_session(provider, base_url, fixture, session_id)
     later_profile = read_profile(provider, base_url, fixture)
     excluded = installed_cli(binary, checksums, fixture["owner"], base_url,
@@ -178,7 +193,7 @@ def recover_financial_confirmation(page, provider, base_url, fixture, binary, ch
     excluded_session = read_session(provider, base_url, fixture, session_id)
     assert excluded == excluded_session
     excluded_profile = read_profile(provider, base_url, fixture)
-    verify_financial_progress(later_session, later_profile, excluded_session, excluded_profile)
+    verify_financial_progress(later_session, later_profile, excluded_session, excluded_profile, document_connected=document_connected)
     source_after = deepcopy(observe_source())
     return {"revision": after_session["revision"], "confirmation_key": dropped[0],
             "later": later_session["progress"], "not_applicable": excluded_session["progress"],

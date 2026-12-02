@@ -11,6 +11,16 @@ RUN git apply /build-tools/dependencies.patch && \
     GOTOOLCHAIN=local GOWORK=off go list -mod=readonly -deps ./cmd/kubectl > /dev/null
 RUN --network=none mkdir /out && GOTOOLCHAIN=local sh /build-tools/build.sh
 
+FROM public.ecr.aws/docker/library/golang:1.26.9-trixie@sha256:cf7e928cb9edc2ed8b3cc6fe77ee1ee30b9fea28149564c8840097321a7600ea AS kubectl-modern-builder
+WORKDIR /src
+RUN curl -fsSL https://github.com/kubernetes/kubernetes/archive/refs/tags/v1.34.13.tar.gz -o /tmp/kubernetes.tar.gz && \
+    echo '20d62028fd9d2c05549d34aaefcc840d6f6a9b94aea4cfe75c366f9c5a4067b3  /tmp/kubernetes.tar.gz' | sha256sum -c - && \
+    tar -xzf /tmp/kubernetes.tar.gz --strip-components=1 && rm /tmp/kubernetes.tar.gz
+COPY modules/domain-apps/superplane/executor/kubectl-build /build-tools
+RUN git apply /build-tools/dependencies-1.34.patch && \
+    GOTOOLCHAIN=local GOWORK=off go list -mod=readonly -deps ./cmd/kubectl > /dev/null
+RUN --network=none mkdir /out && GOTOOLCHAIN=local sh /build-tools/build-1.34.sh
+
 FROM public.ecr.aws/docker/library/golang:1.26.9-trixie@sha256:cf7e928cb9edc2ed8b3cc6fe77ee1ee30b9fea28149564c8840097321a7600ea AS terraform-builder
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 WORKDIR /src
@@ -50,6 +60,7 @@ FROM ${PYTHON_IMAGE} AS build
 WORKDIR /build
 COPY modules/harness/jobs /build/modules/harness/jobs
 COPY modules/domain-apps/superplane /build/modules/domain-apps/superplane
+COPY libs/python/adp-provider-metadata /build/libs/python/adp-provider-metadata
 # The maintained staging script copies policies, Terraform locks/scripts and
 # bootstrap assets into their own distributions. No API package is installed.
 RUN bash modules/domain-apps/superplane/src/superplane-api/scripts/stage-domain-auth.sh
@@ -74,8 +85,11 @@ COPY --from=build /opt/executor /opt/executor
 COPY --from=terraform-builder /out/terraform /usr/local/bin/terraform
 COPY --from=terraform-builder /src/LICENSE /usr/share/licenses/superplane-terraform/LICENSE
 COPY --from=terraform-builder /build-tools /usr/share/licenses/superplane-terraform/build
-COPY --from=kubectl-builder /out/kubectl /usr/local/bin/kubectl
+COPY --from=kubectl-builder /out/kubectl /usr/local/libexec/superplane/kubectl-1.31
+COPY --from=kubectl-modern-builder /out/kubectl /usr/local/libexec/superplane/kubectl-1.34
+COPY --chmod=0555 modules/domain-apps/superplane/executor/kubectl-build/select.py /usr/local/bin/kubectl
 COPY --from=kubectl-builder /src/LICENSES /usr/share/licenses/superplane-kubectl/upstream
+COPY --from=kubectl-modern-builder /src/LICENSES /usr/share/licenses/superplane-kubectl/upstream-1.34
 COPY --from=kubectl-builder /build-tools /usr/share/licenses/superplane-kubectl/build
 COPY --from=tools /opt/awscli-adp /opt/awscli-adp
 RUN --network=none \
@@ -94,8 +108,9 @@ ENV PATH="/opt/executor/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 
 # incompatible libc/Python combinations must fail the build, not the first task.
 RUN --network=none \
     --mount=from=tools,source=/tmp/adp-awscli-uuid-check,target=/tmp/adp-awscli-uuid-check,readonly \
-    python -c 'import sys; assert sys.version_info[:2] == (3, 12)' && \
-    terraform version && kubectl version --client && aws --version && \
+    python -c 'import sys; assert sys.version_info[:2] == (3, 12); from superplane_executor.registered_profile_probe import probe_installed_adapter; assert callable(probe_installed_adapter)' && \
+    terraform version && kubectl version --client && \
+    kubectl --adp-server-version=1.35 version --client && aws --version && \
     LD_LIBRARY_PATH=/opt/awscli-adp/lib/aws-cli /tmp/adp-awscli-uuid-check
 
 FROM runtime AS controller-service

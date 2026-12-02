@@ -10,7 +10,7 @@ func TestPageKindsLimitScopedNativeReads(t *testing.T) {
 		tool  string
 		kinds []collectionPageKind
 	}{
-		{"github", []collectionPageKind{{"repository", 100}, {"issue", 100}, {"pull_request", 100}}},
+		{"github", []collectionPageKind{{"repository", 100}, {"issue", 100}, {"pull_request", 100}, {"workflow_run", 1}}},
 		{"jira", []collectionPageKind{{"board", 100}, {"issue", 100}}},
 		{"sonarqube", []collectionPageKind{{"project", 100}, {"issue", 100}}},
 		{"argocd", []collectionPageKind{{"application", 100}, {"sync_operation", 100}}},

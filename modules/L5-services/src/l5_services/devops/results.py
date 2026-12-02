@@ -66,6 +66,9 @@ def _costs(task, reference):
 
 
 def normalize_investigation_result(run, result_id, version, collected, now):
+    from l5_services.devops.findings import INDEX_VERSION, investigation_findings
+
+    collected = _normalize_evidence(collected)
     native = run.native_job_ref
     task = collected.get("task") or {}
     if (collected.get("kind") != "devops_investigation" or native is None
@@ -76,15 +79,17 @@ def normalize_investigation_result(run, result_id, version, collected, now):
     encoded = evidence_bytes(collected)
     reference = {"artifact_id": f"readback-{result_id}", "version": str(version),
                  "sha256": sha256(encoded).hexdigest(), "media_type": "application/json", "bytes": len(encoded)}
+    findings = investigation_findings(run, result_id, collected, reference)
     projection = {"result_id": result_id, "run_id": run.run_id, "scope": run.admission["scope"],
                   "revision": version, "service_id": "devops", "origin": "adp_submitted",
                   "admission": run.admission,
                   "native_job_ref": native, "native_task_id": task["taskId"],
                   "observed_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
                   "coverage": "unknown", "coverage_mode": "native_observation",
-                  "provider_outcome": "completed", "finding_count": 0,
+                  "provider_outcome": "completed", "finding_count": len(findings),
+                  "findings_index_version": INDEX_VERSION,
                   "evidence_ref": reference, "costs": [{"kind": "unknown", "currency": "USD"}]}
-    return ResultDetail(tenant_id=run.tenant_id, result_id=result_id, payload=projection), []
+    return ResultDetail(tenant_id=run.tenant_id, result_id=result_id, payload=projection), findings
 
 
 async def record_native_result(sessions, run: Run, task: dict, *, now):

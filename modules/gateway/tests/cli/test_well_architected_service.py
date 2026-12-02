@@ -290,3 +290,109 @@ def test_local_cancellation_and_supported_source_evidence_do_not_claim_native_or
     assert "deployment_verified" not in json.dumps(found)
     assert "verification" not in found and "verification" not in found["detail"]
     assert client.calls == [("GET", BASE + "/runs/run-one"), ("GET", BASE + "/results/result-one")]
+
+
+def test_select_profile_calls_read_only_scoped_endpoint_and_rejects_foreign_response(tmp_path):
+    profile = "arn:aws:wellarchitected:us-east-1:000000000000:agent-profile/example"
+    source = tmp_path / "profile.json"
+    source.write_text(json.dumps({"configuration_revision": 3, "profile_arn": profile}))
+
+    class ProfileClient(Client):
+        def request(self, method, path, body=None, **options):
+            self.calls.append((method, path, body, options))
+            return {
+                "configuration_revision": 3,
+                "provider_contacted": True,
+                "state": "blocked",
+                "gaps": ["provider_eligibility_unverified"],
+                "native_resource_ref": {
+                    "tenant_id": "example-tenant",
+                    "project_id": "foreign" if self.foreign else "example-project",
+                    "source_connection_id": "connection",
+                    "record_type": "agent_profile",
+                    "record_id": profile,
+                    "record_revision": "a" * 64,
+                },
+            }
+
+    client = ProfileClient()
+    result = call(client, "binding", "select-profile", "--input", str(source))
+    assert result["detail"]["state"] == "blocked"
+    assert client.calls[-1] == ("POST", BASE + "/configuration/profile-selection", json.loads(source.read_text()), {"extra_headers": {}})
+    client.foreign = True
+    with pytest.raises(service.common.CliError, match="mismatched Product profile selection"):
+        call(client, "binding", "select-profile", "--input", str(source))
+
+
+def test_select_profile_is_exclusive_to_well_architected(tmp_path):
+    source = tmp_path / "profile.json"
+    source.write_text("{}")
+    args = service.parser().parse_args(
+        ["binding", "select-profile", "--input", str(source), "--product", "p", "--project", "j", "--service", "security"]
+    )
+    client = Client()
+    with pytest.raises(service.common.CliError, match="requires --service well_architected"):
+        service.execute(args, client)
+    assert not client.calls
+
+
+@pytest.mark.parametrize("mismatch", [None, "project_id", "source_connection_id", "record_id", "record_revision"])
+def test_select_provider_reads_pinned_refs_without_mutation_permission(tmp_path, monkeypatch, mismatch):
+    connection = {
+        "tenant_id": "example-tenant",
+        "project_id": "example-project",
+        "source_connection_id": "connection",
+        "record_type": "connection",
+        "record_id": "connection",
+        "record_revision": "connection-v1",
+    }
+    request = {
+        "connection_ref": connection,
+        "region": "us-east-1",
+        "execution_role_arn": "arn:aws:iam::000000000000:role/SelectedSourceReader",
+        "source_bucket": "selected-source-archive",
+    }
+    source = tmp_path / "provider.json"
+    source.write_text(json.dumps(request))
+    monkeypatch.setattr(service.common, "ensure_can_mutate", lambda *args, **kwargs: pytest.fail("read required mutation capability"))
+
+    class ProviderClient(Client):
+        last_etag = None
+
+        def request(self, method, path, body=None, **options):
+            self.calls.append((method, path, body, options))
+            result = {
+                "provider_contacted": True,
+                "native_qualified": False,
+                "execution_role_ref": {**connection, "record_type": "role", "record_id": request["execution_role_arn"], "record_revision": "a" * 64},
+                "source_store_ref": {
+                    **connection,
+                    "record_type": "artifact_store",
+                    "record_id": request["source_bucket"],
+                    "record_revision": "b" * 64,
+                },
+            }
+            if mismatch:
+                result["source_store_ref"][mismatch] = "foreign"
+            return result
+
+    client = ProviderClient()
+    if mismatch:
+        with pytest.raises(service.common.CliError, match="mismatched Product provider selection"):
+            call(client, "config", "select-provider", "--input", str(source))
+    else:
+        result = call(client, "config", "select-provider", "--input", str(source))
+        assert result["detail"]["native_qualified"] is False
+    assert client.calls == [("POST", BASE + "/configuration/provider-selection", request, {"extra_headers": {}})]
+
+
+def test_select_provider_is_exclusive_to_well_architected(tmp_path):
+    source = tmp_path / "provider.json"
+    source.write_text("{}")
+    args = service.parser().parse_args(
+        ["config", "select-provider", "--input", str(source), "--product", "p", "--project", "j", "--service", "security"]
+    )
+    client = Client()
+    with pytest.raises(service.common.CliError, match="requires --service well_architected"):
+        service.execute(args, client)
+    assert not client.calls

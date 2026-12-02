@@ -81,8 +81,10 @@ from .models import (
     OrchestrationNode,
     OrchestrationWorkClaim,
 )
+from .repository_connection import node_provider_scope
 from .stage_attempts import stage_attempts
 from .state import NodeState
+from .supervisor_budget import settled_cost as supervisor_settled_cost
 
 logger = logging.getLogger(__name__)
 
@@ -502,6 +504,7 @@ async def _observed_spend(
         # These are overlapping flow-wide readings, not additive charges. Never
         # lower the SQL observation or discard failed-call bounds in the meter.
         total = max(total, meter.total_usd)
+    total += await supervisor_settled_cost(session, org_id=org_id, flow_slug=flow_slug)
     return SpendObservation(total_usd=total, settled_node_ids=frozenset(settled), unexecuted_eval_ids=frozenset(unexecuted_evals))
 
 
@@ -588,6 +591,8 @@ async def resolve_authorization_context(
             and await session.scalar(
                 select(OrchestrationWorkClaim.id).where(
                     OrchestrationWorkClaim.org_id == node.org_id,
+                    OrchestrationWorkClaim.provider == node_provider_scope(node)[0],
+                    OrchestrationWorkClaim.provider_instance == node_provider_scope(node)[1],
                     OrchestrationWorkClaim.provider_repository_id == provider_repository_id,
                     OrchestrationWorkClaim.issue_number == issue,
                     OrchestrationWorkClaim.owner_kind == "engine_flow",
@@ -830,6 +835,23 @@ async def authorize_node_dispatch(
             node_id=settled_node_id,
         )
 
+    from .flow_meter import prepare_flow_meter, reconcile_flow_meter
+
+    # Establish the protected meter before trying to hold the run ceiling. A
+    # first run may exceed the flow cap; its refusal must still leave trustworthy
+    # accounting for a subsequent human financial-increase preview. This is after
+    # policy authorization, and the durable initialization claim never permits a
+    # lost meter or previously executed flow to restart at zero.
+    # Reconcile missed settlement before checking the retained meter (#7451).
+    await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
+    if not await prepare_flow_meter(
+        org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes, unexecuted_eval_ids=spend.unexecuted_eval_ids
+    ):
+        await release_flow_admission(
+            org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, settled_usd=context.observed_spend_usd or Decimal(0), node_id=node.id
+        )
+        return Decision.block(DenyReason.BUDGET_UNAVAILABLE, "shared model allowance is unavailable; existing usage must be reconciled")
+
     reservation = await reserve_flow_admission(
         org_id=node.org_id,
         flow_id=node.flow_id,
@@ -849,20 +871,6 @@ async def authorize_node_dispatch(
             DenyReason.SPEND_LIMIT_EXCEEDED,
             f"flow allowance of ${inputs.policy.limits.max_spend_usd} is exhausted once in-flight admissions are counted",
         )
-
-    from .flow_meter import prepare_flow_meter, reconcile_flow_meter
-
-    # Repair missed settlement first: a receipt that never reached Redis, or a
-    # request whose strict marker expired with no receipt, must not refuse every
-    # story of the flow as "allowance unavailable" (#7451).
-    await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
-    if not await prepare_flow_meter(
-        org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes, unexecuted_eval_ids=spend.unexecuted_eval_ids
-    ):
-        await release_flow_admission(
-            org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, settled_usd=context.observed_spend_usd or Decimal(0), node_id=node.id
-        )
-        return Decision.block(DenyReason.BUDGET_UNAVAILABLE, "shared model allowance is unavailable; existing usage must be reconciled")
 
     return decision
 

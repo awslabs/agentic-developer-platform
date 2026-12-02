@@ -70,6 +70,9 @@ def source(tmp_path, monkeypatch):
     def event(key, value):
         raw = json.dumps(value)
         item = {
+            "timestamp": int(
+                datetime.fromisoformat(value["stageTimestamp"]).timestamp() * 1000
+            ),
             "eventId": key,
             "logStreamName": "kube-apiserver-audit-fixture",
             "message": raw,
@@ -265,8 +268,13 @@ def source(tmp_path, monkeypatch):
 
     def pages(**kwargs):
         queries.append(kwargs)
-        yield {"events": events[:100]}
-        yield {"events": events[100:]}
+        selected = [
+            event
+            for event in events
+            if kwargs["startTime"] <= event["timestamp"] <= kwargs["endTime"]
+        ]
+        yield {"events": selected[:100]}
+        yield {"events": selected[100:]}
 
     session = SimpleNamespace(
         client=lambda *a, **k: SimpleNamespace(

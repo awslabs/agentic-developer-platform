@@ -24,7 +24,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from sqlalchemy import String, and_, func, literal_column, or_, select, tuple_
+from sqlalchemy import String, and_, false, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
@@ -43,8 +43,21 @@ router = APIRouter(prefix="/v1/me/conversations", tags=["conversations"])
 NO_CACHE = {"Cache-Control": "no-store"}
 UNTRACKED_PREFIX = "untracked:"
 CHAT_LOG_MAX_BYTES = 1024 * 1024
-#: Without `since`, the list looks this far back; older conversations are reachable with an explicit `since`.
-DEFAULT_WINDOW_DAYS = 30
+#: Without `since`, the list looks this far back; older conversations are reachable with an
+#: explicit `since` or the `before` cursor.
+#:
+#: Seven days, not thirty (#10200). The gateway half of this page groups every usage row in
+#: the window into conversations, so the window IS the scan. Measured on the owner's data
+#: 2026-11-18, same query, same page size, only the window changed:
+#:
+#:     30 days  81.5 s      14 days  5.2 s      7 days  0.2 s      3 days  0.1 s
+#:
+#: Thirty days read 258,233 rows off disk (129,736 blocks, 2,800 cache hits) to return ten,
+#: and swung between 9 s and 89 s with cache state, so the page never loaded before the
+#: browser gave up. Nothing is unreachable: the `before` cursor still pages backwards, and
+#: the backup half -- the Dev Box Claude Code, Codex and Kiro Crew sessions -- is indexed and
+#: unaffected by this window, answering in 0.3 s regardless of age.
+DEFAULT_WINDOW_DAYS = 7
 TURN_TEXT_CHARS = 20_000
 SOURCE_GATEWAY, SOURCE_BACKUP = "gateway", "backup"
 #: Backup index source → harness name the proxy records, and back.
@@ -64,6 +77,55 @@ def conversation_key():
     ("must appear in the GROUP BY clause", dev 2026-10-27). Callers also reuse one instance per query.
     """
     return func.coalesce(UsageLog.conversation_id, literal_column(f"'{UNTRACKED_PREFIX}'") + func.cast(func.date(UsageLog.timestamp), String))
+
+
+def page_predicate(rows):
+    """Match the page's conversations on indexed columns, grouped per harness (#10200).
+
+    The follow-up model and title queries used to match
+    ``tuple_(harness, conversation_key())``, and ``conversation_key()`` is an EXPRESSION
+    (``coalesce(conversation_id, 'untracked:' || date(timestamp))``). Postgres cannot index
+    that, so it read every candidate block and applied the key as a filter afterwards.
+    Measured on the owner's data 2026-11-18: 43.7 s to return 13 rows, with 132,361 blocks
+    read and 39 cache hits -- 78 s of I/O across the two follow-ups.
+
+    Each harness now contributes ONE ``conversation_id IN (...)``, which
+    ``ix_usage_conversation (org_id, conversation_id, timestamp)`` serves, and each untracked
+    bucket a half-open day range, which the ``(user_id, timestamp)`` indexes serve. The day
+    is computed here rather than compared as ``date(timestamp)`` for the same reason: a
+    function on the column cannot use an index.
+
+    One clause PER CONVERSATION was tried first and is much worse -- 46.6 s against 1.98 s
+    at a page of 50 -- because fifty OR'd branches become fifty bitmap scans. Group by
+    harness, do not fan out per row.
+    """
+    tracked: dict[str, set[str]] = {}
+    untracked: dict[str, set[str]] = {}
+    for row in rows:
+        harness, key = row["harness"], str(row["key"])
+        if key.startswith(UNTRACKED_PREFIX):
+            untracked.setdefault(harness, set()).add(key[len(UNTRACKED_PREFIX) :])
+        else:
+            tracked.setdefault(harness, set()).add(key)
+    clauses = [and_(UsageLog.harness == harness, UsageLog.conversation_id.in_(sorted(ids))) for harness, ids in sorted(tracked.items())]
+    for harness, days in sorted(untracked.items()):
+        for day in sorted(days):
+            try:
+                start = datetime.fromisoformat(day).replace(tzinfo=UTC)
+            except ValueError:
+                # An unparseable key must not widen the match to every untracked row.
+                continue
+            clauses.append(
+                and_(
+                    UsageLog.harness == harness,
+                    UsageLog.conversation_id.is_(None),
+                    UsageLog.timestamp >= start,
+                    UsageLog.timestamp < start + timedelta(days=1),
+                )
+            )
+    # No clause means no page rows; `false()` keeps the follow-ups empty rather than
+    # unbounded, which is what an empty membership test used to do.
+    return or_(*clauses) if clauses else false()
 
 
 async def crew_owner(db: AsyncSession, context: TokenContext) -> CrewOwner | None:
@@ -209,12 +271,21 @@ async def list_conversations(
     harness: Annotated[str | None, Query()] = None,
     origin: Annotated[str | None, Query()] = None,
     since: Annotated[datetime | None, Query(description="Ignore conversations whose last activity is before this instant")] = None,
+    source: Annotated[str | None, Query(description="`backup` for the Dev Box session index, `gateway` for proxy-derived rows")] = None,
 ) -> JSONResponse:
-    if not _valid_harness(harness) or origin not in (None, ORIGIN_DEV_BOX, ORIGIN_DIRECT):
+    if not _valid_harness(harness) or origin not in (None, ORIGIN_DEV_BOX, ORIGIN_DIRECT) or source not in (None, SOURCE_BACKUP, SOURCE_GATEWAY):
         raise HTTPException(400, detail={"error": "invalid_filter"})
     owner = await crew_owner(db, context)
     identities = {context.user_id} | ({owner.user_id} if owner else set())
-    backups = await backup_conversations(owner, limit=limit, before=before, harness=harness, origin=origin)
+    # `source=backup` is the Dev Box session list: Claude Code, Codex and Kiro Crew as those
+    # tools themselves recorded them, with the titles they assigned and no time window, so
+    # the whole captured history is pageable. The gateway half is proxy-derived and titles a
+    # conversation with its first message, which for Codex is the AGENTS.md preamble -- 43 of
+    # the owner's 50 rows shared one title (#10205).
+    backups = [] if source == SOURCE_GATEWAY else await backup_conversations(owner, limit=limit, before=before, harness=harness, origin=origin)
+    if source == SOURCE_BACKUP:
+        conversations, next_before = merge_pages([], backups, limit)
+        return JSONResponse({"conversations": conversations, "next_before": next_before}, headers=NO_CACHE)
     key_expr = conversation_key()
     key = key_expr.label("key")
     last = func.max(UsageLog.timestamp).label("last_activity_at")
@@ -246,10 +317,10 @@ async def list_conversations(
     if not rows:
         conversations, next_before = merge_pages([], backups, limit)
         return JSONResponse({"conversations": conversations, "next_before": next_before}, headers=NO_CACHE)
-    keys = [(row["harness"], row["key"]) for row in rows]
     page_key = conversation_key()
-    # Bound both follow-up queries to the page's own time span so the same index serves them.
-    in_page = (tuple_(UsageLog.harness, page_key).in_(keys), UsageLog.timestamp >= min(row["started_at"] for row in rows))
+    # Indexed columns, plus the page's own span so the owner filter keeps its
+    # (user_id, timestamp) index. The span is now a week at most, not thirty days.
+    in_page = (page_predicate(rows), UsageLog.timestamp >= min(row["started_at"] for row in rows))
     models = (
         await db.execute(
             select(UsageLog.harness, page_key.label("key"), UsageLog.model, func.count().label("n"))

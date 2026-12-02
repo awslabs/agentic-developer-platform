@@ -157,9 +157,16 @@ adp bedrock status
 adp admin bedrock status --user developer@example.com --json
 ```
 
-Status reports the effective account and winning routing level. It does not
-invoke a model or validate the account charged for an earlier request. Routing
-changes may take about a minute to reach caches.
+Status reports the winning routing level and the account when reported. A
+platform-default result can show no account number; this alone does not mean
+model access is unavailable. Status does not invoke a model or validate the
+account charged for an earlier request. Send a prompt with your configured
+Claude Code or Codex tool to verify model access. Routing changes may take about
+a minute to reach caches.
+
+`adp admin setup` checks for an explicit organization routing rule. Without one,
+its Bedrock step stays pending even when model calls can use the platform
+default. An explicit destination is not required for platform-default calls.
 
 If setup is interrupted, rerun the same command or resume the same directory.
 Existing pending destinations and stacks are reused. The CLI does not replace

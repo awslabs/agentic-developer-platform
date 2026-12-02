@@ -253,13 +253,15 @@ export interface DeliveryProgress {
   review_state?: string | null;
 }
 
-export interface PlanningIssueReference {
-  provider: 'github';
+export type RepositoryConnection =
+  | { provider: 'github'; installation_id: number }
+  | { provider: 'gitlab'; instance: string; project_id: number };
+
+export type PlanningIssueReference = RepositoryConnection & {
   repository_id: number;
   repository: string;
-  installation_id: number;
   issue_number: number;
-}
+};
 
 export interface PlanningEpicReference {
   scope: 'epic';
@@ -283,6 +285,31 @@ export interface StoryRunInsight {
   board_access: 'available' | 'not_recorded' | 'restricted';
   task_board: { generation: number; sequence: number; observed_at: string; text: string } | null;
   failure: { code: string; detail: string; responsible: string; next_action: string; exit_code: number | null; report_available: boolean; report_text?: string | null; reported_blocker?: string | null; suggested_fix?: string | null } | null;
+}
+
+/** #9691: one thing a person can do about a node that stopped moving; computed server-side. */
+export interface UnblockPrecondition {
+  code: string;
+  met: boolean | null;
+  detail: string;
+}
+export interface UnblockApi {
+  method: 'GET' | 'POST';
+  path: string;
+  body_fields: string[];
+  preview_path?: string | null;
+}
+export interface UnblockOption {
+  code: string;
+  title: string;
+  why: string;
+  effect: string;
+  actor: 'owner' | 'platform_admin' | 'engine';
+  applicable: boolean;
+  preconditions: UnblockPrecondition[];
+  cli?: string | null;
+  api?: UnblockApi | null;
+  ui?: string | null;
 }
 
 export interface GraphNode {
@@ -316,7 +343,7 @@ export interface GraphNode {
   issue_ref: string | null;
   repository_identity?: string | null;
   provider_repository_id?: number | null;
-  repository_connection?: { provider: 'github'; installation_id: number } | null;
+  repository_connection?: RepositoryConnection | null;
   repository_status?: 'verified' | 'unbound' | 'denied' | 'stale' | null;
   issue_publication_status?: 'issue_pending' | 'issue_created' | 'issue_created_link_pending' | 'linked' | 'unconfirmed' | null;
   readiness_hold?: string | null;
@@ -329,6 +356,8 @@ export interface GraphNode {
   issue_url?: string | null;
   result_summary?: string | null;
   bound_pull_request?: {
+    provider?: 'github' | 'gitlab';
+    provider_instance?: string;
     repo: string;
     pr_number: number;
     url: string;
@@ -337,6 +366,11 @@ export interface GraphNode {
     state: 'active' | 'superseded';
   } | null;
   binding_hold?: string | null;
+  unblock_options?: UnblockOption[];
+  /** #9691: the options this node carries under each live-worker budget wait, keyed by the wait's blocker code. */
+  unblock_options_when_waiting?: Record<string, UnblockOption[]>;
+  /** #9694: what each review/repair attempt did, from the engine's own evidence rows. */
+  review_history?: ReviewHistory | null;
   delivery_progress?: DeliveryProgress | null;
   run_insight?: StoryRunInsight | null;
   configuration_problem?: string | null;
@@ -531,6 +565,30 @@ export interface FlowGraph {
   execution_policy?: PolicySummary | null;
 }
 
+export interface ReviewAttempt {
+  sequence: number;
+  action: string;
+  head_sha: string | null;
+  run_id: string;
+  dispatched_at: string | null;
+  asked_to_fix: string[];
+  verdict: string | null;
+  reviewed_head_sha: string | null;
+  complete_review: boolean;
+  failing_checks: string[];
+  findings: string[];
+  run_status: string | null;
+  outcome: string;
+}
+
+/** #9694: the review cycle narrated from the engine's own rows; `summary` is the one-paragraph cause. */
+export interface ReviewHistory {
+  pull_request: string | null;
+  attempts: ReviewAttempt[];
+  summary: string;
+  truncated: boolean;
+}
+
 export interface FlowActivityItem {
   node_id: string;
   attempt: number;
@@ -538,6 +596,7 @@ export interface FlowActivityItem {
   availability: 'available' | 'unavailable' | 'not_started';
   execution_history: StoryExecution | null;
   run_insight?: StoryRunInsight | null;
+  review_history?: ReviewHistory | null;
 }
 
 export interface FlowActivity {
@@ -700,6 +759,9 @@ export interface DesignHistory {
 
 /** One flow as the list page reads it: identity plus everything derived. */
 export interface FlowSummary {
+  /** Providers of current story execution repositories, independent of the planning epic. */
+  source_control_providers?: ('github' | 'gitlab')[];
+  has_unassigned_repositories?: boolean;
   product_id?: string | null;
   project_id?: string | null;
   archived_at?: string | null;

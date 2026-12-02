@@ -29,8 +29,8 @@ def aws(arguments):
 
 def read_parameters(source, environment, call=aws):
     groups = {"plain": set(), "decrypted": set()}
-    for getter, raw in re.findall(r'(get_ssm|get_authority_ssm) "([^"]+)"', source):
-        name = raw.replace("${ENVIRONMENT}", environment)
+    for getter, raw in re.findall(r'(get_ssm|get_authority_ssm|"\$settings_reader") "([^"]+)"', source):
+        name = raw.replace("${ENVIRONMENT}", environment).replace("${settings_environment}", environment)
         if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", name):
             raise ValueError("Unsupported parameter name in render step")
         groups["decrypted" if getter == "get_authority_ssm" else "plain"].add(name)
@@ -87,7 +87,9 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("environment")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--include-source", type=Path, action="append", default=[], help="Explicit sourced helpers used by this render step")
     args = parser.parse_args()
-    values = read_parameters(args.source.read_text(), args.environment)
+    source = "\n".join(path.read_text() for path in [args.source, *args.include_source])
+    values = read_parameters(source, args.environment)
     with os.fdopen(os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as output:
         output.write(shell_values(values))

@@ -117,7 +117,7 @@ async def test_staged_snapshot_header_requires_exact_original_evidence(output, k
         graph = header(await retained(c, source, stored))
         graph[key] = "f" * 64 if isinstance(graph[key], str) else graph[key] + 1
         with pytest.raises(OperationRefused):
-            await select(c, source, graph)
+            await select(c, source, graph, operation_connection=c)
         forged = teardown_request(
             decode_payload(source["request_payload"]),
             org_id=source["org_id"],
@@ -127,7 +127,7 @@ async def test_staged_snapshot_header_requires_exact_original_evidence(output, k
             cleanup_graph=graph,
         )
         with pytest.raises(OperationRefused):
-            await validate(c, source, forged)
+            await validate(c, source, forged, operation_connection=c)
 
 
 async def test_staged_teardown_completes_original_paid_allocation(output):
@@ -222,8 +222,15 @@ async def test_paid_stage_recovery_only_continues_confirmed_original_effects(
     )
 
     @asynccontextmanager
-    async def provider_for(*_):
-        yield worker.finalizer.provider
+    async def provider_for(request, claim):
+        with monkeypatch.context() as current:
+            current.setattr(
+                worker.finalizer.provider,
+                "node_observation_authorize",
+                lambda: routes.claim_context(request, claim),
+                raising=False,
+            )
+            yield worker.finalizer.provider
 
     monkeypatch.setattr(routes, "observation_provider", provider_for)
     original_role = await worker.registry.authority.delivery_role(worker.operation)

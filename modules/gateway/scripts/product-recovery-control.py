@@ -31,7 +31,8 @@ def execute(binding, phase, *, identity, run=None):
     }
     if (
         phase not in ("quiesce", "baseline", "candidate")
-        or set(binding) != expected
+        or set(binding) not in (expected, expected | {"product_onboarding_enabled"})
+        or binding.get("product_onboarding_enabled", "false") not in ("true", "false")
         or not re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", binding["run_id"])
         or not all(source.fullmatch(binding[field]) for field in ("source_revision", "workflow_revision", "baseline_source_revision"))
         or not all(digest.fullmatch(binding[field]) for field in ("candidate_image_digest", "baseline_image_digest"))
@@ -69,12 +70,16 @@ def execute(binding, phase, *, identity, run=None):
         raise ValueError("Protected Product switch differs from the reviewed Gateway repository")
     candidate_image = repository + "@" + binding["candidate_image_digest"]
     baseline_image = repository + "@" + binding["baseline_image_digest"]
+    onboarding_enabled = binding.get("product_onboarding_enabled", "false") == "true"
     if phase == "quiesce":
-        receipt = recovery.switch_compatible(namespace, candidate_image, candidate_image, restore=False, quiesce=True, run=run)
+        receipt = recovery.switch_compatible(namespace, candidate_image, candidate_image, restore=False, quiesce=True,
+                                             onboarding_enabled=onboarding_enabled, run=run)
     elif phase == "baseline":
-        receipt = recovery.switch_compatible(namespace, candidate_image, baseline_image, restore=False, run=run)
+        receipt = recovery.switch_compatible(namespace, candidate_image, baseline_image, restore=False,
+                                             onboarding_enabled=onboarding_enabled, run=run)
     else:
-        receipt = recovery.switch_compatible(namespace, baseline_image, candidate_image, restore=True, run=run)
+        receipt = recovery.switch_compatible(namespace, baseline_image, candidate_image, restore=True,
+                                             onboarding_enabled=onboarding_enabled, run=run)
     return {
         "phase": phase,
         "run_id": binding["run_id"],

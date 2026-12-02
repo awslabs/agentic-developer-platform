@@ -3,12 +3,40 @@
 import copy
 import hashlib
 import re
+import sys
+from pathlib import Path
 
 import yaml
 
-from .config import LABEL, Refusal, digest, identity, image, require
+from .config import LABEL, MODULE, Refusal, digest, identity, image, require
 
 KEY = "lifecycle_foundations"
+
+
+def select_policy(document, org_id, workspace_id=None):
+    """Resolve the runtime schema from this source checkout in a bare installer."""
+    packages = {
+        "workspace_provisioning": MODULE / "workspace_provisioning",
+        "superplane_contracts": MODULE / "contracts/superplane_contracts",
+    }
+    for name, module in tuple(sys.modules.items()):
+        for package, directory in packages.items():
+            if name == package or name.startswith(package + "."):
+                location = getattr(module, "__file__", None)
+                require(
+                    location
+                    and Path(location).resolve().is_relative_to(directory.resolve()),
+                    "lifecycle validation cannot mix source checkouts or installed package versions",
+                )
+                break
+    paths = list(sys.path)
+    try:
+        sys.path[:0] = [str(MODULE), str(MODULE / "contracts")]
+        from workspace_provisioning.lifecycle_policy import select_policy as select
+
+        return select(document, org_id, workspace_id)
+    finally:
+        sys.path[:] = paths
 
 
 def validate(env):
@@ -30,7 +58,6 @@ def validate(env):
         "Lifecycle policy must contain bounded UTF-8 JSON",
     )
     from .runtime_approval import decode_json
-    from workspace_provisioning.lifecycle_policy import select_policy
 
     document = decode_json(raw.encode())
     require(

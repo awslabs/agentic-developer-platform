@@ -40,6 +40,8 @@ class Product:
         if request.url.path == "/auth/me":
             return httpx.Response(200, json={"user_id": self.actor_id, "org_id": self.scope["tenant_id"],
                                             "account_type": "human"})
+        if request.url.path.endswith("/configuration/check"):
+            return httpx.Response(200, json={"ready": self.configuration_state in {"ready", "needs_input"}})
         if request.method == "POST":
             self.posts.append((request.headers["Idempotency-Key"], json.loads(request.content)))
             assert request.url.path.endswith("/runs")

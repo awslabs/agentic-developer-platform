@@ -72,7 +72,7 @@ export interface ProductProfile {
   peer_availability?: Record<'context' | 'l5', { status: 'unavailable'; reason: 'integration_deferred'; message: string }>;
   project?: { id: string; name: string; owner_user_id: string };
   tenant_id: string;
-  configuration: { financials?: { allocations?: FinancialAllocation[]; initiatives?: RecordReference[]; release_target_date?: string } };
+  configuration: { financials?: { allocations?: FinancialAllocation[]; initiatives?: RecordReference[]; release_target_date?: string }; release_agent_setup?: ReleaseAgentSetup; [key: string]: unknown };
   provenance?: { state: string; method: string; paths: string[]; source_refs: RecordReference[]; observed_at?: string; stale_after?: string }[];
   product: {
     name: string;
@@ -193,6 +193,36 @@ export const updateProject = (productId: string, projectId: string, revision: nu
     body: { name },
   });
 
+export interface ReleaseAgentSetup {
+  target_environment_id: string | null;
+  pipeline_id: string | null;
+  critical_checks: string[];
+  schedule: string | null;
+  timezone: string | null;
+  schedule_enabled: boolean;
+  source_branch: string | null;
+  allow_repair: boolean;
+  max_repair_attempts: number;
+}
+
+export const saveReleaseAgentSetup = (productId: string, projectId: string, revision: number,
+  configuration: ProductProfile['configuration'], setup: ReleaseAgentSetup, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1${productPath(productId, projectId)}/configuration`, {
+    method: 'PATCH',
+    headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+    body: { configuration: { ...configuration, release_agent_setup: setup } },
+  });
+
+export interface ReleaseTaskReceipt { task_id: string; status_url: string; scheduled: boolean }
+
+export const runReleaseAgent = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
+  apiClient.request<ReleaseTaskReceipt>(`/v1${productPath(productId, projectId)}/release-agent/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { expected_revision: revision },
+  });
+
+export const getLatestReleaseTask = (productId: string, projectId: string) =>
+  apiClient.get<{ latest: ReleaseTaskReceipt | null }>(`/v1${productPath(productId, projectId)}/release-agent/latest`);
+
 export const updateProduct = (
   productId: string,
   projectId: string,
@@ -218,11 +248,11 @@ export interface OnboardingSession {
     cursor?: string; binding_ids?: string[]; adapter?: 'native' | 'devlake' }[];
 }
 
-export const startOnboarding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
+export const startOnboarding = (productId: string, projectId: string, revision: number, receipt = productReceipt(), mode?: 'direct' | 'guided') =>
   apiClient.request<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions`, {
     method: 'POST',
     headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
-    body: {},
+    body: mode ? { mode } : {},
   });
 
 export const getOnboarding = (productId: string, projectId: string, sessionId: string) =>
@@ -316,14 +346,14 @@ export interface SourceResource {
   verified_environment?: { account_id: string; regions: string[]; role_ref: string };
 }
 export interface ProductSource {
-  connection_ref: { kind: 'github_installation' | 'credential'; id: string };
+  connection_ref: { kind: 'github_installation' | 'credential' | 'managed_gitlab'; id: string };
   provider: string; label: string; health: string;
   coverage: 'complete' | 'partial' | 'unavailable' | 'denied';
   capabilities: string[]; resources?: SourceResource[]; resource_cursor?: string;
 }
 export interface SourceBinding {
   id: string; project_id: string; status: string;
-  selection?: { kind: string; provider: string; namespace: string; native_id: string; connection_ref?: ProductSource['connection_ref'] };
+  selection?: { kind: string; provider: string; namespace: string; native_id: string; display_name?: string; connection_ref?: ProductSource['connection_ref'] };
 }
 export const listProductSources = (productId: string, projectId: string, cursor?: string) =>
   apiClient.get<{ items: ProductSource[]; next_cursor: string | null }>(
@@ -379,22 +409,77 @@ export interface ProfileResource {
 }
 export interface ProfileEnvironment {
   id: string; name: string; environment_class: 'development' | 'test' | 'staging' | 'production' | 'other';
-  resource_id: string; deployment_target: string;
+  resource_id?: string | null; deployment_target: string;
+}
+export interface ProfileLink {
+  id: string; label: string; provider: 'jira' | 'github' | 'gitlab'; url: string;
+}
+export interface DeliveryPipeline {
+  id: string; name: string; repository_id: string; workflow_id: string;
+  purpose: 'build' | 'test' | 'deployment' | 'promotion'; environment_id: string | null;
+  deployment_environment: string; component_id?: string | null; environment_source_id?: string | null;
+}
+export interface DeliveryComponent { id: string; name: string; repository_ids: string[] }
+export interface EnvironmentSource { id: string; repository_id: string; environment_id: string; native_id: string; name: string; url: string; target_resource_id?: string | null }
+export interface DiscoveredEnvironment { native_id: string; name: string; url: string; suggested_class: ProfileEnvironment['environment_class'] | null; observed_at: string }
+export const discoverRepositoryEnvironments = (productId: string, repositoryId: string, page = 1) =>
+  apiClient.get<{ schema_version: 'repository-environments/1.0'; repository_id: string; provider: 'github' | 'gitlab'; items: DiscoveredEnvironment[]; next_cursor: string | null }>(
+    `/v1/products/${encodeURIComponent(productId)}/profile/repositories/${encodeURIComponent(repositoryId)}/environments?page=${page}`);
+export const pipelineEnvironment = (profile: SharedProductProfile, pipeline: DeliveryPipeline) => pipeline.environment_source_id
+  ? profile.delivery?.environment_sources?.find(source => source.id === pipeline.environment_source_id)?.name ?? '' : pipeline.deployment_environment;
+export interface PromotionStage { environment_id: string; approval_required: boolean }
+export interface ProductDelivery {
+  schema_version: 'product-delivery/1.0'; pipelines: DeliveryPipeline[]; promotion: PromotionStage[];
+  artifact_strategy: 'same_artifact' | 'rebuild'; editable: boolean;
+  components?: DeliveryComponent[]; environment_sources?: EnvironmentSource[];
+}
+export interface DeliveryPatch {
+  pipelines?: Record<string, Omit<DeliveryPipeline, 'id'> | null>;
+  components?: Record<string, Omit<DeliveryComponent, 'id'> | null>;
+  environment_sources?: Record<string, Omit<EnvironmentSource, 'id'> | null>;
+  promotion?: PromotionStage[]; artifact_strategy?: ProductDelivery['artifact_strategy'];
 }
 export interface SharedProductProfile {
   product_id: string; revision: number; base_project_id: string | null; can_edit: boolean;
+  delivery?: ProductDelivery;
   resources: ProfileResource[]; environments: ProfileEnvironment[]; not_applicable: ProfileSection[]; knowledge_count: number | null;
+  backlog_links?: ProfileLink[];
+  plan_links?: ProfileLink[];
+  gitlab_ci?: { environments: { id: string; name: string; authorized: boolean; can_authorize: boolean }[] };
   completion: { completed: number; applicable: number; percentage: number;
     sections: { id: 'details' | ProfileSection; status: 'complete' | 'missing' | 'not_applicable' | 'unavailable' }[] };
 }
 export interface SharedProfilePatch {
+  delivery?: DeliveryPatch;
   repositories?: Record<string, { purpose: 'product_code' | 'reference'; label?: string }>;
   default_repository?: string | null;
   environments?: Record<string, Omit<ProfileEnvironment, 'id'> | null>;
+  backlog_links?: Record<string, Omit<ProfileLink, 'id'> | null>;
+  plan_links?: Record<string, Omit<ProfileLink, 'id'> | null>;
   not_applicable?: ProfileSection[];
+  gitlab_ci?: { environments: string[] };
 }
 export const getSharedProductProfile = (productId: string) =>
   apiClient.get<SharedProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`);
+
+export interface ExternalInsightsFeedSelection {
+  feed: 'github' | 'gitlab' | 'jira'; binding_id: string; binding_generation: number;
+  mode?: 'repository.story_history.v1' | 'pipeline.runs.v1' | 'repository.deployments.v1' | 'backlog.issue_snapshot.v1';
+}
+export type InsightsFeedSelection = ExternalInsightsFeedSelection | { feed: 'adp'; mode: 'adp.delivery' | 'adp.usage' };
+export interface InsightsPolicy {
+  product_id: string; project_id: string; enabled: boolean; revision: number;
+  feeds: InsightsFeedSelection[]; interval_seconds: number;
+  setup_gaps: { binding_id: string; reason: string }[];
+  sources: (ExternalInsightsFeedSelection & { status: string })[];
+}
+const insightsPolicyPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/insights-policy`;
+export const getInsightsPolicy = (productId: string, projectId: string) =>
+  apiClient.get<InsightsPolicy>(insightsPolicyPath(productId, projectId));
+export const putInsightsPolicy = (productId: string, projectId: string, policy: Pick<InsightsPolicy, 'enabled' | 'feeds' | 'interval_seconds'> & { expected_revision: number }) =>
+  apiClient.request<InsightsPolicy>(insightsPolicyPath(productId, projectId), { method: 'PUT', body: policy });
+
 export const updateSharedProductProfile = (productId: string, revision: number, patch: SharedProfilePatch, receipt = productReceipt()) =>
   apiClient.request<ProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`, {
     method: 'PATCH', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: { profile_configuration: patch },

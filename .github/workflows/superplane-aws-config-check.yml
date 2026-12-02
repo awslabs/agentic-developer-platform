@@ -1,0 +1,39 @@
+name: Superplane AWS configuration check
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Existing workflow role whose SSM configuration should be read
+        type: choice
+        options: [superplane-build, superplane-deploy, checks]
+        default: superplane-deploy
+      environment:
+        description: Existing deployment environment
+        default: dev
+        type: string
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    environment: ${{ format('{0}-{1}', inputs.profile == 'superplane-build' && 'adp-build' || inputs.profile == 'superplane-deploy' && 'adp-skypilot-deploy' || 'adp-checks', inputs.environment) }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify real OIDC and SSM read
+        id: config
+        uses: ./.github/actions/aws-workflow-config
+        with:
+          profile: ${{ inputs.profile }}
+          environment: ${{ inputs.environment }}
+      - name: Record configuration receipt
+        env:
+          PARAMETER: ${{ steps.config.outputs.parameter }}
+          VERSION: ${{ steps.config.outputs.version }}
+        run: |
+          printf 'SSM configuration read succeeded: `%s`, version `%s`.\n' "$PARAMETER" "$VERSION" >> "$GITHUB_STEP_SUMMARY"

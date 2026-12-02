@@ -16,6 +16,10 @@ rules:
     resources: [daemonsets]
     resourceNames: [agent-image-prepull]
     verbs: [get, patch]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [persona-model-invocability-probe]
+    verbs: [get, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

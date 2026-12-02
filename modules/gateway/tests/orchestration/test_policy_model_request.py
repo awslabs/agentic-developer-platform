@@ -72,6 +72,7 @@ async def invoke(
     assignment,
     *,
     request_id="call",
+    path="/v1/messages",
     usage_known=True,
     during_upload=None,
     body=None,
@@ -97,7 +98,7 @@ async def invoke(
         "scheme": "https",
         "server": ("gateway.test", 443),
         "query_string": b"",
-        "path": "/v1/messages",
+        "path": path,
         "state": {"token_context": context, "request_id": request_id},
         "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), (b"x-request-id", request_id.encode())],
     }
@@ -545,3 +546,114 @@ async def test_lost_reservation_state_never_reinitializes_the_flow_at_zero(model
     sent, _ = await invoke(model_path, assignment, request_id="after-loss")
     assert sent[0]["status"] == 503
     assert model_path.calls == 1
+
+
+@pytest.mark.parametrize("outcome", ["provider_error", "cancel_stream", "missing_finalizer"])
+async def test_off_mode_retains_project_and_flow_ceiling_until_trusted_receipt(model_path, assignment, session, outcome):
+    from src.budget.enforcement_settings import BudgetEnforcementSetting, read_enforcement
+    from src.budget.project_budget import project_target, reconcile_project_budget
+    from src.budget.settlement import settle_usage
+    from src.products.models import Project
+    from src.products.work_scope import ProjectAttribution
+
+    setting = BudgetEnforcementSetting(scope_key="global", enabled=False, revision=1, updated_by="operator")
+    project = Project(tenant_id=assignment.node.org_id, id="original-project", name="Test Project", owner_user_id=model_path.policy.principal_id)
+    session.add_all([setting, project])
+    await session.commit()
+
+    def token():
+        context = TokenContext(
+            user_id="iam-agent:authority-worker",
+            agent_registry_id="authority-worker",
+            org_id="__platform__",
+            team_id="",
+            department_id="",
+            account_type="service",
+            auth_source="iam",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+        context._project_attribution = ProjectAttribution(
+            tenant_id=project.tenant_id,
+            product_id="product",
+            project_id=project.id,
+            relationship_revision=1,
+        )
+        return context
+
+    context = token()
+    if outcome == "provider_error":
+        with pytest.raises(RuntimeError, match="provider failed"):
+            await invoke(model_path, assignment, context=context, provider_error=RuntimeError("provider failed"))
+    else:
+        sent, _ = await invoke(model_path, assignment, context=context, cancel_stream=outcome == "cancel_stream", reconcile=False)
+        assert sent[0]["status"] == 200
+    store = model_path.service._reservations
+    target = project_target(project.tenant_id, project.id)
+    ceiling = context._policy_quote.maximum_cost_usd
+    rid = model_path.request_ids[0]
+    for scope in [target, context._policy_flow_target]:
+        snapshot = await store.snapshot(scope)
+        assert snapshot.total_usd == ceiling > 0
+        assert await store._client.hexists(scope.key(), "bounded:" + rid)
+        assert not await store._client.hexists(scope.key(), "unbounded:" + rid)
+    assert not (await read_enforcement(session, org_id=assignment.node.org_id, flow_id=assignment.flow.id)).accounting_incomplete
+
+    # Re-enabling limits can use the bounded exposure without operator recovery.
+    setting.enabled = True
+    await session.commit()
+    assert (await invoke(model_path, assignment, context=token(), request_id="after", reconcile=False))[0][0]["status"] == 200
+    second = model_path.quotes[1].total_usd
+    await settle_usage(
+        session,
+        org_id=project.tenant_id,
+        request_id=rid,
+        user_id=model_path.policy.principal_id,
+        cost=Decimal("0.25"),
+        total_tokens=10,
+        entities=[("project", project.id)],
+        reservation_scope_keys=[target.key(), context._policy_flow_target.key()],
+        verified_provider_usage=True,
+    )
+    await session.commit()
+    # Normal recovery is repeatable and replaces only the settled request's hold.
+    for _ in range(2):
+        flow = await flow_meter.reconcile_flow_meter(session, org_id=project.tenant_id, flow_id=assignment.flow.id, policy=model_path.policy)
+        await reconcile_project_budget(session, store, target)
+        assert flow.total_usd == second + Decimal("0.25")
+        assert (await store.snapshot(target)).total_usd == second + Decimal("0.25")
+
+
+@pytest.mark.parametrize("stage", ["quote_request", "revalidate_quote", "confirm"])
+async def test_off_mode_unavailable_quote_keeps_unknown_without_blocking_provider(model_path, assignment, session, monkeypatch, stage):
+    from src.budget.enforcement_settings import BudgetEnforcementSetting
+    from src.orchestration.provider_quotes import Capability, QuoteReason, QuoteRefusal, QuoteRefusedError
+
+    session.add(BudgetEnforcementSetting(scope_key="global", enabled=False, revision=1, updated_by="operator"))
+    await session.commit()
+    refusal = QuoteRefusal(reason=QuoteReason.NO_ADAPTER, capability=Capability.TEXT)
+    if stage == "confirm":
+        monkeypatch.setattr(model_path.service, "_confirm_policy_quote", AsyncMock(return_value=refusal))
+    else:
+        monkeypatch.setattr("src.agentauth.model_identity." + stage, AsyncMock(side_effect=QuoteRefusedError(refusal)))
+    sent, _ = await invoke(model_path, assignment, usage_known=False)
+    assert sent[0]["status"] == 200 and model_path.calls == 1
+    target = meter_target(org_id=assignment.node.org_id, flow_id=assignment.flow.id, policy=model_path.policy)
+    store = model_path.service._reservations
+    assert await store.snapshot(target) is None
+    assert await store._client.hexists(target.key(), "unbounded:" + model_path.request_ids[0])
+
+
+async def test_off_mode_responses_keeps_full_ceiling_even_without_finalizer(model_path, assignment, session, monkeypatch):
+    from src.budget.enforcement_settings import BudgetEnforcementSetting
+    from src.orchestration.responses_quotes import RESPONSES_PATH
+
+    monkeypatch.setenv("BG_RESPONSES_REQUEST_ESTIMATES_ENABLED", "true")
+    session.add(BudgetEnforcementSetting(scope_key="global", enabled=False, revision=1, updated_by="operator"))
+    await session.commit()
+    body = b'{"model":"openai.gpt-6-astra","input":"hello","max_output_tokens":8192}'
+    sent, _ = await invoke(model_path, assignment, path=RESPONSES_PATH, body=body, reconcile=False)
+    assert sent[0]["status"] == 200 and model_path.calls == 1
+    quote = model_path.quotes[0]
+    assert quote.total_usd < quote.maximum_cost_usd / 10
+    target = meter_target(org_id=assignment.node.org_id, flow_id=assignment.flow.id, policy=model_path.policy)
+    assert (await model_path.service._reservations.snapshot(target)).total_usd == quote.maximum_cost_usd

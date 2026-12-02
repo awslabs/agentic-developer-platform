@@ -30,6 +30,13 @@ export default function ClaudeSetup() {
         </p>
       </div>
 
+      <p className="text-sm text-gray-700 dark:text-gray-300">
+        If your organization provides a managed EC2 Dev Box, open{' '}
+        <a href="/settings/dev-box" className="underline">Settings → Dev Box</a>.
+        It comes with Claude Code, Codex and the ADP CLI. Opening it in the browser starts and enrolls the host automatically;
+        the Dev Box page also has instructions for optional SSH access from your laptop.
+      </p>
+
       {/* Approval note (Issue #4146 / #4144): an approved-but-org-less user, or one
           whose CLI session outlived their org assignment, gets a 409 on every
           inference call. Make that self-explanatory rather than a support ticket. */}
@@ -50,6 +57,41 @@ export default function ClaudeSetup() {
       {/* Sections 1-3: connect your machine → per-tool tabs → verify.
           Owns ScriptDownloadList and ConnectCliPanel (Issue #4159). */}
       <SetupInstructions />
+
+      <Card>
+        <CardTitle>GitLab CLI setup (optional)</CardTitle>
+        <div className="mt-2 text-sm space-y-2 text-gray-700 dark:text-gray-300">
+          <p>
+            GitLab needs a verified email for your ADP login and membership of your Product&apos;s team.
+            In your selected organization, open <a href="/products" className="underline">Products</a>,
+            choose your Product and wait for its GitLab home to be ready. Ask your ADP administrator
+            if you need team access.
+          </p>
+          <p>
+            If your deployment provides GitLab, install Git and <code>glab</code> 1.125.0 or newer on your computer
+            before <code>adp login</code>. ADP configures GitLab access automatically. If already signed in,
+            run <code>adp gitlab setup</code>.
+          </p>
+          <p>
+            The managed Dev Box includes Git and glab and configures them when you open its enrolled shell.
+            Use the HTTPS clone URL from your Product&apos;s GitLab home. See the{' '}
+            <a href="https://docs.gitlab.com/editor_extensions/gitlab_cli/" className="underline">GitLab CLI installation documentation</a>.
+          </p>
+          <details>
+            <summary className="cursor-pointer">GitLab asks for a verified email?</summary>
+            <p className="mt-2">
+              Verify your email with your sign-in provider, then sign in to ADP again and retry
+              <code> adp gitlab setup</code>. For GitHub sign-in, your ADP administrator may also need
+              to enable the GitHub App&apos;s Email addresses: Read-only permission.
+            </p>
+          </details>
+          <p>
+            To start agent work, open <strong>Product → Profile → Manage connections → GitLab home</strong>.
+            Check repository readiness and your Agent Models, then use an allowed agent mention shown
+            there in a GitLab issue or comment.
+          </p>
+        </div>
+      </Card>
 
       {/* Troubleshooting */}
       <Card>
@@ -124,13 +166,12 @@ export default function ClaudeSetup() {
               adp login fails — web sign-in not enabled
             </h4>
             <p className="mt-1">
-              This deployment has not provisioned the CLI sign-in backend yet (an administrator
-              needs to apply the gateway infrastructure). Until then, use the headless fallback in
-              the Sign in step:{' '}
+              If you sign in with an email and password, run{' '}
               <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono">
-                adp import
+                adp login --method password
               </code>{' '}
-              with a revealed refresh token.
+              in your terminal. If the deployment reports that native CLI login is unavailable,
+              an administrator needs to apply the gateway infrastructure.
             </p>
           </div>
           <div>

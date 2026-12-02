@@ -331,9 +331,11 @@ async def client(engine, seed_data):
     # PMM-03 tests exercise the real resolver and override this seam when they
     # need to prove route propagation.
     managed_policy = AsyncMock(return_value=([], None))
-    with patch(
-        "src.admin.persona_models.catalogue_routes.resolve_managed_service_restriction_policy",
-        managed_policy,
+    with (
+        patch("src.admin.persona_models.catalogue_routes.resolve_managed_service_restriction_policy", managed_policy),
+        # Preference reset resolves active policy through the shared service,
+        # not the route alias. Keep that path on the same local registry fixture.
+        patch("src.admin.persona_models.registry_policy.resolve_managed_service_restriction_policy", managed_policy),
     ):
         async with AsyncClient(transport=transport, base_url="http://test") as c:
             c._app = app  # type: ignore[attr-defined]

@@ -51,8 +51,8 @@ export const IMPLEMENTED_CAPABILITIES = ['input', 'cancel'] as const;
 
 export type Capability = (typeof IMPLEMENTED_CAPABILITIES)[number];
 
-/** The four authored stages of an investigation (design section 3). */
-export type Stage = 'evidence_inventory' | 'analysis' | 'clarification' | 'synthesis';
+/** Shared authored investigation stages and reported developer tool activity. */
+export type Stage = 'evidence_inventory' | 'analysis' | 'clarification' | 'synthesis' | 'implementation' | 'validation' | 'publication';
 
 /** Model operation outcome as reported by the host. */
 export type OperationStatus = 'pending' | 'confirmed' | 'unknown' | 'rejected';
@@ -173,7 +173,15 @@ export interface CancelFrame {
   reason?: string;
 }
 
-export type HostFrame = ArtifactChunkFrame | WireStartFrame | TurnFrame | ModelResultFrame | ReportAckFrame | CancelFrame;
+export interface SetupToolResultFrame {
+  protocol_version: 1; type: 'tool.result'; request_id: string; task_id: string; tool: 'l5_setup.inspect' | 'l5_setup.execute';
+  operation_status: OperationStatus; result: { evidence?: Array<{ id: string; kind: string; value: unknown }> };
+  artifact?: { artifact_id: string; content_type: string; content_sha256: string; byte_length: number }; error_code?: string;
+}
+export interface SetupToolRequestFrame {
+  protocol_version: 1; type: 'tool.request'; request_id: string; task_id: string; tool: 'l5_setup.inspect' | 'l5_setup.execute'; payload: Record<string, unknown>;
+}
+export type HostFrame = ArtifactChunkFrame | WireStartFrame | TurnFrame | ModelResultFrame | ReportAckFrame | CancelFrame | SetupToolResultFrame;
 
 export interface ReadyFrame {
   protocol_version: 1;
@@ -244,6 +252,7 @@ export type ChildFrame =
   | ReadyFrame
   | ProgressFrame
   | ModelRequestFrame
+  | SetupToolRequestFrame
   | InputRequiredFrame
   | ResultFrame
   | CancelledFrame
@@ -334,6 +343,8 @@ const FORBIDDEN = {
  * if someone adds a new one to the schema and not to {@link FORBIDDEN}.
  */
 const FRAME_KEYS: Record<string, readonly string[]> = {
+  'tool.request': ['protocol_version', 'type', 'request_id', 'task_id', 'tool', 'payload'],
+  'tool.result': ['protocol_version', 'type', 'request_id', 'task_id', 'tool', 'operation_status', 'result', 'artifact', 'error_code'],
   'artifact.chunk': ['protocol_version', 'type', 'request_id', 'task_id', 'artifact_id', 'content_type', 'content_sha256', 'sequence', 'total_bytes', 'data_base64', 'last'],
   start: [
     'protocol_version',
@@ -513,8 +524,8 @@ function requireEnvelope(
  * a returned error object invites a caller to carry on with a partially trusted
  * frame. The contract is explicit that invalid protocol fails the run.
  */
-export function parseHostFrame(line: string, maxTurns: 8 | 32 | 1000 = 1000): HostFrame {
-  if (maxTurns !== 8 && maxTurns !== 32 && maxTurns !== 1000) throw new ProtocolViolation("Unsupported Task turn profile");
+export function parseHostFrame(line: string, maxTurns: 8 | 32 | 100 | 1000 = 1000): HostFrame {
+  if (maxTurns !== 8 && maxTurns !== 32 && maxTurns !== 100 && maxTurns !== 1000) throw new ProtocolViolation("Unsupported Task turn profile");
   const bytes = Buffer.byteLength(line, 'utf8');
   if (bytes > MAX_FRAME_BYTES) {
     throw new ProtocolViolation(`host frame of ${bytes} bytes exceeds the ${MAX_FRAME_BYTES}-byte bound`);
@@ -536,6 +547,17 @@ export function parseHostFrame(line: string, maxTurns: 8 | 32 | 1000 = 1000): Ho
   }
 
   switch (type) {
+    case 'tool.result':
+      requireEnvelope(parsed, type);
+      if (!['l5_setup.inspect', 'l5_setup.execute'].includes(String(parsed.tool)) || !['pending', 'confirmed', 'unknown', 'rejected'].includes(String(parsed.operation_status))
+        || !isPlainObject(parsed.result)) throw new ProtocolViolation('Invalid setup tool result');
+      if (parsed.operation_status === 'confirmed' && (!isPlainObject(parsed.artifact)
+        || !ARTIFACT_ID.test(String(parsed.artifact.artifact_id)) || parsed.artifact.content_type !== 'application/json'
+        || !/^[a-f0-9]{64}$/.test(String(parsed.artifact.content_sha256))
+        || !Number.isInteger(parsed.artifact.byte_length) || Number(parsed.artifact.byte_length) < 1 || Number(parsed.artifact.byte_length) > 32768)) {
+        throw new ProtocolViolation('Setup tool result lacks its durable artifact');
+      }
+      return parsed as unknown as SetupToolResultFrame;
     case 'artifact.chunk':
       return parseArtifactChunkFrame(parsed);
     case 'start':
@@ -874,6 +896,10 @@ export function assertChildFrame(frame: ChildFrame): void {
   requireEnvelope(record, frame.type, forbidden);
 
   switch (frame.type) {
+    case 'tool.request':
+      requireEnvelope(frame as unknown as Record<string, unknown>, frame.type);
+      if (!['l5_setup.inspect', 'l5_setup.execute'].includes(String(frame.tool)) || !isPlainObject(frame.payload)) throw new ProtocolViolation('Invalid setup inspection request');
+      break;
     case 'ready': {
       if (
         !Array.isArray(frame.capabilities) ||
@@ -888,7 +914,7 @@ export function assertChildFrame(frame: ChildFrame): void {
       requireString(record, 'report_id', 'progress frame', { pattern: UUID4 });
       requireString(record, 'message', 'progress frame', { max: 4000 });
       if (frame.stage !== undefined) {
-        const stages: readonly string[] = ['evidence_inventory', 'analysis', 'clarification', 'synthesis'];
+        const stages: readonly string[] = ['evidence_inventory', 'analysis', 'clarification', 'synthesis', 'implementation', 'validation', 'publication'];
         if (!stages.includes(frame.stage)) {
           throw new ProtocolViolation('progress frame stage is not a contract stage');
         }

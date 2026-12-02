@@ -25,6 +25,7 @@ from app.models.cloud_account import CloudAccount
 from app.models.cluster import Cluster
 from app.models.organization import Organization
 from app.models.workspace import Workspace
+from app.services.external_ownership import is_external_cluster
 from app.services.provisioning import (
     ProvisioningRefused,
     ProvisioningUnavailable,
@@ -77,7 +78,10 @@ def profiles_for(path, org_id, workspace_id):
             raise ProvisioningRefused(
                 "no controller profiles are authorized for this organization"
             )
-        if set(tenant) != {"adp_org_id", "workspaces"}:
+        if set(tenant) not in (
+            {"adp_org_id", "workspaces"},
+            {"adp_org_id", "workspaces", "registered_profiles"},
+        ):
             raise ValueError("unsupported organization policy")
         profiles = tenant["workspaces"].get(str(workspace_id), {})
         if not isinstance(profiles, dict) or len(profiles) > 128:
@@ -100,6 +104,186 @@ def profile_for(path, org_id, workspace_id, profile_id):
     return adp_org_id, profiles[profile_id]
 
 
+async def registered_catalog(request, db, org_id, workspace_id, *, workload_kind):
+    """List canonical installed choices; admission still requires preview/approval.
+
+    No provider probes, credential delivery, operations or reservations occur here.
+    ``can_submit`` means an authorized admission path is enabled, not that GPU
+    capacity is available or that a particular request has been approved.
+    """
+    import uuid
+
+    from superplane_executor.deployment_plan import MODEL_FIELDS
+
+    from app.config import settings
+    from app.services.deployment_operations import composition
+    from app.services.registered_dispatch import (
+        registered_destination,
+        validate_registration_profile,
+    )
+    from app.services.registered_profiles import (
+        installed_profile,
+        probe_registered_profiles,
+    )
+
+    result = {
+        "workspace_id": str(workspace_id),
+        "profiles": [],
+        "can_submit": False,
+        "can_review_teardown": False,
+        "can_cancel": False,
+        "can_observe": False,
+        "can_read_accounting": False,
+        "can_read_results": False,
+        "capacity_verified": False,
+    }
+    try:
+        authority = GrantBackedAuthority(async_session_factory)
+        reader = await authority.resolve(
+            org_id=str(org_id),
+            workspace_id=str(workspace_id),
+            permission="workspace:read",
+        )
+        principal = await authority.resolve(
+            org_id=str(org_id),
+            workspace_id=str(workspace_id),
+            permission="workspace:provision",
+        )
+        if (
+            reader is None
+            or principal is None
+            or "workspace:spend" not in principal.permissions
+        ):
+            return {**result, "reason": "not-permitted"}
+        row, receipt = await registered_destination(db, org_id, workspace_id)
+        path = settings.superplane_controller_profiles_file
+        # Empty required_checks is deliberately configuration-only discovery.
+        # Live registration/runtime proof must never be inferred from this list.
+        candidates = probe_registered_profiles(
+            path,
+            org_id,
+            row[3].adp_org_id,
+            receipt,
+            {},
+            required_checks=(),
+        )
+        if not candidates["available"]:
+            return {**result, "reason": "unavailable"}
+        owner = composition(request)
+        direct = settings.superplane_direct_execution_enabled is True
+        managed = (
+            settings.superplane_operation_dispatch_enabled is True
+            and owner.dispatcher is not None
+            and await owner.dispatcher.ready(str(org_id))
+        )
+        for profile_id in candidates["profiles"]:
+            try:
+                profile = installed_profile(
+                    path, org_id, row[3].adp_org_id, profile_id, receipt
+                )
+                plan = profile["plan"]
+                if plan["workload"]["kind"] != workload_kind:
+                    continue
+                validate_registration_profile(
+                    org_id, str(uuid.uuid4()), receipt, profile_id, profile
+                )
+                modes = []
+                bootstrap = plan.get("bootstrap_mode")
+                if direct and bootstrap in {"skypilot-native", "skypilot-hybrid"}:
+                    modes.append("issue-agent")
+                if (
+                    managed
+                    and bootstrap != "skypilot-hybrid"
+                    and plan["provider"] != "nebius"
+                ):
+                    modes.append("managed")
+                regions = (
+                    []
+                    if "aws_native_placement" in plan
+                    else plan.get("regions", [plan.get("region")])
+                )
+                result["profiles"].append(
+                    {
+                        "profile_id": profile_id,
+                        "provider": plan["provider"],
+                        **(
+                            {"placement": "native-aws-v1"}
+                            if "aws_native_placement" in plan
+                            else {}
+                        ),
+                        "spot": plan["spot"],
+                        "regions": [
+                            item["region"] if isinstance(item, dict) else item
+                            for item in regions
+                        ],
+                        "node_count": plan["node_count"],
+                        **(
+                            {
+                                "request_configurable": True,
+                                "serving_runtime": plan["serving_runtime"],
+                                "max_node_count": plan["node_count"],
+                            }
+                            if "serving_runtime" in plan
+                            else {}
+                        ),
+                        "accelerators": list(plan["accelerators"]),
+                        "max_gpus_per_node": plan["max_gpus_per_node"],
+                        "cpus": plan["cpus"],
+                        "memory_gb": plan["memory_gb"],
+                        "disk_size": plan["disk_size"],
+                        "workload_kind": workload_kind,
+                        **(
+                            {
+                                "batch_options": {
+                                    key: plan["workload"][key] for key in BATCH_FIELDS
+                                }
+                            }
+                            if workload_kind == "batch"
+                            else {
+                                "model_options": {
+                                    key: plan["model_options"][key]
+                                    for key in MODEL_FIELDS
+                                }
+                            }
+                        ),
+                        "image": plan["workload"]["image"],
+                        "max_resource_units": plan["physical_gpus"]
+                        * plan["node_count"],
+                        "max_runtime_seconds": plan["max_runtime_seconds"],
+                        "max_cost_micros": plan["max_cost_micros"],
+                        "execution_mode": "issue-agent"
+                        if "issue-agent" in modes
+                        else None,
+                        "can_submit": bool(modes),
+                    }
+                )
+            except (OSError, KeyError, TypeError, ValueError, OperationRefused):
+                # A stale candidate must not hide other valid regional choices.
+                continue
+        enabled = any(profile["can_submit"] for profile in result["profiles"])
+        return {
+            **result,
+            "target": {
+                "cluster_name": receipt["cluster_arn"].rsplit("/", 1)[-1],
+                "region": receipt["region"],
+            },
+            "can_submit": enabled,
+            "can_review_teardown": enabled,
+            "can_cancel": getattr(owner, "ledger", None) is not None,
+            "can_observe": bool(
+                settings.controller_status_url
+                and settings.controller_registry_credential
+            ),
+            "can_read_accounting": True,
+            "can_read_results": workload_kind == "batch",
+            "reason": None if enabled else "unavailable",
+        }
+    except ProvisioningRefused:
+        return {**result, "profiles": [], "reason": "not-permitted"}
+    except ProvisioningUnavailable:
+        return {**result, "profiles": [], "reason": "unavailable"}
+
+
 async def serving_catalog(
     request, db, org_id, workspace_id, *, workload_kind="serving"
 ):
@@ -116,6 +300,20 @@ async def serving_catalog(
     from app.services.proxy import get_workspace_cluster
     from app.services.workspace_namespace import resolve_workspace_namespace
 
+    candidate = await db.scalar(
+        select(Workspace).where(
+            Workspace.id == workspace_id,
+            Workspace.org_id == org_id,
+        )
+    )
+    if candidate is not None and candidate.status == "registered":
+        return await registered_catalog(
+            request,
+            db,
+            org_id,
+            workspace_id,
+            workload_kind=workload_kind,
+        )
     workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
     resolve_workspace_namespace(workspace)
     result = {
@@ -268,6 +466,10 @@ async def preview_controller_deployment(
             "registered controller deployment destination is unavailable"
         )
     workspace, cluster, account, organization = row
+    if is_external_cluster(cluster):
+        raise ProvisioningUnavailable(
+            "external target execution consumer is not installed"
+        )
     if (
         workspace.status not in {"Ready", "active"}
         or cluster.status not in {"Ready", "Active"}
@@ -327,10 +529,49 @@ async def admit_controller_deployment(
     """
     from app.operation_activation import require_admission_enabled
 
-    require_admission_enabled()
-    request = preview.request
+    require_admission_enabled(
+        execution_mode=getattr(getattr(preview, "request", None), "parameters", {}).get(
+            "registered_execution_mode"
+        )
+    )
+    cluster = await db.scalar(
+        select(Cluster)
+        .join(
+            Workspace,
+            (Workspace.cluster_id == Cluster.id) & (Workspace.org_id == Cluster.org_id),
+        )
+        .where(Workspace.id == workspace_id, Workspace.org_id == org_id)
+    )
+    request = getattr(preview, "request", None)
+    if is_external_cluster(cluster):
+        from superplane_executor.registered_target import is_registered_request
+
+        if not is_registered_request(request):
+            raise ProvisioningRefused(
+                "external target requires a reviewed registered Spot request"
+            )
+        from superplane_executor.registered_target import require_current
+
+        domain_connection = await db.connection()
+        raw_connection = (
+            await domain_connection.get_raw_connection()
+        ).driver_connection
+        try:
+            await require_current(
+                raw_connection,
+                request,
+                org_id=str(org_id),
+                workspace_id=str(workspace_id),
+            )
+        except OperationRefused as error:
+            raise ProvisioningRefused(str(error)) from error
     if payload_digest(request) != revision:
         raise ProvisioningRefused("controller deployment preview revision changed")
+    direct = request.parameters.get("registered_execution_mode") == "issue-agent"
+    if direct:
+        from app.services.direct_execution import require_configured
+
+        require_configured()
     facade = get_operation_facade()
     if facade is None or composition.dispatcher is None:
         raise ProvisioningUnavailable(
@@ -360,6 +601,7 @@ async def admit_controller_deployment(
     if (
         locked is None
         or intent is None
+        or intent["status"] == "CancelledBeforeDispatch"
         or intent["namespace"] != locked["namespace_name"]
         or intent["operation_request_json"]
         != json.dumps(preview.deployment_request, sort_keys=True, separators=(",", ":"))
@@ -372,17 +614,18 @@ async def admit_controller_deployment(
     # The workspace lock covers both registrations and independently committed
     # admissions. A competing stop UUID must not buy an orphan second operation
     # merely because the first caller lost its registration transaction.
-    prior = await raw.fetchrow(
-        "SELECT o.idempotency_key FROM harness_operations o "
-        "WHERE o.org_id=$1 AND o.workspace_id=$2 AND o.action=$3 "
-        "AND o.request_payload::jsonb->'parameters'->>'controller_deployment_id'=$4 "
-        "AND o.idempotency_key<>$5 LIMIT 1",
-        str(org_id),
-        str(workspace_id),
-        request.action,
-        preview.deployment_id,
-        request.idempotency_key,
-    )
+    async with composition.operation_connect() as operation_connection:
+        prior = await operation_connection.fetchrow(
+            "SELECT o.idempotency_key FROM harness_operations o "
+            "WHERE o.org_id=$1 AND o.workspace_id=$2 AND o.action=$3 "
+            "AND o.request_payload::jsonb->'parameters'->>'controller_deployment_id'=$4 "
+            "AND o.idempotency_key<>$5 LIMIT 1",
+            str(org_id),
+            str(workspace_id),
+            request.action,
+            preview.deployment_id,
+            request.idempotency_key,
+        )
     if prior is not None:
         raise ProvisioningRefused(
             "this deployment action already has a paid request; recover its original operation ID"
@@ -406,33 +649,43 @@ async def admit_controller_deployment(
                 validated_graph,
             )
 
-            try:
-                source = await source_for(
+            async with composition.operation_connect() as operation_connection:
+                try:
+                    source = await source_for(
+                        raw,
+                        operation_connection=operation_connection,
+                        org_id=str(org_id),
+                        workspace_id=str(workspace_id),
+                        deployment_id=preview.deployment_id,
+                        source_id=request.parameters["controller_source_operation_id"],
+                    )
+                except OperationRefused:
+                    raise ProvisioningRefused(
+                        "teardown requires the original settled deployment source or fenced cancelled source"
+                    ) from None
+                if source["request_payload"] != intent["controller_request_payload"]:
+                    raise ProvisioningRefused(
+                        "teardown changed its original deployment source"
+                    )
+                await validate(
                     raw,
+                    source,
+                    request,
+                    operation_connection=operation_connection,
+                    approval_id=approval_id,
+                )
+                expected = teardown_request(
+                    decode_payload(source["request_payload"]),
                     org_id=str(org_id),
                     workspace_id=str(workspace_id),
-                    deployment_id=preview.deployment_id,
-                    source_id=request.parameters["controller_source_operation_id"],
+                    request_id=request.idempotency_key,
+                    source_operation_id=request.parameters[
+                        "controller_source_operation_id"
+                    ],
+                    cleanup_graph=await validated_graph(
+                        raw, source, request, operation_connection=operation_connection
+                    ),
                 )
-            except OperationRefused:
-                raise ProvisioningRefused(
-                    "teardown requires the original settled deployment source or fenced cancelled source"
-                ) from None
-            if source["request_payload"] != intent["controller_request_payload"]:
-                raise ProvisioningRefused(
-                    "teardown changed its original deployment source"
-                )
-            await validate(raw, source, request, approval_id=approval_id)
-            expected = teardown_request(
-                decode_payload(source["request_payload"]),
-                org_id=str(org_id),
-                workspace_id=str(workspace_id),
-                request_id=request.idempotency_key,
-                source_operation_id=request.parameters[
-                    "controller_source_operation_id"
-                ],
-                cleanup_graph=await validated_graph(raw, source, request),
-            )
             if expected != request:
                 raise ProvisioningRefused(
                     "teardown changed its original allocation or exact delete plan"
@@ -470,7 +723,7 @@ async def admit_controller_deployment(
             raise ProvisioningRefused(
                 "approval does not match the exact controller deployment"
             )
-        if not await composition.dispatcher.ready(str(org_id)):
+        if not direct and not await composition.dispatcher.ready(str(org_id)):
             raise ProvisioningUnavailable(
                 "governed controller deployment transport is not ready"
             )
@@ -479,21 +732,26 @@ async def admit_controller_deployment(
             # Lost ledger replies/registration commits recover this same request.
             from superplane_executor.cleanup_binding import bind, source_for
 
-            async with composition.operation_connect() as binding_connection:
-                async with binding_connection.transaction():
-                    fresh_source = await source_for(
-                        binding_connection,
-                        org_id=str(org_id),
-                        workspace_id=str(workspace_id),
-                        deployment_id=preview.deployment_id,
-                        source_id=request.parameters["controller_source_operation_id"],
-                    )
-                    await bind(
-                        binding_connection,
-                        fresh_source,
-                        request,
-                        approval_id=approval_id,
-                    )
+            async with (
+                composition.operation_connect() as operation_connection,
+                composition.domain_connect() as binding_connection,
+                binding_connection.transaction(),
+            ):
+                fresh_source = await source_for(
+                    binding_connection,
+                    operation_connection=operation_connection,
+                    org_id=str(org_id),
+                    workspace_id=str(workspace_id),
+                    deployment_id=preview.deployment_id,
+                    source_id=request.parameters["controller_source_operation_id"],
+                )
+                await bind(
+                    binding_connection,
+                    fresh_source,
+                    request,
+                    operation_connection=operation_connection,
+                    approval_id=approval_id,
+                )
         progress = await facade.open_operation(
             action=request.action,
             workspace_id=str(workspace_id),
@@ -509,13 +767,15 @@ async def admit_controller_deployment(
     connection = await db.connection()
     raw = await connection.get_raw_connection()
     try:
-        await register_deployment_operation(
-            raw.driver_connection,
-            operation_id=operation_id,
-            org_id=str(org_id),
-            workspace_id=str(workspace_id),
-            deployment_id=preview.deployment_id,
-        )
+        async with composition.operation_connect() as operation_connection:
+            await register_deployment_operation(
+                raw.driver_connection,
+                operation_connection=operation_connection,
+                operation_id=operation_id,
+                org_id=str(org_id),
+                workspace_id=str(workspace_id),
+                deployment_id=preview.deployment_id,
+            )
     except OperationRefused as error:
         raise ProvisioningRefused(str(error)) from None
     return {

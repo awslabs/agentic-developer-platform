@@ -16,7 +16,7 @@ async def credential_target(connection, *, workspace_id, org_id, scope):
         "JOIN clusters c ON c.id=m.cluster_id AND c.org_id=m.org_id "
         "JOIN membership_credentials k ON k.membership_id=m.id AND k.namespace_uid=m.namespace_uid "
         "WHERE m.workspace_id::text=$1 AND m.org_id::text=$2 AND m.state='active' "
-        "AND c.sharing_enabled AND c.status IN ('Ready','Active') "
+        "AND c.sharing_enabled AND c.status IN ('Ready','Active','registered') "
         "AND k.scope=$3 AND k.state='active' AND k.expires_at>clock_timestamp()",
         workspace_id,
         org_id,

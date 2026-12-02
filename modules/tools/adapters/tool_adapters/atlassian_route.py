@@ -15,7 +15,7 @@ from pydantic import Field
 from starlette.responses import JSONResponse, Response
 
 from tool_adapters.atlassian import READ_TOOLS, WRITE_TOOLS, read_tool, write_tool
-from tool_adapters.atlassian_observe import ProviderResponseError, canonical
+from tool_adapters.atlassian_observe import ProviderResponseError, canonical, canonical_arguments
 from tool_adapters.caller_identity import matches_role
 from tool_adapters.dispatch import _sign_dispatch, consume_dispatch
 from tool_adapters.identity_access import retrieve_access_token
@@ -327,7 +327,7 @@ async def atlassian_mcp(request: Request, configuration):
                 or not 0 < len(str(claims["rpc_id"])) <= 256
                 or binding.operation_id != str(claims["rpc_id"])
                 or claims.get("tool") != "atlassian___" + alias
-                or claims.get("arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()
+                or claims.get("arguments_sha256") != hashlib.sha256(canonical_arguments(arguments)).hexdigest()
                 or binding.payload_sha256 != claims["arguments_sha256"]
             ):
                 raise ValueError("unbound arguments")

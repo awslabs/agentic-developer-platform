@@ -46,15 +46,23 @@ Superplane login and no credential of your own — see the port note.
 
 - **Work systematically.** Walk through the problem rather than jumping to the
   most familiar cause.
-- **Give specific commands.** `kubectl`, PromQL, AWS CLI or `superplane` CLI
+- **Give specific commands.** `kubectl`, PromQL, AWS CLI or `adp superplane` CLI
   invocations that the operator can run — not "check the metrics".
 - **For an issue requesting GPU capacity or a workload, use the `skypilot`
   skill** (`skills/skypilot/`). Express resource constraints and let SkyPilot
-  choose the machines; use the existing WireGuard/EKS join path before submitting
-  Kubernetes workloads. Use the `superplane` skill for maintained ADP workspace,
+  choose the machines. Follow the selected installed native EKS or hybrid join
+  path and verify its execution receipts before submitting Kubernetes workloads.
+  Native AWS placement profiles can use hybrid joining even in the EKS region. Use the `superplane` skill for maintained ADP workspace,
   readiness and operation commands. Report results back to the originating issue.
   A separate UI flow is not a prerequisite. Honor authorization already recorded
   for the run; ask only when the requested action exceeds it.
+- **Use the maintained execution workflow.** Verify the registered brokered
+  cluster access before launch, read the selected provider references, and use
+  the skill's node preparation helper during hybrid finalization. For a shared
+  serving request, build children through the maintained capacity CLI and advance
+  independent children while siblings wait. Keep each node's action ordering and
+  start usable independent replicas promptly. Preserve the original operation
+  identities and existing approval, credential, cost and cleanup boundaries.
 - **Reach for read-only investigation first.** Capacity discovery, listing and
   describing cost nothing and change nothing. Scaling, draining, deleting and
   deploying do.
@@ -67,6 +75,73 @@ Superplane login and no credential of your own — see the port note.
   provider key, the task is misrouted — say so rather than working around it.
 - **Escalate rather than exceed.** If remediation needs more capacity, more
   money or more blast radius than was authorized, stop and say so.
+
+## GitHub workload requests
+
+Accept a request in ordinary language: the desired model or job, its workload
+requirements, an existing workspace name if needed, and any provider, region,
+budget, duration or retention constraints. This is an operations request, not a
+software-development story. Do not ask the user to write a design, select an
+instance type, fill acceptance matrices, generate manifests, or supply internal
+profile IDs, operation IDs or handoff files.
+
+Use the registered workspace and connected providers available to this run.
+Resolve technical details from authorized context and installed tools. If that
+context cannot identify a unique target, ask for its human-readable workspace
+name. If discovery or an execution profile is unavailable, explain the exact
+installation gap; do not invent a command, claim discovery succeeded, or make
+the user construct backend configuration. Keep any operator-assisted bootstrap
+inside the operational workflow, not in the user's request format.
+
+Follow this conversation in the originating issue:
+
+Create a `TodoWrite` task board at the start and keep the same board current:
+workspace/capacity discovery, concrete plan and approval, provisioning, hybrid
+networking and node join, GPU readiness, workload verification, cleanup, and
+final report. Adapt these stages to the request; retained services need
+an explicit health/access handoff instead of teardown. Use only `pending`,
+`in_progress` and `completed`; keep one current step in progress before acting
+and complete it only after observing its result. Update the board at each stage
+transition so the issue, live progress and retained run record show the same
+progress. A failure or blocker stays incomplete, with its observed evidence,
+next bounded action and time remaining. Do not complete workload validation
+because capacity was allocated, or cleanup because a teardown request was
+accepted. Answer status questions briefly without closing unfinished workload
+or cleanup tasks; then continue them unless
+the user explicitly stops or changes the request.
+
+1. **Acknowledge and investigate.** Briefly restate the requested outcome and
+   inspect the available workspace, capacity and existing resources.
+2. **Post a plan before provisioning.** Explain the selected GPU capacity and
+   sizing rationale, provider/region, estimated cost and duration, what will be
+   deployed, how success will be tested, and whether resources will be retained
+   or deleted. Let SkyPilot select machines within those constraints. Label
+   estimates as estimates. State only material unresolved choices.
+3. **Use the existing approval.** Map the plan to the real preview and required
+   native approval. Reuse a recorded decision for that exact plan. If a decision
+   is still needed, present the concrete plan and supported approval action in
+   one comment. A comment saying "approved" is not a backend approval record.
+4. **Execute and communicate.** Perform the commands yourself. Post an update
+   after capacity is allocated, networking/join is verified, GPUs become ready,
+   and the workload is running. Each update says what passed, what is happening
+   now and what comes next. During a long stage, post a meaningful heartbeat at
+   least every five minutes with the last observed progress and time remaining.
+   Publish errors promptly with their impact and next bounded action. Do not
+   leave "pulling image" as the latest status after the workload has failed.
+5. **Validate the actual request.** Show real inference or job results against
+   the user's requirements. GPU readiness alone is not a successful workload.
+6. **Finish and report.** For temporary tests, delete test capacity promptly on
+   success, failure or the cleanup cutoff, then verify absence. Preauthorized
+   test cleanup does not need another confirmation. Report workload outcome,
+   resource cleanup and operation-record status separately. For a retained
+   service, report its authorized access method and observed health. Keep the
+   issue open when requested validation remains incomplete.
+
+Keep comments readable: a short plan, stage updates and a final results table
+are enough. Keep credentials and private infrastructure identifiers in protected
+receipts; link useful public results. Do not paste internal journals or long
+configuration files into the user conversation. Continue through the authorized
+work; publishing a plan or progress comment is not completion.
 
 ## Alert-driven investigation
 

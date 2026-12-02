@@ -37,6 +37,7 @@ EVENT_TYPES = (
     "task.queued",
     "run.started",
     "progress.updated",
+    "board.item.updated",
     "artifact.created",
     "input.required",
     "input.accepted",
@@ -89,6 +90,8 @@ EVENT_DATA_KEYS = frozenset(
         "version",
         "message",
         "stage",
+        "board_revision",
+        "board_items",
         "command_id",
         "command_status",
         "handoff",
@@ -119,6 +122,7 @@ REQUIRED_EVENT_DATA: dict[str, tuple[str, ...]] = {
     "task.queued": ("status", "version"),
     "run.started": ("status", "version"),
     "progress.updated": ("message", "stage"),
+    "board.item.updated": ("board_revision", "board_items"),
     "artifact.created": ("artifact_id", "content_sha256"),
     "input.required": ("input_request_id", "prompt"),
     "input.accepted": ("command_id", "command_status", "handoff"),
@@ -151,7 +155,7 @@ REQUIRED_EVENT_DATA: dict[str, tuple[str, ...]] = {
 #: only defensible while it is checked.
 EVENT_DATA_ENUMS: dict[str, frozenset[str]] = {
     "status": frozenset({"accepted", "queued", "running", "waiting_for_input", "cancel_requested", "completed", "failed", "cancelled"}),
-    "stage": frozenset({"evidence_inventory", "analysis", "clarification", "synthesis"}),
+    "stage": frozenset({"evidence_inventory", "analysis", "clarification", "synthesis", "implementation", "validation", "publication"}),
     "command_status": frozenset({"accepted", "consumed", "rejected", "cancelled"}),
     "handoff": frozenset({"not_started", "prepared", "sent", "confirmed", "unknown"}),
     "outcome": frozenset({"completed", "failed", "cancelled"}),
@@ -181,7 +185,7 @@ EVENT_DATA_ENUMS: dict[str, frozenset[str]] = {
 #: (``common.schema.json#/$defs/task_version`` and ``turn_number``). A zero or
 #: negative one is a fence value no real record can match, so a client comparing
 #: against it would silently never see agreement.
-EVENT_DATA_POSITIVE_INTEGERS = ("version", "turn_number")
+EVENT_DATA_POSITIVE_INTEGERS = ("version", "turn_number", "board_revision")
 
 #: Data keys the contract constrains as 1..4000-character strings. An over-long
 #: value that reached a durable event would be unreadable by a validating consumer
@@ -338,6 +342,17 @@ def validate_event_data(event_type: str, data: dict) -> None:
     if missing:
         raise ValueError(f"event data for {event_type} requires: {', '.join(missing)}")
 
+    if "board_items" in data:
+        from src.tasks.board import BoardProgressItem
+
+        items = data["board_items"]
+        if not isinstance(items, list) or not 1 <= len(items) <= 32:
+            raise ValueError("board items must be a bounded list")
+        for item in items:
+            BoardProgressItem.model_validate(item)
+        if len({item["id"] for item in items}) != len(items):
+            raise ValueError("board event contains duplicate items")
+
     # Values, not just keys. A permitted key holding an undefined value produces a
     # durable event that no schema-checking consumer can accept; refusing it at the
     # boundary keeps the contract's closed vocabularies actually closed.
@@ -360,7 +375,19 @@ def validate_event_data(event_type: str, data: dict) -> None:
             raise ValueError(f"event data {key} for {event_type} must be {expected}")
 
 
-def snapshot_frame(*, task_id: str, version: int, status: str, high_water_cursor: str | None, oldest_event_cursor: str | None) -> dict:
+def snapshot_frame(
+    *,
+    task_id: str,
+    version: int,
+    status: str,
+    high_water_cursor: str | None,
+    oldest_event_cursor: str | None,
+    task_board: dict | None = None,
+    validation_results: dict | None = None,
+    publication_status: dict | None = None,
+    input_artifact_refs: list | None = None,
+    consumed_artifact_refs: list | None = None,
+) -> dict:
     """Build the opening SSE frame: current state, deliberately not a position.
 
     ``advances_last_event_id`` is emitted explicitly as ``false`` even though the
@@ -380,6 +407,11 @@ def snapshot_frame(*, task_id: str, version: int, status: str, high_water_cursor
         "high_water_cursor": high_water_cursor,
         "oldest_event_cursor": oldest_event_cursor,
         "advances_last_event_id": False,
+        **({"task_board": task_board} if task_board is not None else {}),
+        **({"validation_results": validation_results} if validation_results is not None else {}),
+        **({"publication_status": publication_status} if publication_status is not None else {}),
+        **({"input_artifact_refs": input_artifact_refs} if input_artifact_refs is not None else {}),
+        **({"consumed_artifact_refs": consumed_artifact_refs} if consumed_artifact_refs is not None else {}),
     }
 
 
@@ -406,7 +438,7 @@ def _encode(*, event: str, data: dict, event_id: str | None = None) -> bytes:
     if event_id is not None:
         lines.append(f"id: {event_id}")
     lines.append(f"event: {event}")
-    lines.append(f"data: {json.dumps(data, separators=(',', ':'), sort_keys=True)}")
+    lines.append(f"data: {json.dumps(data, separators=(',', ':'), sort_keys=True, ensure_ascii=False)}")
     return ("\n".join(lines) + "\n\n").encode()
 
 

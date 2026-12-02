@@ -256,6 +256,14 @@ run "prepare_without_activating_workers" {
     agent_authority_worker_image_digests = []
   }
   assert {
+    condition = (
+      var.agent_explanations_enabled && !var.agent_control_enabled &&
+      can(regex("FEATURE_AGENT_EXPLANATIONS_ENABLED\\s+value: \"true\"", local.agent_control_env_block)) &&
+      var.agent_worker_admission_paused && !var.agent_authority_enabled
+    )
+    error_message = "Default explanations must plan during paused fresh preparation without activating workers or mutation controls."
+  }
+  assert {
     condition     = local.agent_worker_pause_annotation != "" && !contains(keys(kubernetes_config_map.worker_gateway[0].data), "AGENT_DISPATCH_QUEUE_URL")
     error_message = "Preparation must keep worker admission paused and leave dispatch unwired until protected cutover."
   }
@@ -297,7 +305,7 @@ run "preparation_is_environment_scoped" {
     error_message = "Neither the role nor the cluster may silently target dev."
   }
   assert {
-    condition     = nonsensitive(aws_iam_role_policy.lambda_work_claim_admission[0].policy) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["execute-api:Invoke"], Resource = ["arn:aws:execute-api:eu-west-1:123456789012:staging123/staging/POST/internal/v1/agent/work/admit"] }] })
+    condition     = nonsensitive(aws_iam_role_policy.lambda_work_claim_admission[0].policy) == jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["execute-api:Invoke"], Resource = ["arn:aws:execute-api:eu-west-1:123456789012:staging123/staging/POST/internal/v1/agent/work/admit", "arn:aws:execute-api:eu-west-1:123456789012:staging123/staging/POST/internal/v1/agent/work/repository-context"] }] })
     error_message = "Producer IAM must target only the selected environment API, stage and region."
   }
 }
@@ -306,6 +314,120 @@ run "activation_refuses_missing_release_acceptance" {
   command = plan
   variables { agent_authority_enabled = true }
   expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_keep_control_opt_in_explicit" {
+  command = plan
+  assert {
+    condition     = length(var.codex_github_personas) == 0 && !var.agent_control_enabled
+    error_message = "GitHub report personas and worker controls must remain off by default."
+  }
+}
+
+run "native_architect_legacy_selection_does_not_require_shared_runtime" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-architect"]
+  }
+  assert {
+    condition     = !var.agent_authority_enabled && !var.agent_control_enabled
+    error_message = "The legacy Architect selector must not require activation of the shared report runtime."
+  }
+}
+
+run "architect_with_shared_product_still_requires_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-architect", "agent-codex-product"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_pm_requires_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-pm"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_pm_requires_protected_authority" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-pm"]
+    agent_control_enabled = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_intent_refinement_requires_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-intent-refinement"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_intent_refinement_requires_protected_authority" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-intent-refinement"]
+    agent_control_enabled = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_require_control_runtime" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-product"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_require_protected_authority" {
+  command = plan
+  variables {
+    codex_github_personas = ["agent-codex-product"]
+    agent_control_enabled = true
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_cannot_skip_preparation" {
+  command = plan
+  variables {
+    codex_github_personas    = ["agent-codex-product"]
+    agent_authority_prepared = false
+  }
+  expect_failures = [terraform_data.worker_security_rollout]
+}
+
+run "github_report_personas_accept_complete_prerequisites" {
+  command = plan
+  variables {
+    codex_github_personas                  = ["agent-codex-product"]
+    agent_authority_enabled                = true
+    agent_authority_legacy_workers_drained = true
+    agent_control_enabled                  = true
+    agent_explanations_enabled             = false
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_CODEX_GITHUB_PERSONAS == "agent-codex-product" &&
+      can(regex("FEATURE_AGENT_CONTROL_ENABLED\\s+value: \"true\"", local.agent_control_env_block)) &&
+      !var.agent_explanations_enabled
+    )
+    error_message = "An explicit Product selection needs worker control wiring without enabling explanations."
+  }
 }
 
 run "activation_refuses_non_digest_worker_image" {
@@ -339,6 +461,13 @@ run "activated_worker_uses_protected_identity" {
     agent_authority_legacy_workers_drained = true
     agent_worker_admission_paused          = true
     task_api_worker_enabled                = true
+  }
+  assert {
+    condition = (
+      var.agent_explanations_enabled && !var.agent_control_enabled &&
+      can(regex("FEATURE_AGENT_EXPLANATIONS_ENABLED\\s+value: \"true\"", local.agent_control_env_block))
+    )
+    error_message = "Protected startup must retain default explanation reads without enabling mutation controls."
   }
   assert {
     condition = toset(jsondecode(aws_dynamodb_table_item.agent_authority_worker[0].item).credential_scopes.SS) == toset([
@@ -746,6 +875,69 @@ run "operations_default_off" {
   assert {
     condition     = local.worker_gateway_config.ADP_ENGINE_OPERATIONS_EXECUTOR == "false" && !output.release_configuration.engine_operations_executor_enabled
     error_message = "Operations must remain off in new installations and runtime wiring by default."
+  }
+}
+
+run "internal_task_selection_does_not_open_external_ingress" {
+  command = plan
+  assert {
+    condition = (
+      var.internal_human_tasks_enabled && !var.internal_human_tasks_admission_ready &&
+      local.worker_gateway_config.ADP_TASK_API_ADMISSION_ENABLED == "false" &&
+      length(aws_iam_role_policy.lambda_task_api_admission) == 0
+    )
+    error_message = "Default internal Task selection must wait for readiness and must not create public admission IAM."
+  }
+}
+
+run "internal_tasks_open_only_the_verified_gateway_runtime" {
+  command = plan
+  variables {
+    agent_authority_enabled                = true
+    agent_authority_runtime_ready          = true
+    agent_authority_legacy_workers_drained = true
+    agent_legacy_worker_admin_retired      = true
+    agent_worker_admission_paused          = false
+    task_api_worker_enabled                = true
+    task_api_recovery_enabled              = true
+    internal_human_tasks_admission_ready   = true
+    internal_task_artifact_bucket_name     = "owned-task-artifacts"
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_TASK_API_ADMISSION_ENABLED == "true" &&
+      local.worker_gateway_config.ADP_TASK_API_HUMAN_ENABLED == "true" &&
+      local.worker_gateway_config.ADP_TASK_API_WORKER_ENABLED == "true" &&
+      local.worker_gateway_config.TASK_ARTIFACT_BUCKET_NAME == "owned-task-artifacts" &&
+      length(aws_iam_role_policy.lambda_task_api_admission) == 0 &&
+      aws_lambda_function.github_webhook.environment[0].variables.ADP_TASK_API_ADMISSION_ENABLED == "false"
+    )
+    error_message = "Internal human Tasks must use the gateway's verified runtime without changing external admission."
+  }
+}
+
+run "internal_task_admission_rejects_missing_consumer_readiness" {
+  command = plan
+  variables {
+    internal_human_tasks_admission_ready = true
+  }
+  expect_failures = [kubernetes_config_map.worker_gateway]
+}
+
+run "closing_internal_intake_preserves_ongoing_human_task_authority" {
+  command = plan
+  variables {
+    task_api_worker_enabled              = true
+    internal_human_tasks_admission_ready = false
+    internal_task_artifact_bucket_name   = "owned-task-artifacts"
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_TASK_API_ADMISSION_ENABLED == "false" &&
+      local.worker_gateway_config.ADP_TASK_API_HUMAN_ENABLED == "true" &&
+      length(aws_iam_role_policy.lambda_task_api_admission) == 0
+    )
+    error_message = "Closing new admission must preserve current-owner model and tool authorization while accepted Tasks drain."
   }
 }
 

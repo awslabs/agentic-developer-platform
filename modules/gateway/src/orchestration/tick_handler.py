@@ -580,31 +580,6 @@ async def _run_locked(factory) -> TickReport:
             recovered_developers = await recover_failed_developers(session)
             logger.info("orchestration developer recovery: scheduled=%d", recovered_developers)
             dispatch_report = await run_dispatch_pass(session)
-            # Last, so the rendered snapshot reflects every transition this
-            # invocation made — including the dispatch just above, which is the
-            # "dependent work started" event #5284 exists to surface. Reads only:
-            # it renders text and resolves each target's installation while the
-            # session is open, and returns the regions for the post-commit flush.
-            #
-            # Wrapped, unlike every pass above it, and the asymmetry is deliberate.
-            # The passes above are the engine's durable work: if one of them fails the
-            # tick must surface that. Projection is a display concern, so it does not
-            # get to cost the tick anything — an unforeseen raise here would reach the
-            # `except` below, roll back, and discard every correct transition this
-            # invocation just made. The pass already contains per-flow handling; this
-            # covers what surrounds it (the flow query, an unforeseen bug) so the
-            # engine's durability never depends on a display feature being correct.
-            try:
-                async with session.begin_nested():
-                    projection_report = await run_tracker_projection_pass(session)
-                    await stage_tracker_publications(session, projection_report)
-                    # A per-flow handler may have caught a SQL error. Detect it
-                    # before RELEASE so only projection work rolls back.
-                    await session.execute(select(1))
-            except Exception:
-                logger.exception("orchestration tracker projection: pass failed; engine state and dispatch are unaffected")
-                projection_report = TrackerProjectionReport()
-                projection_report.errors += 1
         except Exception:
             await session.rollback()
             raise
@@ -642,6 +617,25 @@ async def _run_locked(factory) -> TickReport:
         # counted, which forces a non-success report.
         await flush_engine_commands(engine_command_report)
 
+        # Render only after engine state is durable and dispatches are queued.
+        # An invocation timeout cannot be caught by the projection's exception
+        # handler; rendering before the engine commit used to discard valid
+        # recovery/dispatch work whenever this display pass ran out of time.
+        # Its outbox has a separate commit so a failed projection never reaches
+        # the provider, while a committed publication remains retryable.
+        try:
+            projection_report = await run_tracker_projection_pass(session)
+            await stage_tracker_publications(session, projection_report)
+            # A per-flow handler may have caught a SQL error. Detect it before
+            # commit so an aborted transaction cannot publish an unstaged region.
+            await session.execute(select(1))
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            logger.exception("orchestration tracker projection: pass failed; engine state and dispatch are unaffected")
+            projection_report = TrackerProjectionReport()
+            projection_report.errors += 1
+
         # Last of the post-commit steps, and deliberately after the durable work and
         # every other flush: projecting progress onto a GitHub issue is a display
         # concern, so it must never precede — or be able to disturb — anything the
@@ -655,6 +649,24 @@ async def _run_locked(factory) -> TickReport:
         # Independent-session outbox pass. Each claim is committed before SNS
         # publish, so this must remain after the engine transaction above.
         retirement_report = await run_retirement_alert_pass(factory)
+
+        try:
+            from .devlake_completion_pass import run_completion_pass
+
+            completion_report = await run_completion_pass(factory)
+        except Exception:
+            logger.exception("post-verdict completion: pass failed; engine decisions are committed")
+            completion_report = {"completed": 0, "errors": 1}
+        setattr(report, "completion_report", completion_report)
+
+        try:
+            from .supervisor_schedule import wake_stalled_supervisors
+
+            async with factory() as supervisor_session:
+                await wake_stalled_supervisors(supervisor_session)
+                await supervisor_session.commit()
+        except Exception:
+            logger.exception("flow supervision unavailable; delivery decisions remain committed")
 
         setattr(report, _STALL_REPORT_ATTR, stall_report)
         setattr(report, _DISPATCH_REPORT_ATTR, dispatch_report)
@@ -703,6 +715,7 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
     projection_report = _attached_projection_report(report)
     execution_runner_report = _attached_execution_runner_report(report)
     retirement_report = _attached_retirement_report(report)
+    completion_report = getattr(report, "completion_report", None)
 
     summary = {
         # A failed detection, dispatch or engine-command pass makes the whole
@@ -727,6 +740,7 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
         and (projection_report is None or projection_report.success)
         and (execution_runner_report is None or execution_runner_report.success)
         and (retirement_report is None or retirement_report.success)
+        and (completion_report is None or completion_report["errors"] == 0)
         else "error",
         "nodes_examined": report.nodes_examined,
         "transitions_effected": report.transitions_effected,
@@ -847,6 +861,9 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
                 "retirement_alert_errors": retirement_report.errors,
             }
         )
+
+    if completion_report is not None:
+        summary.update(completion_issues=completion_report["completed"], completion_errors=completion_report["errors"])
 
     result_report = getattr(report, "result_report", None)
     if result_report is not None:

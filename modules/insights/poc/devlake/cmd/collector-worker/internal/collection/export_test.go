@@ -29,7 +29,9 @@ func exportFixture(t *testing.T) (PreparedBatch, []Source, *sealState, *sql.DB) 
 
 func storeExportFixture(batch PreparedBatch, state *sealState, itemCount int) {
 	digest, _ := hex.DecodeString(batch.ContentSHA256)
-	state.stored[batch.BatchID] = storedSeal{batchID: batch.BatchID, manifest: bytes.Clone(batch.ManifestPayload), digest: digest, items: append([][]byte(nil), batch.ItemPayloads[:itemCount]...)}
+	state.stored[batch.BatchID] = storedSeal{batchID: batch.BatchID, generation: batch.Generation,
+		itemCount: int64(len(batch.Items)), manifest: bytes.Clone(batch.ManifestPayload), digest: digest,
+		items: append([][]byte(nil), batch.ItemPayloads[:itemCount]...)}
 }
 
 func TestExportSealedPageBoundedManifestOrderAndRemoval(t *testing.T) {

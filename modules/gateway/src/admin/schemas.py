@@ -149,6 +149,47 @@ class BudgetConfigUpdateRequest(BaseModel):
     enforcement_mode: str | None = Field(None, description="Enforcement mode: soft or hard")
 
 
+# Dev Box Policy Schemas
+#
+# Issue #10301: `dev_box_policies.budget_usd` (and its storage/hours siblings) was seed-only —
+# `seed.py` writes a $250 default and nothing ever exposed it for an admin to change. An org that
+# simply used its box for a few weeks hit that unraised default and got a 403 with no path to fix
+# it short of a direct database edit. These two routes make the row admin-editable the same way
+# model budgets already are, via the org dashboard.
+class DevBoxPolicyResponse(BaseModel):
+    """Response schema for an organization's Dev Box capacity/budget policy."""
+
+    org_id: str
+    deployment_id: str
+    enabled: bool
+    max_live_boxes: int
+    max_running_boxes: int
+    allowed_sizes: list[str]
+    max_disk_gb: int
+    max_storage_gb: int | None
+    max_running_hours: int | None
+    instance_hour_rate_usd: Decimal | None
+    disk_gb_hour_rate_usd: Decimal | None
+    snapshot_gb_hour_rate_usd: Decimal | None
+    max_lease_minutes: int | None
+    idle_stop_minutes: int | None
+    lease_mode: Literal["fixed", "inactivity"] = "fixed"
+    budget_usd: Decimal | None
+
+
+class DevBoxPolicyUpdateRequest(BaseModel):
+    """Request schema for updating an organization's Dev Box capacity/budget policy.
+
+    Every field is optional and only the ones supplied are changed; rates and the box/lease
+    shape are read-only here (they are deployment pricing, not an org's own cap) — only the caps
+    an org admin is actually meant to raise are writable.
+    """
+
+    max_storage_gb: int | None = Field(None, gt=0, description="Org-wide retained storage cap, in GB")
+    max_running_hours: int | None = Field(None, gt=0, description="Org-wide cumulative running-hours cap")
+    budget_usd: Decimal | None = Field(None, gt=0, description="Org-wide cumulative Dev Box spend cap, in USD")
+
+
 # Rate Limit Config Schemas
 class RateLimitConfigResponse(BaseModel):
     """Response schema for rate limit configuration."""

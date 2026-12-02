@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,7 @@ type Record struct {
 	Raw                                             []byte
 	Created, Updated, Merged                        *time.Time
 	Private                                         bool
+	Story                                           *StoryProvenance
 }
 
 func decode(payload []byte, value any) error {
@@ -45,9 +47,26 @@ func instant(value json.RawMessage) (*time.Time, error) {
 	return nil, ErrSource
 }
 
+func SelectedBoardID(scope string) string {
+	project, board, ok := strings.Cut(scope, ":")
+	if !ok {
+		return ""
+	}
+	for _, value := range []string{project, board} {
+		parsed, err := strconv.ParseUint(value, 10, 63)
+		if err != nil || parsed == 0 || strconv.FormatUint(parsed, 10) != value {
+			return ""
+		}
+	}
+	return board
+}
+
 func DecodePage(tool, kind, scope string, payload []byte, limit int, private bool) ([]Record, error) {
 	if len(payload) == 0 || len(payload) > 8*1024*1024 || limit < 1 || limit > 100 {
 		return nil, ErrSource
+	}
+	if strings.HasPrefix(kind, "story_") {
+		return decodeStoryPage(tool, kind, scope, payload, limit, private)
 	}
 	if tool == "linear" {
 		return decodeLinearPage(kind, scope, payload, limit, private)
@@ -69,6 +88,9 @@ func DecodePage(tool, kind, scope string, payload []byte, limit int, private boo
 	}
 	if tool == "gitlab" && kind == "pipeline_detail" {
 		return decodeGitLabDetails(scope, payload, limit, private)
+	}
+	if tool == "github" && kind == "workflow_run" {
+		return decodeActionsRuns(scope, payload, limit, private)
 	}
 	var items []json.RawMessage
 	if kind == "repository" && tool == "github" || kind == "board" && tool == "jira" {
@@ -110,13 +132,28 @@ func DecodePage(tool, kind, scope string, payload []byte, limit int, private boo
 			return nil, ErrSource
 		}
 		seen[record.ID] = true
-		if (kind == "repository" || kind == "board") && record.ID != scope {
+		expectedScope := scope
+		if tool == "jira" && kind == "board" && strings.Contains(scope, ":") {
+			expectedScope = SelectedBoardID(scope)
+		}
+		if (kind == "repository" || kind == "board") && record.ID != expectedScope {
 			return nil, ErrSource
 		}
 		data := fields
 		if tool == "jira" && kind == "issue" {
 			if json.Unmarshal(fields["fields"], &data) != nil || data == nil {
 				return nil, ErrSource
+			}
+			if projectID, _, selected := strings.Cut(scope, ":"); selected {
+				if SelectedBoardID(scope) == "" {
+					return nil, ErrSource
+				}
+				var project struct {
+					ID json.Number `json:"id"`
+				}
+				if json.Unmarshal(data["project"], &project) != nil || project.ID.String() != projectID {
+					return nil, ErrSource
+				}
 			}
 			if len(data["security"]) == 0 {
 				return nil, ErrSource

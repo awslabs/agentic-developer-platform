@@ -1353,6 +1353,50 @@ async def test_an_unresolved_call_blocks_completeness(pool):
     assert inventory is None
 
 
+async def test_completed_deletion_request_id_is_not_created_membership(pool):
+    from harness_jobs.execution_plan import ExecutionStep
+
+    members = (resource("cluster-1"),)
+    deletion = {**STEP, "step_id": "delete", "operation_kind": "delete_cluster"}
+    record, lease = await leased(pool, steps=(STEP, deletion))
+    service = authority(pool, lease)
+    await complete_the_plan(
+        pool, record, lease, provider_ref=members[0].provider_reference
+    )
+    key = step_key(record, ExecutionStep(**deletion))
+    async with pool.acquire() as connection:
+        await service.enumerate_resources(connection, lease, resources=members)
+        await record_intent(
+            connection,
+            lease,
+            idempotency_key=key,
+            provider=STEP["provider"],
+            operation_kind="delete_cluster",
+            target=STEP["target"],
+        )
+        await observe(
+            connection,
+            lease,
+            idempotency_key=key,
+            outcome=CallOutcome.SUCCEEDED,
+            provider_ref="original-delete-request-id",
+        )
+    await finish_allocation(pool, service, lease, members)
+    observations = {"cluster-1": absent("cluster-1")}
+    async with pool.acquire() as connection:
+        await _publish(service, connection, lease, observations=observations)
+    result = await service.assess_cleanup(
+        executor_id=lease.holder,
+        workspace_id=lease.workspace_id,
+        allocation_id=ALLOCATION,
+        operation_authority="authority-token",
+        observations=observations,
+    )
+    assert result.inventory is not None and result.inventory.complete
+    assert result.may_mark_released
+    assert result.inventory.resources == members
+
+
 async def test_a_missing_resource_is_refused_a_seal_and_retains_exposure(pool):
     """AC-01's missing resource: a succeeded call whose handle nobody enumerated.
 

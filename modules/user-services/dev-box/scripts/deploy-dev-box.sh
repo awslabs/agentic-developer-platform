@@ -11,8 +11,8 @@
 #
 #   [1/7] platform prerequisites  terraform infra/platform (workspace KMS key, SSM
 #                                 interface endpoints + group, AMI CodeBuild project)
-#   [2/7] image                   reuse /adp/<env>/dev-box/image-id or build it
-#                                 (scripts/build-dev-box-image.sh) when absent or --build-image
+#   [2/7] image                   reuse a verified AMI with matching guest inputs;
+#                                 rebuild changed/missing inputs through release-crew-image.sh --pin
 #         crew bootstrap (#8055)  --crew-bootstrap image (default: the Crew profile is baked
 #                                 into the AMI) or user-data (base AMI; the guest installs the
 #                                 pinned bundle at first boot from s3://<state-bucket>/dev-box/
@@ -191,6 +191,14 @@ tf_apply() { # tf_apply <label> <chdir> <backend> <args...>
     echo "dry-run: terraform -chdir=$dir plan $*"
     return 0
   fi
+  if [ "$label" = dev-box ]; then
+    python3 "$SCRIPT_DIR/adopt-crew-model-pin.py" --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" \
+      --region "$AWS_REGION" --deployment-id "$DEPLOYMENT_ID" --model "$CREW_MODEL_ID" \
+      --image-id "$IMAGE_ID" --image-revision "$IMAGE_REVISION" --source-revision "$RELEASE_SOURCE_REVISION" \
+      --profile-revision "$PROFILE_REVISION" --terraform-dir "$dir" \
+      --receipt "$RELEASE_DIR/crew-model-pin-adoption.json" -- "$@" \
+      || fail "Crew model pin could not be reconciled before the foundation plan"
+  fi
   if [ "$UPDATE_MODE" = true ]; then
     local plan="$WORK_DIR/$label.tfplan"
     terraform -chdir="$dir" plan -input=false -out="$plan" "$@"
@@ -207,6 +215,21 @@ print(sum(1 for change in plan.get("resource_changes", []) if "delete" in change
     terraform -chdir="$dir" apply -input=false -auto-approve "$@"
   fi
 }
+
+# Resolve Crew intent before any apply. Explicit config/CLI model inputs take
+# precedence; omitted inputs retain the last model and bootstrap mode.
+[ -n "$CREW_BOOTSTRAP" ] || CREW_BOOTSTRAP=$(tfvar "$FOUNDATION_TFVARS" crew_bootstrap)
+[ -n "$CREW_BOOTSTRAP" ] || CREW_BOOTSTRAP=$(ssm_or_empty "$SSM_PREFIX/crew-bootstrap")
+CREW_BOOTSTRAP="${CREW_BOOTSTRAP:-image}"
+[[ "$CREW_BOOTSTRAP" =~ ^(image|user-data)$ ]] || inputs_missing "$SSM_PREFIX/crew-bootstrap must be image or user-data"
+[ -n "$CREW_MODEL_ID" ] || CREW_MODEL_ID=$(tfvar "$FOUNDATION_TFVARS" crew_model_id)
+[ -n "$CREW_MODEL_ID" ] || CREW_MODEL_ID=$(ssm_or_empty "$SSM_PREFIX/crew-model-id")
+[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-][A-Za-z0-9_.:-]{0,255}$ ]] || inputs_missing "crew-model-id is not a valid gateway model id"
+if [ "$CREW_BOOTSTRAP" = image ]; then
+  [ -n "$CREW_MODEL_ID" ] || inputs_missing "image mode requires an approved crew_model_id in --dev-box-config/tfvars, --crew-model-id, or the existing SSM pin"
+  [ -z "$CREW_BUNDLE_SHA" ] && [ -z "$CREW_PROFILE_REVISION" ] \
+    || inputs_missing "--crew-bundle-sha and --profile-revision apply only with --crew-bootstrap user-data"
+fi
 
 # ---------------------------------------------------------------------------
 step "[1/7] Platform prerequisites (KMS key, SSM endpoints, image builder)"
@@ -229,21 +252,56 @@ fi
 # ---------------------------------------------------------------------------
 step "[2/7] Image"
 IMAGE_ID=$(ssm_or_empty "$SSM_PREFIX/image-id")
-if [ "$SKIP_IMAGE" = true ]; then
-  warn "Skipping the image step (--skip-image)"
+IMAGE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-revision")
+IMAGE_SOURCE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-source-revision")
+PROFILE_REVISION=$(ssm_or_empty "$SSM_PREFIX/profile-revision")
+if [ "$CREW_BOOTSTRAP" = image ]; then
+  IMAGE_SOURCE_ACTION=build
+  if [ "$SKIP_IMAGE" = false ] && [ -n "$IMAGE_ID" ]; then
+    # The same normal/full-update stage delivers guest fixes. An unrelated
+    # gateway commit can reuse the AMI; a bad ownership/pin read never can.
+    IMAGE_SOURCE_ACTION=$(python3 "$SCRIPT_DIR/image_source.py" decision --root "$REPO_ROOT" --source "$SOURCE_SHA" \
+      --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
+      --image-id "$IMAGE_ID" --image-revision "$IMAGE_REVISION" --image-source "$IMAGE_SOURCE_REVISION" --profile "$PROFILE_REVISION") \
+      || inputs_missing "published AMI ownership or source check failed; foundation was not applied"
+    [[ "$IMAGE_SOURCE_ACTION" = build || "$IMAGE_SOURCE_ACTION" = reuse ]] || fail "invalid image source decision"
+  fi
+  CREW_RELEASE_ARGS=(--env "$ENVIRONMENT" --region "$AWS_REGION" --account-id "$ACCOUNT_ID"
+    --crew-model-id "$CREW_MODEL_ID" --tfvars "$FOUNDATION_TFVARS")
+  if [ "$SKIP_IMAGE" = false ] && { [ "$BUILD_IMAGE" = true ] || [ "$IMAGE_SOURCE_ACTION" = build ]; }; then
+    echo "Building and pinning the Crew bundle and AMI through the canonical release pipeline"
+    CREW_RELEASE_ARGS+=(--pin)
+  else
+    [ -n "$PROFILE_REVISION" ] || inputs_missing "--skip-image requires a published Crew AMI; rerun without --skip-image to build it"
+    # Read back existing AMI tags without rebuilding or rewriting its pins.
+    CREW_RELEASE_ARGS+=(--skip-image --profile-revision "$PROFILE_REVISION")
+  fi
+  if [ "$DRY_RUN" = true ]; then
+    echo "dry-run: bash $SCRIPT_DIR/release-crew-image.sh ${CREW_RELEASE_ARGS[*]}"
+  else
+    bash "$SCRIPT_DIR/release-crew-image.sh" "${CREW_RELEASE_ARGS[@]}" \
+      || fail "Crew image release failed; see the pipeline receipt and retry the canonical stage"
+    IMAGE_ID=$(ssm_or_empty "$SSM_PREFIX/image-id")
+    IMAGE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-revision")
+    IMAGE_SOURCE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-source-revision")
+    PROFILE_REVISION=$(ssm_or_empty "$SSM_PREFIX/profile-revision")
+    [ -n "$PROFILE_REVISION" ] && [[ "$IMAGE_REVISION" == *"-crew-${PROFILE_REVISION}" ]] \
+      || inputs_missing "the published AMI has no matching Crew profile; foundation was not applied"
+  fi
+elif [ "$SKIP_IMAGE" = true ]; then
+  warn "Skipping the base image step (--skip-image)"
 elif [ "$BUILD_IMAGE" = true ] || [ -z "$IMAGE_ID" ]; then
-  [ -z "$IMAGE_ID" ] && echo "No AMI published at $SSM_PREFIX/image-id; building the base image (Crew image: re-run build-dev-box-image.sh with --crew-bundle/--crew-manifest/--profile-revision)"
   if [ "$DRY_RUN" = true ]; then
     echo "dry-run: bash $SCRIPT_DIR/build-dev-box-image.sh --env $ENVIRONMENT --region $AWS_REGION"
   else
     bash "$SCRIPT_DIR/build-dev-box-image.sh" --env "$ENVIRONMENT" --region "$AWS_REGION" \
-      || fail "Image build failed; see the CodeBuild log above, then re-run (the stage resumes at the image)"
+      || fail "Base image build failed; see the CodeBuild log above"
     IMAGE_ID=$(ssm_or_empty "$SSM_PREFIX/image-id")
+    IMAGE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-revision")
+    IMAGE_SOURCE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-source-revision")
+    PROFILE_REVISION=$(ssm_or_empty "$SSM_PREFIX/profile-revision")
   fi
 fi
-IMAGE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-revision")
-IMAGE_SOURCE_REVISION=$(ssm_or_empty "$SSM_PREFIX/image-source-revision")
-PROFILE_REVISION=$(ssm_or_empty "$SSM_PREFIX/profile-revision")
 if [ "$DRY_RUN" = false ]; then
   [[ "$IMAGE_ID" =~ ^ami-[0-9a-f]{8,17}$ ]] || inputs_missing "$SSM_PREFIX/image-id holds no AMI; run modules/user-services/dev-box/scripts/build-dev-box-image.sh --env $ENVIRONMENT"
   [ -n "$IMAGE_REVISION" ] && [[ "$IMAGE_SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]] \
@@ -260,11 +318,9 @@ fi
 # The manifest there supplies the source revision Terraform pins, and the root-only
 # helpers user data installs are uploaded next to it from this checkout (Terraform
 # pins their digests from the same files, infra/crew_bootstrap.tf).
-[ -n "$CREW_BOOTSTRAP" ] || CREW_BOOTSTRAP=$(ssm_or_empty "$SSM_PREFIX/crew-bootstrap")
-CREW_BOOTSTRAP="${CREW_BOOTSTRAP:-image}"
 CREW_BUNDLE_URI=""; CREW_MANIFEST_URI=""; CREW_SOURCE_REVISION=""
 CREW_HELPERS=(image/install_crew.py image/write_enrollment.py image/write_host_certificate.py image/verify_crew_ready.py
-  image/restore_crew_host.py image/checkpoint_crew_host.py
+  image/restore_crew_host.py image/checkpoint_crew_host.py image/renew_crew_lease.py
   ../../agent-factory/agent/scripts/crew_checkpoint.py)
 if [ "$CREW_BOOTSTRAP" = user-data ]; then
   [ -n "$CREW_BUNDLE_SHA" ] || CREW_BUNDLE_SHA=$(ssm_or_empty "$SSM_PREFIX/crew-bundle-sha256")
@@ -361,14 +417,27 @@ FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -v
   -var "crew_bootstrap=$CREW_BOOTSTRAP" -var "crew_bundle_s3_uri=$CREW_BUNDLE_URI" -var "crew_manifest_s3_uri=$CREW_MANIFEST_URI"
   -var "crew_bundle_sha256=$CREW_BUNDLE_SHA" -var "crew_source_revision=$CREW_SOURCE_REVISION"
   -var "chat_context_table_arn=$CHAT_CONTEXT_TABLE_ARN" -var "chat_context_kms_key_arn=$CHAT_CONTEXT_KMS_KEY_ARN")
-# Crew model pin: the flag, else what this environment last applied (SSM crew-model-id,
-# written by the foundation). The foundation only wires gateway_execute_arn (the host role
-# that lets the controller consume enrollments) while the model is pinned, so a re-run
-# without --crew-model-id must keep the pin rather than silently drop it (dev, 2026-10-18).
-[ -n "$CREW_MODEL_ID" ] || CREW_MODEL_ID=$(ssm_or_empty "$SSM_PREFIX/crew-model-id")
-[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-][A-Za-z0-9_.:-]{0,255}$ ]] || inputs_missing "$SSM_PREFIX/crew-model-id is not a valid gateway model id: $CREW_MODEL_ID"
+# Use the model resolved before platform/image provisioning, including an existing
+# environment's SSM pin when no explicit config or CLI model was supplied.
 [ -z "$CREW_MODEL_ID" ] || FOUNDATION_ARGS+=(-var "crew_model_id=$CREW_MODEL_ID")
 FOUNDATION_ARGS+=(-var "run_table_kms_key_arn=$RUN_TABLE_KMS_KEY_ARN")
+# New installs use inactivity leases. Omitted mode on an existing installation
+# preserves its published choice; legacy installations retain their fixed lease.
+LEASE_MODE=$(tfvar "$FOUNDATION_TFVARS" lease_mode)
+if [ -z "$LEASE_MODE" ]; then
+  LEASE_MODE=$(ssm_or_empty "$SSM_PREFIX/lease-mode")
+  if [ -z "$LEASE_MODE" ]; then
+    if [ -n "$(ssm_or_empty "$SSM_PREFIX/deployment-id")" ]; then LEASE_MODE=fixed; else LEASE_MODE=inactivity; fi
+  fi
+fi
+[[ "$LEASE_MODE" = fixed || "$LEASE_MODE" = inactivity ]] || inputs_missing "lease_mode must be fixed or inactivity"
+FOUNDATION_ARGS+=(-var "lease_mode=$LEASE_MODE")
+# Bare Terraform retains legacy fixed-mode timeouts. The canonical inactivity
+# path supplies a short authorization window and 72h grace only when omitted.
+if [ "$LEASE_MODE" = inactivity ]; then
+  [ -n "$(tfvar "$FOUNDATION_TFVARS" max_lease_minutes)" ] || FOUNDATION_ARGS+=(-var "max_lease_minutes=30")
+  [ -n "$(tfvar "$FOUNDATION_TFVARS" idle_stop_minutes)" ] || FOUNDATION_ARGS+=(-var "idle_stop_minutes=4320")
+fi
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tfvar "$FOUNDATION_TFVARS" eks_oidc_provider_arn)" ]; then
   OIDC_ISSUER=$(aws eks describe-cluster --name "adp-${ENVIRONMENT}-eks-cluster" --query 'cluster.identity.oidc.issuer' --output text 2>/dev/null || true)
   [ -n "$OIDC_ISSUER" ] && [ "$OIDC_ISSUER" != "None" ] || inputs_missing "cannot resolve the EKS OIDC issuer for adp-${ENVIRONMENT}-eks-cluster; set eks_oidc_provider_arn in $FOUNDATION_TFVARS"
@@ -474,8 +543,14 @@ else
   RUNTIME_ROLE_ARN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["controller_runtime_role_arn"]["value"])' "$OUTPUTS_JSON")
   [ -n "$RUNTIME_ROLE_ARN" ] || inputs_missing "controller_runtime_role_arn is empty: the tfvars supply controller_principal_arn, so run that principal's controller yourself or clear controller_principal_arn"
   kubectl get namespace "$CONTROLLER_NAMESPACE" >/dev/null 2>&1 || inputs_missing "namespace $CONTROLLER_NAMESPACE does not exist"
+  # envFrom is read only at pod creation. Capacity changes do not change the
+  # release manifest, so bind the pod template to these settings independently.
+  # Always compute it, including retries after the ConfigMap was already updated.
+  CONTROLLER_CONFIG_SHA=$(python3 -c 'import hashlib, json, sys
+value = json.dumps(json.loads(sys.argv[1]), sort_keys=True, separators=(",", ":"))
+print(hashlib.sha256(value.encode()).hexdigest())' "$DESIRED_CM")
   kubectl create configmap dev-box-controller-code -n "$CONTROLLER_NAMESPACE" --from-file="$MODULE_ROOT/controller" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    --dry-run=client -o yaml | kubectl apply --server-side --field-manager=adp-dev-box-controller --force-conflicts -f - >/dev/null
   kubectl create configmap dev-box-release -n "$CONTROLLER_NAMESPACE" --from-file=release.json="$MANIFEST_JSON" --from-file=outputs.json="$OUTPUTS_JSON" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   sed -e "s|__NAMESPACE__|${CONTROLLER_NAMESPACE}|g" \
@@ -484,6 +559,7 @@ else
       -e "s|__GATEWAY_IMAGE__|${GATEWAY_IMAGE}|g" \
       -e "s|__DEPLOYMENT_ID__|${DEPLOYMENT_ID}|g" \
       -e "s|__RELEASE_SHA256__|${RELEASE_SHA}|g" \
+      -e "s|__DEV_BOX_CONFIG_SHA256__|${CONTROLLER_CONFIG_SHA}|g" \
       -e "s|__SOURCE_REVISION__|${SOURCE_SHA}|g" \
       -e "s|__CODE_CONFIGMAP__|dev-box-controller-code|g" \
       -e "s|__RELEASE_CONFIGMAP__|dev-box-release|g" \
@@ -518,6 +594,8 @@ step "[7/7] Live verification"
 VERIFY_CMD="python3 $SCRIPT_DIR/verify-dev-box.py --env $ENVIRONMENT --region $AWS_REGION"
 if [ "$SKIP_VERIFY" = true ]; then
   warn "Skipping live verification (--skip-verify). Run it yourself: $VERIFY_CMD"
+elif [ "$VERIFY_LIVE" = false ]; then
+  warn "Live owner verification disabled (ADP_DEV_BOX_VERIFY_LIVE=false); no owner credentials were read. Acceptance: $VERIFY_CMD"
 else
   HAVE_TOKEN=false
   if [ -n "${ADP_TOKEN:-}" ]; then HAVE_TOKEN=true
@@ -547,6 +625,7 @@ fi
 
 echo ""
 ok "Dev Box stage complete for $ENVIRONMENT (deployment $DEPLOYMENT_ID, image $IMAGE_ID, Crew bootstrap $CREW_BOOTSTRAP, release $RELEASE_SHA)"
-echo "  UI: Settings → Runtime → 'Kiro Crew on my EC2 box', then chat → 'Open my EC2 Crew'"
+echo "  UI: Settings → Dev Box → 'Provision and open my Dev Box' (first use)"
+echo "      Existing boxes show 'Start and open my Dev Box' or 'Open my Dev Box'."
 echo "  Controller: kubectl -n $CONTROLLER_NAMESPACE logs deploy/dev-box-controller"
 echo "  Acceptance: $VERIFY_CMD"

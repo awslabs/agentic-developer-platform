@@ -32,6 +32,9 @@ class SourceArchiveTests(unittest.TestCase):
             (cache / "models.pyc").write_bytes(b"excluded bytecode")
             lock = source / "modules/package-lock.json"
             lock.write_text('{"lockfileVersion": 3}')
+            task_fixture = Path("docs/task-api/contracts/v1/fixtures/valid/bootstrap-codex-response.json")
+            (source / task_fixture).parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / task_fixture, source / task_fixture)
 
             archive = root / "source.zip"
             subprocess.run(
@@ -59,6 +62,7 @@ class SourceArchiveTests(unittest.TestCase):
                 lock.read_bytes(),
             )
             self.assertFalse((extracted / contract / "__pycache__").exists())
+            self.assertEqual((extracted / task_fixture).read_bytes(), (ROOT / task_fixture).read_bytes())
 
     def test_source_packager_still_accepts_a_checkout_without_contracts(self):
         with tempfile.TemporaryDirectory() as temp:

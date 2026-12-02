@@ -52,6 +52,71 @@ run "product_story_dispatch_defaults_off" {
   }
 }
 
+run "gitlab_flows_default_off" {
+  command = plan
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_GITLAB_FLOW_ENABLED == "false" && aws_lambda_function.tick.environment[0].variables.FEATURE_GITLAB_ENABLED == "false" && aws_lambda_function.tick.environment[0].variables.ADP_MODEL_ROOT_BINDINGS_PARAMETER == ""
+    error_message = "GitLab dispatch and its registry must be explicitly enabled."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.tick.policy).Statement : statement if statement.Sid == "ReadGitLabRootBindings"]) == 0
+    error_message = "Disabled GitLab dispatch must not receive root-registry access."
+  }
+}
+
+run "gitlab_flows_require_registry" {
+  command = plan
+  variables {
+    gitlab_flow_enabled = true
+  }
+  expect_failures = [var.model_root_bindings_parameter]
+}
+
+run "gitlab_flows_use_registry_reference" {
+  command = plan
+  variables {
+    gitlab_flow_enabled           = true
+    model_root_bindings_parameter = "/adp/dev/gateway/model-root-bindings"
+  }
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_GITLAB_FLOW_ENABLED == "true" && aws_lambda_function.tick.environment[0].variables.FEATURE_GITLAB_ENABLED == "true" && aws_lambda_function.tick.environment[0].variables.ADP_MODEL_ROOT_BINDINGS_PARAMETER == var.model_root_bindings_parameter && !contains(keys(aws_lambda_function.tick.environment[0].variables), "ADP_MODEL_ROOT_BINDINGS")
+    error_message = "Lambda must receive only the registry reference, avoiding its 4KB environment limit."
+  }
+  assert {
+    condition = one([for statement in jsondecode(aws_iam_role_policy.tick.policy).Statement : statement if statement.Sid == "ReadGitLabRootBindings"]) == jsondecode(jsonencode({
+      Sid      = "ReadGitLabRootBindings", Effect = "Allow", Action = ["ssm:GetParameter"],
+      Resource = ["arn:aws:ssm:us-east-1:123456789012:parameter/adp/dev/gateway/model-root-bindings"]
+    }))
+    error_message = "Enabled GitLab dispatch must be able to read exactly the configured root-registry parameter without writes or tag-dependent access."
+  }
+}
+
+run "gitlab_registry_access_follows_the_configured_parameter" {
+  command = plan
+  variables {
+    environment                   = "staging"
+    gitlab_flow_enabled           = true
+    model_root_bindings_parameter = "/adp/staging/gateway/registered-model-roots"
+  }
+  assert {
+    condition     = one([for statement in jsondecode(aws_iam_role_policy.tick.policy).Statement : statement.Resource if statement.Sid == "ReadGitLabRootBindings"]) == ["arn:aws:ssm:us-east-1:123456789012:parameter/adp/staging/gateway/registered-model-roots"]
+    error_message = "Registry permission must follow the actual reference instead of a hard-coded environment or parameter name."
+  }
+}
+
+run "configured_gitlab_registry_does_not_enable_access" {
+  command = plan
+  variables {
+    gitlab_flow_enabled           = false
+    model_root_bindings_parameter = "/adp/dev/gateway/model-root-bindings"
+    gitlab_automation_table       = "adp-dev-gitlab-automation"
+  }
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_MODEL_ROOT_BINDINGS_PARAMETER == "" && length([for statement in jsondecode(aws_iam_role_policy.tick.policy).Statement : statement if statement.Sid == "ReadGitLabRootBindings"]) == 0
+    error_message = "Providing configuration must not grant registry access before GitLab flow execution is selected."
+  }
+}
+
 run "product_story_dispatch_is_an_independent_explicit_rollout" {
   command = plan
   variables {

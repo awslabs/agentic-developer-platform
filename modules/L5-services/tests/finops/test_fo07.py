@@ -21,7 +21,8 @@ def run_offline(selectors):
                    "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
                    "AWS_EC2_METADATA_DISABLED": "true", "AWS_DEFAULT_REGION": "us-east-1",
                    "PYTHONPATH": os.pathsep.join((str(ROOT / "modules/L5-services/src"),
-                                                   str(ROOT / "modules/gateway/src")))}
+                                                   str(ROOT / "modules/gateway/src"),
+                                                   str(ROOT / "libs/python/adp-common/src")))}
     result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "2",
                              "--dist", "loadfile", *map(str, selectors)],
                             cwd=ROOT, env=environment, capture_output=True, text=True,

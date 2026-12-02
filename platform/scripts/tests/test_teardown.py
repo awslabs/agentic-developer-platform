@@ -837,3 +837,169 @@ def test_help_after_profile_does_not_load_configuration(launcher):
     assert "--aws-profile PROFILE" in result.stdout
     data = json.loads(result.stdout.splitlines()[-1])
     assert "PROFILE_AT_CONFIG" not in data["env"]
+
+
+@pytest.fixture
+def backend_teardown(monkeypatch):
+    path = Path(__file__).resolve().parents[1] / 'teardown.py'
+    spec = importlib.util.spec_from_file_location('backend_retention_teardown', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, 'aws', lambda *a, **kw: pytest.fail('Unexpected AWS call'))
+    monkeypatch.setattr(module, 'command', lambda *a, **kw: pytest.fail('Unexpected command'))
+    return module
+
+
+@pytest.fixture
+def backend_run(backend_teardown, tmp_path, monkeypatch):
+    monkeypatch.setenv('ADP_TEARDOWN_DIR', str(tmp_path / 'evidence'))
+    result = backend_teardown.Run(tmp_path, '123456789012', 'us-east-1', 'dev')
+    result.states = {phase: {} for phase in backend_teardown.ORDER}
+    return result
+
+
+def backend_state(*resources):
+    return {'version': 4, 'lineage': 'original-platform-lineage', 'serial': 9,
+            'resources': [{'mode': 'managed', 'type': kind, 'name': name,
+                           'instances': [{'attributes': attrs}]} for kind, name, attrs in resources]}
+
+
+def backend_policy(bucket):
+    return ('aws_s3_bucket_policy', 'original_binding', {
+        'id': bucket, 'bucket': bucket,
+        'policy': json.dumps({'Version': '2012-10-17', 'Statement': [{
+            'Sid': 'DenyInsecureTransport', 'Effect': 'Deny', 'Principal': '*',
+            'Action': 's3:*', 'Resource': [f'arn:aws:s3:::{bucket}', f'arn:aws:s3:::{bucket}/*'],
+            'Condition': {'Bool': {'aws:SecureTransport': 'false'}}}]})})
+
+
+def deletion(resource):
+    kind, name, attrs = resource
+    return {'address': f'{kind}.{name}', 'type': kind,
+            'change': {'actions': ['delete'], 'before': attrs}}
+
+
+@pytest.mark.parametrize('bucket', ['private-custom-backend', 'adp-terraform-state-123456789012'])
+def test_backend_policy_requires_exact_bucket_context(backend_teardown, bucket):
+    data = backend_state(
+        backend_policy(bucket),
+        ('aws_s3_bucket_policy', 'terraform_state_cross_account', {'id': 'unrelated', 'bucket': 'unrelated'}),
+        ('aws_s3_bucket_policy', 'similar', {'id': bucket + '-other', 'bucket': bucket + '-other'}),
+        ('aws_s3_bucket_policy', 'missing_bucket', {'id': bucket}),
+        ('aws_s3_bucket_lifecycle_configuration', 'codebuild_source_expiry', {'id': bucket, 'bucket': bucket}))
+    assert backend_teardown.protected(data, backend_bucket=bucket) == {'aws_s3_bucket_policy.original_binding'}
+    for context in (None, '', 'other-backend'):
+        assert backend_teardown.protected(data, backend_bucket=context) == set()
+
+
+@pytest.mark.parametrize('expanded_delete', [False, True])
+def test_plan_excludes_backend_policy_and_refuses_expanded_delete(backend_teardown, backend_run, monkeypatch, expanded_delete):
+    retained = backend_policy(backend_run.bucket)
+    application = ('aws_s3_bucket_policy', 'application', {'id': 'app-data', 'bucket': 'app-data'})
+    expiry = ('aws_s3_bucket_lifecycle_configuration', 'codebuild_source_expiry',
+              {'id': backend_run.bucket, 'bucket': backend_run.bucket})
+    data = backend_state(retained, application, expiry)
+    backend_run.prepared['platform'] = []
+    planned = [deletion(application), deletion(expiry)]
+    if expanded_delete:
+        planned.append(deletion(retained))
+    calls = []
+
+    def terraform(phase, *args, **kwargs):
+        calls.append(args)
+        if args == ('state', 'pull'):
+            return json.dumps(data)
+        if args[0] == 'plan':
+            Path(next(arg[5:] for arg in args if arg.startswith('-out='))).write_bytes(b'plan')
+            return 'private plan output'
+        if args[:2] == ('show', '-json'):
+            return json.dumps({'resource_changes': planned})
+        pytest.fail('Unexpected Terraform mutation: ' + str(args))
+
+    monkeypatch.setattr(backend_run, 'tf', terraform)
+    if expanded_delete:
+        with pytest.raises(backend_teardown.TeardownError, match='retained resource aws_s3_bucket_policy.original_binding'):
+            backend_run.plan('platform', 'preflight')
+    else:
+        _, rows = backend_run.plan('platform', 'preflight')
+        assert rows == planned
+        assert json.loads((backend_run.directory / 'platform-retained.json').read_text()) == [{
+            'address': 'aws_s3_bucket_policy.original_binding', 'type': 'aws_s3_bucket_policy', 'id': backend_run.bucket}]
+    targets = {arg for call in calls for arg in call if arg.startswith('-target=')}
+    assert targets == {'-target=aws_s3_bucket_policy.application',
+                       '-target=aws_s3_bucket_lifecycle_configuration.codebuild_source_expiry'}
+
+
+def test_retained_only_state_needs_no_terraform_prepare_or_apply(backend_teardown, backend_run, monkeypatch):
+    original = backend_state(backend_policy(backend_run.bucket))
+    backend_run.states['platform'] = original
+    monkeypatch.setattr(backend_run, 'tf', lambda *a, **kw: pytest.fail('Retained-only state invoked Terraform'))
+    for name in ('runtime_logs', 'runtime_secrets', 'runtime_parameters', 'verify'):
+        monkeypatch.setattr(backend_run, name, Mock())
+    assert backend_run.active(original) == set()
+    assert backend_run.prepare('platform') is False
+    backend_run.execute('platform')
+    assert backend_run.states['platform'] == original
+    assert backend_run.prepared == {}
+
+
+@pytest.mark.parametrize('unexpected_resource', [False, True])
+def test_execute_preserves_backend_policy_binding_and_checks_other_remaining_resources(
+        backend_teardown, backend_run, monkeypatch, unexpected_resource):
+    after = backend_state(backend_policy(backend_run.bucket))
+    if unexpected_resource:
+        after['resources'].extend(backend_state(('aws_s3_bucket_policy', 'application', {'bucket': 'app-data'}))['resources'])
+    backend_run.prepared['platform'] = []
+    for name in ('runtime_logs', 'runtime_secrets', 'runtime_parameters', 'lambda_cleanup',
+                 'stop_keda', 'stage', 'stop_builds', 'verify', 'apply'):
+        monkeypatch.setattr(backend_run, name, Mock())
+    monkeypatch.setattr(backend_run, 'plan', lambda *a: (None, []))
+    monkeypatch.setattr(backend_run, 'tf', lambda *a, **kw: json.dumps(after))
+    if unexpected_resource:
+        with pytest.raises(backend_teardown.TeardownError, match='unexpected resources remain: aws_s3_bucket_policy.application'):
+            backend_run.execute('platform')
+    else:
+        backend_run.execute('platform')
+        assert backend_run.states['platform'] == after
+    saved = json.loads((backend_run.directory / f'platform-{backend_run.sequence}-after.tfstate').read_text())
+    assert saved == after
+    assert saved['resources'][0]['instances'][0]['attributes'] == backend_policy(backend_run.bucket)[2]
+
+
+@pytest.mark.parametrize('retained_policy', [False, True])
+def test_bootstrap_requires_empty_state_even_when_only_backend_policy_remains(
+        backend_teardown, backend_run, monkeypatch, retained_policy):
+    current = backend_state(backend_policy(backend_run.bucket)) if retained_policy else backend_state()
+    backend_run.states['platform'] = current
+    monkeypatch.setattr(backend_teardown, 'Run', lambda *a: backend_run)
+    for name in ('load_states', 'check_network', 'check_account_logging', 'quiesce', 'execute'):
+        monkeypatch.setattr(backend_run, name, Mock())
+    monkeypatch.setattr(backend_run, 'setup_kube', lambda: pytest.fail('Retained-only state requested EKS'))
+    monkeypatch.setattr(backend_run, 'prepare', lambda phase: False)
+    key = 'dev/platform/terraform.tfstate'
+
+    def aws(*args, **kwargs):
+        if args[:2] == ('sts', 'get-caller-identity'):
+            return {'Account': backend_run.account, 'Arn': 'operator'}
+        if args[:2] == ('s3api', 'list-objects-v2'):
+            return {'Contents': [{'Key': key}]}
+        if args[:2] == ('s3api', 'get-object'):
+            Path(args[-1]).write_text(json.dumps(current))
+            return {}
+        pytest.fail('Unexpected AWS operation: ' + str(args))
+
+    monkeypatch.setattr(backend_teardown, 'aws', aws)
+    command = Mock(return_value='source-sha')
+    monkeypatch.setattr(backend_teardown, 'command', command)
+    prompt = Mock(side_effect=[backend_run.account, 'destroy-state'])
+    monkeypatch.setattr('builtins.input', prompt)
+    monkeypatch.delenv('ADP_ACCOUNT_ID', raising=False)
+    if retained_policy:
+        with pytest.raises(backend_teardown.TeardownError, match='Backend still contains tracked resources in ' + key):
+            backend_teardown.main(['--root', str(backend_run.root), '--bootstrap'])
+        assert prompt.call_count == 1
+        assert not any(call.args[0][0] == 'bash' for call in command.call_args_list)
+    else:
+        backend_teardown.main(['--root', str(backend_run.root), '--bootstrap'])
+        assert prompt.call_count == 2
+        command.assert_any_call(['bash', backend_run.root / 'platform/scripts/bootstrap-destroy.sh'], capture=False)

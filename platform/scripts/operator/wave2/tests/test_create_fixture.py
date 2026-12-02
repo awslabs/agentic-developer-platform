@@ -583,6 +583,32 @@ def test_a_protected_worker_is_actually_created_and_bound(run_create, tmp_path) 
     assert record["worker"]["control_endpoint"] == FIXTURE_ENDPOINT
 
 
+@pytest.mark.parametrize("deadline, expected", [(None, 1800), ("900", 900)])
+def test_worker_deadline_reaches_created_job(run_create, tmp_path, deadline, expected):
+    args = _worker_args(tmp_path)
+    if deadline is not None:
+        args += ["--worker-deadline-seconds", deadline]
+    run = run_create(_worker_rules(), args=args)
+    assert run.rc == 0, run.output
+    job = json.loads((run.tmp / "evidence/manifests/20-worker.json").read_text())["items"][0]
+    assert job["spec"]["activeDeadlineSeconds"] == expected
+    report = json.loads((run.tmp / "evidence/manifests/composition-report.json").read_text())
+    assert report["worker"]["active_deadline_seconds"] == expected
+    assert job["spec"]["backoffLimit"] == 0
+    assert any("kubectl create" in call and "20-worker" in call for call in run.calls)
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "1.5", "abc", "0900", "+900", "900 ",
+                                 "9223372036854775808", "9" * 20])
+def test_invalid_worker_deadline_refuses_before_cloud_or_evidence(run_create, bad):
+    run = run_create([], args=["--worker-deadline-seconds", bad])
+    assert run.rc == 2, run.output
+    assert "--worker-deadline-seconds must be a positive decimal integer" in run.output
+    assert run.calls == []
+    assert not (run.tmp / "evidence").exists()
+    assert not (run.tmp / "ledger.json").exists()
+
+
 def test_the_worker_job_and_pod_are_both_recorded_with_server_uids(run_create, tmp_path) -> None:
     """Teardown deletes by uid, so anything unrecorded is something nobody can remove.
 

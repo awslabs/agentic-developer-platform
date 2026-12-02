@@ -254,3 +254,94 @@ class GitHubTrackerProvider:
             # provider bodies or signed URLs, and this text reaches logs.
             raise TrackerProviderError("Tracker credentials are unavailable.") from None
         return token
+
+
+class GitlabTrackerProvider:
+    """Project-scoped issue projection and ADP parent links on GitLab editions."""
+
+    def __init__(self, binding=None, *, client=None):
+        self.binding, self.client = binding, client
+
+    async def _api(self, *, org_id, installation_id, repo, repository_id=None):
+        from .gitlab_provider import GitlabFlowClient
+
+        try:
+            api = self.client or await GitlabFlowClient.for_binding(self.binding)
+            bound = api.binding
+            if (
+                installation_id is not None
+                or bound.org_id != org_id
+                or bound.repo != repo
+                or repository_id is not None
+                and repository_id != bound.provider_repository_id
+            ):
+                raise ValueError()
+            return api
+        except Exception:
+            raise TrackerProviderError("GitLab tracker Product scope could not be verified.") from None
+
+    @staticmethod
+    async def _issue(api, number):
+        if type(number) is not int or number < 1:
+            raise TrackerProviderError("GitLab tracker issue is invalid.")
+        value = await api.get(f"/issues/{number}")
+        # The issue API supports both legacy issue and current work-item UI links.
+        if (
+            not isinstance(value, dict)
+            or value.get("iid") != number
+            or value.get("project_id") != api.binding.provider_repository_id
+            or type(value.get("id")) is not int
+            or value["id"] < 1
+            or value.get("web_url")
+            not in tuple(f"{api.binding.provider_instance}/{api.binding.repo}/-/{kind}/{number}" for kind in ("issues", "work_items"))
+        ):
+            raise TrackerProviderError("GitLab tracker issue identity changed.")
+        return value
+
+    async def read_issue_body(self, *, org_id, installation_id, repo, issue_number, repository_id=None):
+        api = await self._api(org_id=org_id, installation_id=installation_id, repo=repo, repository_id=repository_id)
+        try:
+            value = await self._issue(api, issue_number)
+            return value.get("description") or ""
+        except Exception:
+            raise TrackerProviderError("The GitLab tracker issue could not be read.") from None
+
+    async def write_issue_body(self, *, org_id, installation_id, repo, issue_number, body, repository_id=None):
+        if not isinstance(body, str) or not body.strip() or len(body) > _MAX_BODY:
+            raise TrackerProviderError("GitLab tracker body must be nonempty and within its size limit.")
+        api = await self._api(org_id=org_id, installation_id=installation_id, repo=repo, repository_id=repository_id)
+        try:
+            before = await self._issue(api, issue_number)
+            await api.request("PUT", f"/issues/{issue_number}", body={"description": body})
+            after = await self._issue(api, issue_number)
+            if after["id"] != before["id"] or after.get("description") != body:
+                raise ValueError()
+        except Exception:
+            # The outbox retains intent and reconciles the region on a later tick.
+            raise TrackerProviderError("GitLab tracker update requires reconciliation.") from None
+
+    async def read_sub_issues(self, *, org_id, installation_id, repo, issue_number, repository_id, readable_repositories=None):
+        api = await self._api(org_id=org_id, installation_id=installation_id, repo=repo, repository_id=repository_id)
+        try:
+            await self._issue(api, issue_number)
+            links = await api.pages(f"/issues/{issue_number}/links")
+            children, seen = [], set()
+            for link in links:
+                if link.get("project_id") != repository_id:
+                    raise TrackerProviderError("GitLab child discovery requires links within the registered Product project.")
+                child = await self._issue(api, link.get("iid"))
+                if child["id"] != link.get("id") or child["id"] in seen:
+                    raise ValueError()
+                seen.add(child["id"])
+                # Same representation as native GitLab PM/Architect; related
+                # links alone are never interpreted as parentage or dependency.
+                if f"ADP parent: {issue_number}\n" not in (child.get("description") or ""):
+                    continue
+                children.append({**child, "number": child["iid"], "repository": repo, "provider": "gitlab"})
+                if len(children) > 40:
+                    raise TrackerProviderError("GitLab child listing exceeds the planner limit.")
+            return children
+        except TrackerProviderError:
+            raise
+        except Exception:
+            raise TrackerProviderError("GitLab child listing could not be verified completely.") from None

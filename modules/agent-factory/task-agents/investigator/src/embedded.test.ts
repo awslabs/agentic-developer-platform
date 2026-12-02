@@ -53,11 +53,12 @@ async function runChild(options: {
   /** Extra environment for the child. Deliberately minimal by default. */
   env?: Record<string, string>;
   timeoutMs?: number;
+  setup?: boolean;
 }): Promise<{ frames: Observed[]; stderr: string; exitCode: number; startedAt: number }> {
   const startedAt = Date.now();
   const child: ChildProcessWithoutNullStreams = spawn(
     process.execPath,
-    [ENTRYPOINT, '--embedded'],
+    [ENTRYPOINT, '--embedded', ...(options.setup ? ['--l5-setup'] : [])],
     {
       // No AWS, GitHub, gateway or customer credential is passed. PATH only, so
       // the run is genuinely credential-free rather than inheriting the suite's
@@ -139,6 +140,100 @@ function confirmModel(frame: Record<string, unknown>, send: (f: unknown) => void
 }
 
 describe('embedded run over the real process protocol', () => {
+  test('three setup turns preserve original assistant blocks without publishing opaque state', async () => {
+    const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'signed-state', capability: 'investigation',
+      discovery: { version: 2, max_reads: 8 }, current_values: {}, evidence: [] };
+    const prior: unknown[][] = [];
+    let turns = 0;
+    let reads = 0;
+    const result = await runChild({ setup: true,
+      start: startFrame({ inputs: { l5_setup: context }, tool_grants: ['l5_setup.inspect'] }),
+      respond(frame, send) {
+        if (frame.type === 'model.request') {
+          const messages = frame.messages as { role: string; content: unknown }[];
+          assert.deepEqual(messages.filter(m => m.role === 'assistant').map(m => m.content), prior);
+          turns++;
+          const raw = turns < 3 ? { inspect: [
+            { kind: 'repository_tree', path: '', offset: 0 },
+            { kind: 'repository_tree', path: 'infra', offset: 0 },
+            { kind: 'repository_file', path: 'infra/main.tf', offset: 0 },
+          ] } : { schema_version: context.schema_version, context_id: context.context_id,
+            capability: context.capability, values: {}, sources: {}, notes: ['No verified workload was supplied.'] };
+          const content = [
+            { type: 'thinking', thinking: '', signature: `opaque-signature-${turns}` },
+            // Formatting must survive parsing and validation unchanged.
+            { type: 'text', text: '\n' + JSON.stringify(raw, null, 2) + '\n' },
+          ];
+          prior.push(content);
+          send({ protocol_version: 1, type: 'model.result', request_id: randomUUID(), task_id: frame.task_id,
+            turn_id: frame.turn_id, operation_status: 'confirmed', content, stop_reason: 'end_turn' });
+        } else if (frame.type === 'tool.request') {
+          reads++;
+          send({ protocol_version: 1, type: 'tool.result', request_id: frame.request_id, task_id: frame.task_id,
+            tool: frame.tool, operation_status: 'confirmed', result: { evidence: [{ id: `read:${reads}`, kind: 'repository_file', value: { exists: true } }] },
+            artifact: { artifact_id: 'art_' + randomUUID(), content_type: 'application/json', content_sha256: 'a'.repeat(64), byte_length: 10 } });
+        }
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(turns, 3);
+    assert.equal(reads, 6);
+    const published = result.frames.filter(({ frame }) => ['progress', 'result', 'error'].includes(String(frame.type)));
+    assert.ok(published.some(({ frame }) => frame.type === 'result'));
+    assert.ok(!JSON.stringify(published).includes('opaque-signature'));
+    assert.ok(!result.stderr.includes('opaque-signature'));
+  });
+
+  for (const capability of ['release_readiness', 'release_verification']) {
+    test(`${capability} packaged guidance works through the real Task protocol`, async () => {
+      const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'release-stdio', capability,
+        current_values: {}, evidence: [] };
+      let turns = 0;
+      const result = await runChild({ setup: true,
+        start: startFrame({ inputs: { l5_setup: context } }),
+        env: { NODE_OPTIONS: `--require=${NETWORK_DENY_HOOK}` },
+        respond(frame, send) {
+          if (frame.type === 'model.request') {
+            turns++;
+            confirmModel(frame, send, JSON.stringify({ schema_version: context.schema_version,
+              context_id: context.context_id, capability, values: {}, sources: {},
+              notes: ['No source or deployment evidence was supplied.'] }));
+          }
+        },
+      });
+      assert.equal(result.exitCode, 0, JSON.stringify(result.frames.at(-1)?.frame));
+      assert.equal(turns, 1);
+      assert.equal(result.frames.at(-1)?.frame.type, 'result');
+    });
+  }
+  test('setup inspections cross real stdio and return before the next model decision', async () => {
+    const values = { binding_id: 'space', workload_kind: 'lambda', resource_arn: 'function', telemetry_arn: 'logs', reader_mode: 'managed' };
+    const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'setup-stdio', capability: 'investigation',
+      discovery: { version: 1 }, current_values: {}, evidence: [{ id: 'saved', kind: 'investigation_target', value: values }] };
+    let turns = 0;
+    const result = await runChild({ setup: true,
+      start: startFrame({ inputs: { l5_setup: context }, tool_grants: ['l5_setup.inspect'] }),
+      env: { NODE_OPTIONS: `--require=${NETWORK_DENY_HOOK}` },
+      respond(frame, send) {
+        if (frame.type === 'model.request') {
+          turns++;
+          confirmModel(frame, send, JSON.stringify(turns === 1 ? { inspect: [
+            { kind: 'deployment', target_id: 'saved' }, { kind: 'alarms', target_id: 'saved' },
+          ] } : { schema_version: context.schema_version, context_id: context.context_id, capability: context.capability,
+            values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'saved'])), notes: ['Deployment observed; no alarm in the checked metrics.'] }));
+        } else if (frame.type === 'tool.request') {
+          const payload = frame.payload as Record<string, unknown>;
+          send({ protocol_version: 1, type: 'tool.result', task_id: frame.task_id, request_id: frame.request_id,
+            tool: 'l5_setup.inspect', operation_status: 'confirmed', result: { evidence: [{ id: `read:${frame.request_id}`, kind: payload.kind, value: { exists: true } }] },
+            artifact: { artifact_id: 'art_' + randomUUID(), content_type: 'application/json', content_sha256: 'a'.repeat(64), byte_length: 100 } });
+        }
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stderr + JSON.stringify(result.frames.at(-1)?.frame));
+    assert.equal(result.frames.filter(f => f.frame.type === 'tool.request').length, 2);
+    assert.equal(turns, 2);
+    assert.equal(result.frames.at(-1)?.frame.type, 'result');
+  });
   test('completes a useful task with no credentials and observed network denial', async () => {
     const { frames, stderr, exitCode } = await runChild({
       start: startFrame(),
@@ -349,6 +444,29 @@ describe('embedded run over the real process protocol', () => {
     assert.equal(frames.some((f) => f.frame['type'] === 'result'), false);
   });
 
+  for (const setup of [false, true]) test(`provider refusal stops ${setup ? 'setup' : 'investigation'} without a correction call`, async () => {
+    let modelRequests = 0;
+    const { frames, exitCode } = await runChild({
+      setup,
+      start: startFrame(setup ? { inputs: { l5_setup: { schema_version: 'l5.setup-autofill.v1',
+        context_id: 'refusal-fixture', capability: 'release_readiness', current_values: {}, evidence: [] } } } : {}),
+      respond: (frame, send) => {
+        if (frame.type === 'model.request') {
+          modelRequests++;
+          send({ protocol_version: 1, type: 'model.result', request_id: randomUUID(),
+            task_id: frame.task_id, turn_id: frame.turn_id, operation_status: 'confirmed',
+            content: [], stop_reason: 'refusal', error_code: null });
+        }
+      },
+    });
+    assert.equal(exitCode, 1);
+    assert.equal(modelRequests, 1);
+    const error = frames.find(f => f.frame.type === 'error')?.frame;
+    assert.equal(error?.code, 'process_failed');
+    assert.match(String(error?.message), /model provider refused/);
+    assert.equal(frames.some(f => f.frame.type === 'result' || f.frame.type === 'tool.request'), false);
+  });
+
   test('typed cancellation yields a cancelled frame and no result', async () => {
     const startedAt = Date.now();
     const { frames, exitCode } = await runChild({
@@ -463,7 +581,7 @@ for (const count of [1, 4]) {
         confirmModel(frame, send, REPORT_JSON);
       }
     }});
-    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.exitCode, 0, result.stderr + JSON.stringify(result.frames.at(-1)?.frame));
     assert.equal(modelCalls, 1);
     const terminal = result.frames.find(({frame}) => frame['type'] === 'result')?.frame;
     const report = terminal?.['report'] as { uncertainties: string[]; findings: Array<{evidence_refs: string[]}> };
@@ -485,4 +603,37 @@ test('incomplete artifact transfer fails before any model request', async () => 
   assert.notEqual(result.exitCode, 0);
   assert.ok(!result.frames.some(({ frame }) => frame['type'] === 'model.request'));
   assert.match(result.stderr, /incomplete/);
+});
+
+test('automatic setup crosses real stdio from discovery to its retained verification result', async () => {
+  const values = { binding_id: 'space', workload_kind: 'lambda', resource_arn: 'function', telemetry_arn: 'logs', reader_mode: 'managed' };
+  const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'setup-execution-stdio', capability: 'investigation',
+    discovery: { version: 2, max_reads: 32 }, execution: { mode: 'configure_and_test', expires_at: new Date(Date.now()+3600000).toISOString() },
+    current_values: {}, evidence: [{ id: 'saved', kind: 'investigation_target', value: values }] };
+  let turns = 0;
+  const stages = ['validating', 'authorizing', 'testing', 'ready'];
+  const result = await runChild({ setup: true,
+    start: startFrame({ inputs: { l5_setup: context }, tool_grants: ['l5_setup.inspect', 'l5_setup.execute'] }),
+    env: { NODE_OPTIONS: `--require=${NETWORK_DENY_HOOK}` },
+    respond(frame, send) {
+      if (frame.type === 'model.request') {
+        turns++;
+        confirmModel(frame, send, JSON.stringify(turns === 1 ? { inspect: ['deployment', 'alarms', 'reader'].map(kind => ({ kind, target_id: 'saved' })) }
+          : { schema_version: context.schema_version, context_id: context.context_id, capability: context.capability,
+            values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'saved'])), notes: [] }));
+      } else if (frame.type === 'tool.request') {
+        const payload = frame.payload as Record<string, unknown>;
+        const executing = frame.tool === 'l5_setup.execute';
+        const value = executing ? { phase: payload.action === 'status' ? 'discovering' : stages.shift(), verified_native_reads: ['logs', 'workload'] } : { exists: true };
+        send({ protocol_version: 1, type: 'tool.result', task_id: frame.task_id, request_id: frame.request_id,
+          tool: frame.tool, operation_status: 'confirmed', result: { evidence: [{ id: 'read:' + frame.request_id, kind: executing ? 'setup_execution' : payload.kind, value }] },
+          artifact: { artifact_id: 'art_' + randomUUID(), content_type: 'application/json', content_sha256: 'a'.repeat(64), byte_length: 100 } });
+      }
+    },
+  });
+  assert.equal(result.exitCode, 0, result.stderr + JSON.stringify(result.frames.at(-1)?.frame));
+  assert.equal(turns, 2);
+  assert.deepEqual(stages, []);
+  const report = result.frames.at(-1)?.frame.report as { documents: Array<{name: string; content: string}> };
+  assert.equal(JSON.parse(report.documents.find(d => d.name === 'setup-execution.json')!.content).phase, 'ready');
 });

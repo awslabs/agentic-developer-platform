@@ -189,10 +189,14 @@ function findPendingGate(cwd: string, issueNumber?: string): { stage: string; st
  * Normalize a stage name to kebab-case (e.g. "Requirements Analysis" → "requirements-analysis").
  */
 export function normalizeStageId(raw: string): string {
-  return raw
+  const normalize = (value: string) => value
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+  // Stage notes are presentation, not a new gate identity. Preserve unknown
+  // names rather than assigning approval semantics to an unrecognized stage.
+  const base = normalize(raw.replace(/\s*\([^)]*\)\s*$/, ''));
+  return Object.hasOwn(GATE_APPROVAL_EFFECTS, base) ? base : normalize(raw);
 }
 
 /**
@@ -222,8 +226,8 @@ export const GATE_APPROVAL_EFFECTS: Record<string, string> = {
   'intent-capture': 'Approve the problem and scope so the next planned inception stage can begin.',
   'reverse-engineering': 'Approve the current-system assessment so requirements can be prepared.',
   'requirements-analysis': 'Approve the requirements so delivery planning can begin.',
-  'delivery-planning': 'Approve the delivery plan so story issues and execution drafts can be prepared; execution still requires the loop-proposal gate.',
-  'loop-proposal': 'Approve the reviewed execution scope and target environment, allowing delivery-loop issues to be created and construction/deployment to start, subject to existing checks.',
+  'delivery-planning': 'Approve the delivery plan so story issues and an inert engine draft can be prepared; execution still requires separate human engine-plan acceptance.',
+  'loop-proposal': 'Approve the reviewed authoring artifacts and handoff; execution requires separate human acceptance of the exact registered engine plan.',
 };
 
 /** Link only to a clean, tracked revision confirmed present on GitHub. */

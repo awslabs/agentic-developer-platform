@@ -104,6 +104,37 @@ async def settled(settlement, usage, *, stream):
     return kwargs
 
 
+async def test_cancel_after_delta_settles_already_received_usage_without_another_read(settlement):
+    delta = b'data: {"type":"response.output_text.delta","delta":"hi"}\n\n'
+    terminal = b'data: {"type":"response.completed","response":{"usage":{"input_tokens":500,"output_tokens":16}}}\n\n'
+
+    class BufferedTerminal(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield delta + terminal
+            raise AssertionError("Cancellation must not start another upstream read")
+
+    auth = MagicMock()
+    auth.sign.return_value = {}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=BufferedTerminal()))) as client:
+        service = mantle_service.MantlePassthroughService(auth, "https://bedrock-runtime.us-east-1.amazonaws.com", http_client=client)
+        result = await service.create_response(
+            json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 16}).encode(),
+            context(),
+            stream=True,
+            model=MODEL,
+            request_id="buffered-receipt",
+        )
+        assert await anext(result) == delta
+        await result.aclose()
+    settlement.assert_awaited_once()
+    assert settlement.await_args.kwargs["usage_known"] is True
+    assert settlement.await_args.kwargs["actual_cost_usd"] > 0
+    assert not settlement.await_args.kwargs.get("retain_failed_bound", False)
+    logged = mantle_service.UsageService(None).log_request.await_args.kwargs
+    assert logged["reservation_usage_known"] is True
+    assert logged["status_code"] == 499
+
+
 async def test_usage_write_failure_retains_hold_and_reports_failure(settlement, caplog):
     usage_service = mantle_service.UsageService(None)
     usage_service.log_request.side_effect = RuntimeError("test-private-sql-bind")

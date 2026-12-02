@@ -15,6 +15,8 @@ import unittest
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "deploy.sh"
 IMAGE = "registry.example/insights@sha256:" + "a" * 64
 DISTILLER_IMAGE = "registry.example/distiller@sha256:" + "b" * 64
+KMS_KEY_ARN = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001"
+WORKER_IMAGE = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:" + "d" * 64
 PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(
     bytes.fromhex("302a300506032b6570032100") + b"x" * 32).decode() + "\n-----END PUBLIC KEY-----\n"
 AUTHORITY = "http://bedrockgateway.adp-gateway.svc.cluster.local:80"
@@ -57,6 +59,40 @@ if command == "terraform":
                 source = pathlib.Path(arg.removeprefix("-var-file="))
                 assert source.stat().st_mode & 0o077 == 0
                 pathlib.Path(os.environ["TEST_VARIABLES"]).write_text(source.read_text())
+        saved_plan = next((arg.removeprefix("-out=") for arg in args if arg.startswith("-out=")), None)
+        if saved_plan:
+            variables = dict(arg.removeprefix("-var=").split("=", 1) for arg in args if arg.startswith("-var="))
+            pathlib.Path(saved_plan).write_text(json.dumps(variables))
+    elif action == "apply":
+        pathlib.Path(os.environ["TEST_STATE"]).write_text(pathlib.Path(args[-1]).read_text())
+    elif action == "show":
+        if os.environ.get("TEST_STATE_FAIL"):
+            sys.exit(46)
+        state = pathlib.Path(os.environ["TEST_STATE"])
+        variables = json.loads(state.read_text()) if state.exists() else {}
+        resources = []
+        if variables.get("insights_source_refresh_enabled") == "true":
+            env = [{"name": name, "value": variables.get(variable, default)} for name, variable, default in (
+                ("INSIGHTS_SOURCE_REFRESH_ENABLED", "insights_source_refresh_enabled", "false"),
+                ("INSIGHTS_NATIVE_REFRESH_ENABLED", "insights_native_refresh_enabled", "false"),
+                ("INSIGHTS_CELL_ID", "insights_cell_id", ""),
+                ("INSIGHTS_SERVICE_GATEWAY_URL", "insights_service_gateway_url", ""),
+                ("INSIGHTS_EXPORT_GATEWAY_URL", "insights_export_gateway_url", ""),
+            )]
+            resources.append({"address": os.environ.get("TEST_PRIMARY_ADDRESS", "kubernetes_cron_job_v1.continuous[0]"), "values": {
+                "spec": [{"job_template": [{"spec": [{"template": [{"spec": [{"container": [
+                    {"name": "controller", "env": env}
+                ]}]}]}]}]}]
+            }})
+            for cell in json.loads(variables.get("insights_additional_cell_ids", "[]")):
+                extra = json.loads(json.dumps(resources[0]))
+                extra["address"] = "kubernetes_cron_job_v1.continuous[" + json.dumps(cell) + "]"
+                for item in extra["values"]["spec"][0]["job_template"][0]["spec"][0]["template"][0]["spec"][0]["container"][0]["env"]:
+                    if item["name"] == "INSIGHTS_CELL_ID": item["value"] = cell
+                resources.append(extra)
+        print(os.environ.get("TEST_STATE_JSON", json.dumps({"format_version": "1.0", "values": {
+            "root_module": {"resources": resources}
+        }})))
     elif action == "output":
         if not backend.exists():
             sys.exit("Backend initialization required")
@@ -64,7 +100,8 @@ if command == "terraform":
             print("State read failed", file=sys.stderr)
             sys.exit(42)
         outputs = {name: {"value": os.environ[variable]} for name, variable in (
-            ("emitter_image", "TEST_EXISTING_IMAGE"), ("distiller_image", "TEST_EXISTING_DISTILLER_IMAGE")
+            ("emitter_image", "TEST_EXISTING_IMAGE"), ("distiller_image", "TEST_EXISTING_DISTILLER_IMAGE"),
+            ("worker_image", "TEST_EXISTING_WORKER_IMAGE")
         ) if variable in os.environ}
         if "-json" in args:
             print(os.environ.get("TEST_OUTPUT_JSON", json.dumps(outputs)))
@@ -101,12 +138,28 @@ class DeployScriptTest(unittest.TestCase):
             "TEST_BACKEND": str(self.backend),
             "TEST_RECEIVER_READS": str(bin_dir / "receiver-reads"),
             "TEST_VARIABLES": str(bin_dir / "variables"),
+            "TEST_STATE": str(bin_dir / "state"),
             "TEST_RECEIVER_KEYS": json.dumps({"test-key": PUBLIC_PEM}),
             "TEST_RECEIVER_URL": AUTHORITY,
         }
 
     def invoke(self, *args, env=None):
         return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env or self.env)
+
+    def test_unrelated_stages_preserve_rollout_owned_distiller(self):
+        workloads = (SCRIPT.parent / "platform/workloads.tf").read_text()
+        deployment = workloads.split('resource "kubernetes_deployment_v1" "service" {', 1)[1].split('\nresource ', 1)[0]
+        self.assertRegex(deployment, r'ignore_changes\s*=\s*\[\s*spec\[0\]\.replicas\s*[,\]]')
+        for stage in (("--infra",), ("--emitter", "--image", IMAGE), ("--worker", "--image", WORKER_IMAGE)):
+            with self.subTest(stage=stage):
+                result = self.invoke(*stage, "--env", "dev", "--region", "us-east-1", env=self.env | {
+                    "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE,
+                })
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self.log.read_text()
+                self.assertIn(f"-var=distiller_image={DISTILLER_IMAGE}", calls)
+                self.assertNotIn("kubectl", calls)
+                self.log.unlink()
 
     def test_plan_shows_changes_without_applying(self):
         result = self.invoke("--infra", "--plan", "--env", "dev", "--region", "us-east-1")
@@ -120,6 +173,7 @@ class DeployScriptTest(unittest.TestCase):
         plan = next(shlex.split(call) for call in calls.splitlines() if " plan " in call)
         self.assertIn("-var=emitter_image=", plan)
         self.assertIn("-var=distiller_image=", plan)
+        self.assertIn("-var=worker_image=", plan)
         self.assertFalse(pathlib.Path(self.env["TEST_RECEIVER_READS"]).exists())
         self.assertIn("output -json", calls)
         self.assertNotIn("output -raw", calls)
@@ -129,8 +183,140 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(" apply -input=false ", self.log.read_text())
 
+    def test_continuous_stage_reuses_reviewed_images_and_requires_explicit_admission(self):
+        settings = self.env | {
+            "TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_WORKER_IMAGE": WORKER_IMAGE,
+            "ADP_CONTINUOUS_EMITTER_IMAGE": IMAGE, "ADP_CONTINUOUS_WORKER_IMAGE": WORKER_IMAGE,
+            "TF_VAR_insights_cell_id": "cell-a", "TF_VAR_enable_worker_repository": "true",
+            "TF_VAR_insights_service_gateway_url": "https://service.example/dev",
+            "TF_VAR_insights_export_gateway_url": "https://service.example/dev/agent",
+        }
+        args = ("--continuous", "--env", "dev", "--region", "us-east-1")
+        for missing in ("ADP_CONTINUOUS_EMITTER_IMAGE", "ADP_CONTINUOUS_WORKER_IMAGE",
+                        "TF_VAR_insights_cell_id", "TF_VAR_enable_worker_repository"):
+            with self.subTest(missing=missing):
+                result = self.invoke(*args, env=settings | {missing: ""})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.log.exists() and " apply " in self.log.read_text())
+                self.log.unlink(missing_ok=True)
+        result = self.invoke(*args, env=settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text()
+        for binding in ("-var=insights_source_refresh_enabled=true", "-var=insights_native_refresh_enabled=true",
+                        "-var=insights_cell_id=cell-a", "-var=worker_image=" + WORKER_IMAGE):
+            self.assertIn(binding, calls)
+        self.assertIn(" apply -input=false ", calls)
+
+    def test_enabled_collection_survives_worker_recovery_and_ordinary_releases(self):
+        settings = self.env | {
+            "TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_WORKER_IMAGE": WORKER_IMAGE,
+            "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE,
+            "ADP_CONTINUOUS_EMITTER_IMAGE": IMAGE, "ADP_CONTINUOUS_WORKER_IMAGE": WORKER_IMAGE,
+            "TF_VAR_insights_cell_id": "cell-a", "TF_VAR_enable_worker_repository": "true",
+            "TF_VAR_insights_service_gateway_url": "https://service.example/dev",
+            "TF_VAR_insights_export_gateway_url": "https://service.example/dev/agent",
+        }
+        result = self.invoke("--continuous", "--env", "dev", "--region", "us-east-1", env=settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ordinary = settings | {"TF_VAR_insights_cell_id": "", "TF_VAR_insights_source_refresh_enabled": "false",
+                               "TF_VAR_insights_native_refresh_enabled": "false",
+                               "TF_VAR_insights_service_gateway_url": "", "TF_VAR_insights_export_gateway_url": ""}
+        recovery_image = WORKER_IMAGE.rsplit(":", 1)[0] + ":" + "e" * 64
+        for stage in (("--worker", "--image", recovery_image), ("--infra",),
+                      ("--emitter", "--image", IMAGE), ("--distiller", "--image", DISTILLER_IMAGE)):
+            with self.subTest(stage=stage):
+                self.log.unlink()
+                result = self.invoke(*stage, "--env", "dev", "--region", "us-east-1", env=ordinary)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                plan = next(shlex.split(call) for call in self.log.read_text().splitlines() if " plan " in call)
+                self.assertIn("-var=insights_source_refresh_enabled=true", plan)
+                self.assertIn("-var=insights_native_refresh_enabled=true", plan)
+                self.assertIn("-var=insights_cell_id=cell-a", plan)
+                self.assertIn("-var=insights_service_gateway_url=https://service.example/dev", plan)
+                self.assertIn("-var=insights_export_gateway_url=https://service.example/dev/agent", plan)
+                self.assertIn("-var=emitter_image=" + IMAGE, plan)
+                self.assertIn("-var=distiller_image=" + DISTILLER_IMAGE, plan)
+                if stage[0] == "--worker":
+                    self.assertIn("-var=worker_image=" + recovery_image, plan)
+                    ordinary["TEST_EXISTING_WORKER_IMAGE"] = recovery_image
+
+    def test_explicit_project_schedule_maintenance_requires_enabled_collection(self):
+        args = ("--infra", "--additional-cells", '["cell-b"]', "--env", "dev", "--region", "us-east-1")
+        result = self.invoke(*args)
+        self.assertNotEqual(result.returncode, 0)
+        state = pathlib.Path(self.env["TEST_STATE"])
+        state.write_text(json.dumps({"insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "false",
+            "insights_cell_id": "cell-a", "insights_service_gateway_url": "https://service.example/dev"}))
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(state.read_text())["insights_additional_cell_ids"], '["cell-b"]')
+
+    def test_additional_project_schedules_survive_ordinary_releases(self):
+        state = pathlib.Path(self.env["TEST_STATE"])
+        for address in ('kubernetes_cron_job_v1.continuous[0]', 'kubernetes_cron_job_v1.continuous["primary"]'):
+            with self.subTest(address=address):
+                state.write_text(json.dumps({
+                    "insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "false",
+                    "insights_cell_id": "cell-a", "insights_additional_cell_ids": '["cell-b","cell-c"]',
+                    "insights_service_gateway_url": "https://service.example/dev",
+                }))
+                result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1", env=self.env | {
+                    "TEST_PRIMARY_ADDRESS": address, "TF_VAR_insights_additional_cell_ids": "[]"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(state.read_text())["insights_additional_cell_ids"], '["cell-b","cell-c"]')
+
+    def test_collection_is_default_off_and_requires_explicit_disable(self):
+        result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1",
+                             env=self.env | {"TEST_STATE_JSON": '{"format_version":"1.0"}'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = pathlib.Path(self.env["TEST_STATE"])
+        self.assertEqual(json.loads(state.read_text())["insights_source_refresh_enabled"], "false")
+        enabled = {"insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "true",
+                   "insights_cell_id": "cell-a"}
+        state.write_text(json.dumps(enabled))
+        result = self.invoke("--disable-continuous", "--plan", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(state.read_text()), enabled)
+        for stage in ("--disable-continuous", "--infra"):
+            result = self.invoke(stage, "--env", "dev", "--region", "us-east-1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved = json.loads(state.read_text())
+            self.assertEqual(saved["insights_source_refresh_enabled"], "false")
+            self.assertEqual(saved["insights_native_refresh_enabled"], "false")
+
+    def test_ordinary_release_retains_source_only_collection(self):
+        pathlib.Path(self.env["TEST_STATE"]).write_text(json.dumps({
+            "insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "false",
+            "insights_cell_id": "cell-a",
+            "insights_service_gateway_url": "https://service.example/dev",
+        }))
+        result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-var=insights_source_refresh_enabled=true", self.log.read_text())
+        self.assertIn("-var=insights_native_refresh_enabled=false", self.log.read_text())
+
+    def test_ordinary_release_refuses_unreadable_or_invalid_controller_state(self):
+        for settings in ({"TEST_STATE_FAIL": "1"}, {"TEST_STATE_JSON": "not-json"},
+                         {"TEST_STATE_JSON": '{"format_version":"1.0","values":null}'}):
+            with self.subTest(settings=settings):
+                self.log.unlink(missing_ok=True)
+                result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1", env=self.env | settings)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(" plan ", self.log.read_text())
+
+        for settings in ({"insights_native_refresh_enabled": "invalid"}, {"insights_cell_id": ""}):
+            with self.subTest(settings=settings):
+                self.log.unlink()
+                pathlib.Path(self.env["TEST_STATE"]).write_text(json.dumps({
+                    "insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "true",
+                    "insights_cell_id": "cell-a",
+                } | settings))
+                result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(" plan ", self.log.read_text())
+
     def test_bootstrap_emits_policy_without_aws_calls(self):
-        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         policy = json.loads(result.stdout)
         identity_read = next(statement for statement in policy["Statement"]
@@ -138,16 +324,30 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(set(identity_read["Resource"]), {
             "arn:aws:iam::000000000000:role/adp-dev-insights-emitter",
             "arn:aws:iam::000000000000:role/adp-dev-insights-distiller",
+            "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader",
         })
         self.assertTrue(all(action.startswith(("iam:Get", "iam:List"))
                             for action in identity_read["Action"]))
         self.assertIn("arn:aws:s3:::adp-terraform-state-000000000000/dev/platform/terraform.tfstate", str(policy))
         self.assertIn("ecr:DescribeImages", str(policy))
+        self.assertIn("s3:GetEncryptionConfiguration", str(policy))
+        self.assertNotIn("s3:GetBucketEncryption", str(policy))
+        scoped = {statement.get("Sid"): statement for statement in policy["Statement"] if statement.get("Sid")}
+        self.assertEqual(scoped["ContinuousSourceRead"]["Resource"],
+                         "arn:aws:s3:::adp-dev-insights-evidence/continuous/v1/*")
+        self.assertEqual(scoped["FrontendReleaseRead"]["Resource"],
+                         "arn:aws:s3:::adp-dev-deployment-evidence-000000000000/deployment-evidence/v1/*/release/gateway-frontend.json")
+        self.assertEqual(scoped["FrontendReleaseList"]["Condition"], {
+            "StringLike": {"s3:prefix": "deployment-evidence/v1/*/release/gateway-frontend.json"}})
+        self.assertEqual(scoped["ReviewedGatewayImageRead"]["Resource"],
+                         "arn:aws:ecr:us-east-1:000000000000:repository/adp-gateway")
         ssm_read = next(statement for statement in policy["Statement"] if statement["Action"] == "ssm:GetParameter")
         self.assertEqual(set(ssm_read["Resource"]), {
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/platform/account-id",
+            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/deployment-config",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-consumer-verification-keys",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-authority-gateway-url",
+            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/gateway/cloudfront-domain",
         })
         network_read = next(statement for statement in policy["Statement"]
                             if "ec2:DescribeVpcEndpoints" in statement["Action"])
@@ -157,8 +357,55 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(network_read["Condition"], {"StringEquals": {"aws:RequestedRegion": "us-east-1"}})
         self.assertFalse(self.log.exists())
 
+    def test_bootstrap_requires_an_exact_key_in_the_selected_account_and_region(self):
+        for key in (None, KMS_KEY_ARN.replace("key/", "alias/"),
+                    KMS_KEY_ARN.rsplit("/", 1)[0] + "/*",
+                    KMS_KEY_ARN.replace("us-east-1", "us-west-2"),
+                    KMS_KEY_ARN.replace(":000000000000:", ":111111111111:")):
+            with self.subTest(key=key):
+                options = () if key is None else ("--kms-key-arn", key)
+                result = self.invoke("--bootstrap-ci", "--account", "000000000000",
+                                     "--env", "dev", "--region", "us-east-1", *options)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(result.stdout)
+                self.assertFalse(self.log.exists())
+
+    def test_bootstrap_cannot_administer_unrelated_keys_or_change_key_policies(self):
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN,
+                             "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        statements = json.loads(result.stdout)["Statement"]
+        alias = "arn:aws:kms:us-east-1:000000000000:alias/adp-dev-insights-evidence"
+        expected_resources = {
+            "kms:Decrypt": {KMS_KEY_ARN},
+            "kms:DescribeKey": {KMS_KEY_ARN},
+            "kms:GetKeyPolicy": {KMS_KEY_ARN},
+            "kms:GetKeyRotationStatus": {KMS_KEY_ARN},
+            "kms:ListResourceTags": {KMS_KEY_ARN},
+            "kms:EnableKeyRotation": {KMS_KEY_ARN},
+            "kms:CreateAlias": {alias, KMS_KEY_ARN},
+            "kms:DeleteAlias": {alias},
+        }
+        actual_resources = {}
+        for statement in statements:
+            actions = statement["Action"]
+            actions = [actions] if isinstance(actions, str) else actions
+            resources = statement["Resource"]
+            resources = [resources] if isinstance(resources, str) else resources
+            for action in actions:
+                if action == "kms:ListAliases":
+                    self.assertEqual(resources, ["*"])
+                    self.assertEqual(statement["Condition"], {
+                        "StringEquals": {"aws:RequestedRegion": "us-east-1"}})
+                elif action.startswith("kms:"):
+                    actual_resources.setdefault(action, set()).update(resources)
+        # This exact allowlist excludes CreateKey, PutKeyPolicy, tag changes,
+        # alias repointing, key deletion and wildcard key authority.
+        self.assertEqual(actual_resources, expected_resources)
+        self.assertFalse(self.log.exists())
+
     def test_bootstrap_cannot_bypass_role_admission_or_boundaries(self):
-        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         statements = json.loads(result.stdout)["Statement"]
         for role in ("emitter", "distiller", "unreviewed"):
@@ -177,8 +424,24 @@ class DeployScriptTest(unittest.TestCase):
                                          any(fnmatch.fnmatchcase(resource, pattern) for pattern in resources))
         self.assertFalse(self.log.exists())
 
+    def test_bootstrap_lock_access_is_limited_to_the_insights_backend(self):
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        statements = json.loads(result.stdout)["Statement"]
+        lock = next(s for s in statements if s.get("Sid") == "InsightsStateLock")
+        self.assertEqual(set(lock["Action"]), {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"})
+        self.assertEqual(lock["Resource"], "arn:aws:dynamodb:us-east-1:000000000000:table/adp-terraform-locks")
+        self.assertEqual(lock["Condition"], {"ForAllValues:StringEquals": {"dynamodb:LeadingKeys": [
+            "adp-terraform-state-000000000000/dev/modules/insights/terraform.tfstate",
+            "adp-terraform-state-000000000000/dev/modules/insights/terraform.tfstate-md5",
+        ]}})
+        describe = next(s for s in statements if s.get("Sid") == "InsightsStateLockTable")
+        self.assertEqual(describe["Action"], "dynamodb:DescribeTable")
+        self.assertEqual(describe["Resource"], lock["Resource"])
+        self.assertFalse(self.log.exists())
+
     def test_bootstrap_state_access_excludes_optional_roots_and_platform_writes(self):
-        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         statements = json.loads(result.stdout)["Statement"]
 
@@ -241,6 +504,25 @@ class DeployScriptTest(unittest.TestCase):
                 plan = shlex.split(next(call for call in reversed(self.log.read_text().splitlines()) if " plan " in call))
                 self.assertIn("-var=emitter_image=" + expected_emitter, plan)
                 self.assertIn("-var=distiller_image=" + expected_distiller, plan)
+
+    def test_worker_update_preserves_installed_emitter_and_distiller(self):
+        result = self.invoke("--worker", "--image", WORKER_IMAGE, "--plan", "--env", "dev", "--region", "us-east-1",
+                             env=self.env | {"TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = self.log.read_text()
+        for name, image in (("worker", WORKER_IMAGE), ("emitter", IMAGE), ("distiller", DISTILLER_IMAGE)):
+            self.assertIn(f"-var={name}_image={image}", plan)
+        self.assertEqual(self.backend.read_text(), "dev/modules/insights/terraform.tfstate")
+
+    def test_worker_rejects_foreign_account_and_preserved_foreign_repository(self):
+        foreign = "111111111111.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:" + "d" * 64
+        result = self.invoke("--worker", "--image", foreign, "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.log.exists())
+        result = self.invoke("--infra", "--plan", "--env", "dev", "--region", "us-east-1",
+                             env=self.env | {"TEST_EXISTING_WORKER_IMAGE": foreign})
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn(" plan ", self.log.read_text())
 
     def test_selected_or_preserved_emitter_reads_exact_private_configuration(self):
         for stage, extra in (("emitter", ("--image", IMAGE)), ("infra", ()),

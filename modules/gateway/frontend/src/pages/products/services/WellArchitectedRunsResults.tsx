@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScheduleAvailability, ServiceSection } from './L5ServiceJourney';
 import WellArchitectedBindingCheck from './WellArchitectedBindingCheck';
+import WellArchitectedBindingSetup from './WellArchitectedBindingSetup';
+import useWellArchitectedRunReceipt, { type ReviewRequestReceipt } from './useWellArchitectedRunReceipt';
 import { appendReadbackPage } from '@/services/l5ReadbackPages';
 import {
-  checkWellArchitectedConfiguration, compareWellArchitectedResults, getWellArchitectedBindingOperation, getWellArchitectedPublicationStatus, getWellArchitectedResult, getWellArchitectedRun,
+  checkWellArchitectedConfiguration, compareWellArchitectedResults, getWellArchitectedPublicationStatus, getWellArchitectedResult, getWellArchitectedRun,
   listWellArchitectedBindings, listWellArchitectedResults, listWellArchitectedRuns,
-  startWellArchitectedBinding, submitWellArchitectedRun, type SecurityBinding,
-  type SecurityBindingOperation, type SecurityRun, type Versioned,
+  submitWellArchitectedRun, type SecurityBinding,
+  type SecurityRun, type Versioned,
   type WellArchitectedComparison, type WellArchitectedConfiguration, type WellArchitectedPublicationStatus, type WellArchitectedResult,
 } from '@/services/l5Services';
 
@@ -32,7 +34,6 @@ export default function WellArchitectedRunsResults({ productId, projectId, tenan
     readGeneration.current += 1; inspectionGeneration.current += 1; pageRequests.current = {};
     setPaging({ runs: false, results: false }); setRunCursor(undefined); setResultCursor(undefined);
   }, []);
-  const [operation, setOperation] = useState<SecurityBindingOperation | null>(null);
   const [run, setRun] = useState<Versioned<SecurityRun> | null>(null);
   const [result, setResult] = useState<Versioned<WellArchitectedResult> | null>(null);
   const [publication, setPublication] = useState<WellArchitectedPublicationStatus | null>(null);
@@ -41,9 +42,12 @@ export default function WellArchitectedRunsResults({ productId, projectId, tenan
   const [bindingId, setBindingId] = useState('');
   const [working, setBusy] = useState(false);
   const [bindingCheckBusy, setBindingCheckBusy] = useState(false);
-  const busy = working || bindingCheckBusy;
+  const [bindingSetupBusy, setBindingSetupBusy] = useState(false);
+  const busy = working || bindingCheckBusy || bindingSetupBusy;
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const reviewRequest = useWellArchitectedRunReceipt(configuration.value);
+  const [replayReviewed, setReplayReviewed] = useState(false);
   const [check, setCheck] = useState<{ result: { ready: boolean; gaps: string[] };
     configuration: Versioned<WellArchitectedConfiguration>; binding?: SecurityBinding } | null>(null);
   const checkGeneration = useRef(0);
@@ -54,7 +58,7 @@ export default function WellArchitectedRunsResults({ productId, projectId, tenan
   [tenantId, productId, projectId, configuration.value.scope.relationship_revision]);
   const deny = useCallback(() => {
     invalidateCheck(); invalidateReadback(); setBusy(false); setBindingsReadAt(null);
-    setBindings([]); setRuns([]); setResults([]); setOperation(null); setRun(null); setResult(null); setPublication(null); setComparison(null); setBaselineId('');
+    setBindings([]); setRuns([]); setResults([]); setRun(null); setResult(null); setPublication(null); setComparison(null); setBaselineId('');
     onAccessDenied();
   }, [onAccessDenied, invalidateCheck, invalidateReadback]);
   const handleError = useCallback((failure: unknown) => {
@@ -119,7 +123,8 @@ export default function WellArchitectedRunsResults({ productId, projectId, tenan
   const selectedBinding = bindings.find(item => item.binding_id === bindingId && item.state === 'ready' && !item.gaps?.length
     && item.configuration_id === configuration.value.configuration_id && scoped(item));
   const currentCheck = check?.configuration === configuration && check.binding === selectedBinding ? check.result : null;
-  const canStart = Boolean(!busy && eligible && configuration.value.settings.enabled && selectedBinding && currentCheck?.ready && !currentCheck.gaps.length);
+  const canStart = Boolean(!busy && eligible && configuration.value.settings.enabled && selectedBinding && currentCheck?.ready
+    && !currentCheck.gaps.length && reviewRequest.ready && !reviewRequest.pending);
 
   async function checkReadiness() {
     invalidateCheck();
@@ -132,45 +137,32 @@ export default function WellArchitectedRunsResults({ productId, projectId, tenan
     finally { if (request === checkGeneration.current) setBusy(false); }
   }
 
-  async function setup() {
+  async function submit(replay = false) {
+    if (replay ? busy || !eligible || !reviewRequest.ready || !reviewRequest.pending || !replayReviewed
+      || reviewRequest.receipt?.configurationRevision !== configuration.value.revision : !canStart || !selectedBinding) return;
     invalidateCheck();
     const request = readGeneration.current;
-    setBusy(true); setError(''); setMessage('');
+    setBusy(true); setError(''); setMessage(''); setReplayReviewed(false);
+    let original: ReviewRequestReceipt | undefined;
     try {
-      const receipt = await startWellArchitectedBinding(productId, projectId, configuration.value.revision);
+      original = replay ? reviewRequest.receipt! : reviewRequest.prepare(selectedBinding!.binding_id);
+      const receipt = await submitWellArchitectedRun(productId, projectId, original.bindingId,
+        original.configurationRevision, original.sources, original.key);
       if (request !== readGeneration.current) return;
-      setOperation(receipt.value);
-      setMessage(`Setup ${receipt.value.state}; operation ${receipt.value.operation_id}. This is not proof that a native profile is ready.`);
-    } catch (failure) { if (request === readGeneration.current) handleError(failure); }
-    finally { if (request === readGeneration.current) setBusy(false); }
-  }
-  async function inspectOperation() {
-    if (!operation) return;
-    const request = readGeneration.current;
-    setBusy(true); setError('');
-    try {
-      const current = await getWellArchitectedBindingOperation(productId, projectId, operation.operation_id);
-      if (request !== readGeneration.current) return;
-      if (current.operation_id !== operation.operation_id) { deny(); return; }
-      setOperation(current);
-      await load();
-    } catch (failure) { if (request === readGeneration.current) handleError(failure); }
-    finally { if (request === readGeneration.current) setBusy(false); }
-  }
-  async function submit() {
-    if (!canStart || !selectedBinding) return;
-    invalidateCheck();
-    const request = readGeneration.current;
-    setBusy(true); setError(''); setMessage('');
-    try {
-      const receipt = await submitWellArchitectedRun(productId, projectId, selectedBinding.binding_id,
-        configuration.value.revision, configuration.value.settings.source_refs);
-      if (request !== readGeneration.current) return;
-      if (!scoped(receipt.value)) { deny(); return; }
+      if (!scoped(receipt.value) || typeof receipt.value.run_id !== 'string' || !receipt.value.run_id
+        || (original.runId && receipt.value.run_id !== original.runId)) { deny(); return; }
+      reviewRequest.retain({ ...original, state: 'confirmed', runId: receipt.value.run_id });
       const loaded = await load();
       if (loaded !== readGeneration.current) return;
       setRun(receipt); setMessage(`Run ${receipt.value.run_id} ${receipt.value.state}; intent accepted, not provider success.`);
-    } catch (failure) { if (request === readGeneration.current) handleError(failure); }
+    } catch (failure) {
+      if (request === readGeneration.current) {
+        if (original && !replay && [400, 401, 403, 404, 409, 412, 422, 428].includes(Number(statusOf(failure)))) {
+          try { reviewRequest.retain({ ...original, state: 'rejected' }); } catch { /* Preserve the original pending receipt. */ }
+        }
+        handleError(failure);
+      }
+    }
     finally { if (request === readGeneration.current) setBusy(false); }
   }
   async function inspectRun(runId: string) {
@@ -230,12 +222,13 @@ export default function WellArchitectedRunsResults({ productId, projectId, tenan
     <ServiceSection service="well_architected" step="setup" description="Review inherited context, pin review inputs, and inspect binding setup.">
     {setupContent}
     <h4>Review binding</h4>
-    <button type="button" onClick={() => void setup()} disabled={busy || !eligible || bindings.length > 0}>Set up review binding</button>
-    {operation && <p>Setup operation {operation.operation_id}: {operation.state}; gaps: {operation.gaps.join(', ') || 'none'}.
-      <button type="button" onClick={() => void inspectOperation()} disabled={busy}>Read setup receipt</button></p>}
+    <WellArchitectedBindingSetup productId={productId} projectId={projectId} configuration={configuration}
+      disabled={working || bindingCheckBusy || !eligible || bindingsReadAt !== configuration}
+      allowSetup={!bindings.some(item => !['unlinked', 'cleaned'].includes(item.state))}
+      onInvalidate={invalidateCheck} onBusyChange={setBindingSetupBusy} onRefresh={refreshBindings} onAccessDenied={deny} />
     <p>Bindings: {bindings.map(item => `${item.binding_id}: ${item.state}`).join(', ') || 'none ready'}</p>
     <WellArchitectedBindingCheck productId={productId} projectId={projectId} configuration={configuration}
-      bindings={bindings} disabled={working || !eligible || bindingsReadAt !== configuration}
+      bindings={bindings} disabled={working || bindingSetupBusy || !eligible || bindingsReadAt !== configuration}
       onInvalidate={invalidateCheck} onBusyChange={setBindingCheckBusy} onRefresh={refreshBindings} onAccessDenied={deny} />
     </ServiceSection>
     <ServiceSection service="well_architected" step="capabilities" description="Choose the pillars for a source-only architecture review.">
@@ -252,6 +245,18 @@ export default function WellArchitectedRunsResults({ productId, projectId, tenan
     {currentCheck && <p role="status">Readiness: {currentCheck.ready ? 'ready' : 'not ready'}; gaps: {currentCheck.gaps.join(', ') || 'none'}</p>}
     <p>Select a binding and check current readiness before starting. The server verifies the saved setup and owner consent again.</p>
     <button type="button" onClick={() => void submit()} disabled={!canStart}>Start source-only review</button>
+    {reviewRequest.error && <p role="alert">{reviewRequest.error}</p>}
+    {reviewRequest.receipt && <div>
+      <p>Original review request {reviewRequest.receipt.key}; configuration revision {reviewRequest.receipt.configurationRevision}; receipt: {reviewRequest.receipt.state}.</p>
+      {reviewRequest.receipt.runId && <button type="button" disabled={busy} onClick={() => void inspectRun(reviewRequest.receipt!.runId!)}>Read original review run</button>}
+      {reviewRequest.pending && <>
+        <p>The original admission is unconfirmed. Replay uses its retained request and does not start a replacement review.
+          If the configuration changed, have the service operator inspect the original key.</p>
+        <label><input type="checkbox" checked={replayReviewed} disabled={busy} onChange={event => setReplayReviewed(event.target.checked)} />I reviewed the original review request</label>
+        <button type="button" disabled={busy || !eligible || !reviewRequest.ready || !replayReviewed
+          || reviewRequest.receipt.configurationRevision !== configuration.value.revision} onClick={() => void submit(true)}>Replay original review request</button>
+      </>}
+    </div>}
     <h4>Review runs</h4>{runs.map(item => <button key={item.run_id} type="button" onClick={() => void inspectRun(item.run_id)} disabled={busy}>
       {item.run_id}: {item.state} ({item.provider_state})
     </button>)}

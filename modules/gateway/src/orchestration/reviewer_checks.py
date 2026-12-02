@@ -1,4 +1,4 @@
-"""Read-only CI evidence for the currently assigned reviewer, using merge policy."""
+"""Assigned-reviewer CI evidence and shared admission for native delivery."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from .merge_provider import MergeProvider
 from .merge_review import load_merge_review
 from .models import OrchestrationNode
 from .pr_bindings import active_binding_for_node, binding_scope_matches
+from .repository_connection import artifact_scope
 from .review_cycle import CycleBlockedError
 from .run_reports import RunReportError, authenticate_run_report
 from .shared_cycle import validate_current_report_assignment
@@ -32,7 +33,23 @@ class ReviewChecksRequest(BaseModel):
     for_merge: bool = False
 
 
+class ReviewMergeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    head_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
+    base_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
+    method: str = Field(pattern=r"^(merge|squash)$")
+
+
 async def observe_reviewer_checks(session, *, credential=None, head_sha, for_merge=False, provider=None, storage=None, protected=None):
+    """Observe and authorize only; this public checks operation never merges."""
+    return await _reviewer_operation(
+        session, credential=credential, head_sha=head_sha, for_merge=for_merge, provider=provider, storage=storage, protected=protected
+    )
+
+
+async def _reviewer_operation(session, *, credential=None, head_sha, for_merge=False, provider=None, storage=None, protected=None, delivery=None):
+    admission = {}
+
     async def assigned(*, check_review=True):
         if protected is None:
             row = await authenticate_run_report(session, credential, lock=False)
@@ -59,6 +76,7 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
             or binding.repo != row.repo
             or binding.provider_repository_id != row.provider_repository_id
             or binding.installation_id != row.installation_id
+            or artifact_scope(binding) != artifact_scope(row)
             or binding.pr_number != expected.get("pr_number")
             or binding.provider_pr_node_id != expected.get("provider_pr_node_id")
         ):
@@ -101,7 +119,7 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
             # Read-only authorization of an accepted review. The worker performs
             # the merge; this endpoint neither mutates GitHub nor schedules work.
             before_review = (row.run_id, binding.id, binding.revision, copy.deepcopy(row.dispatch_metadata))
-            await load_merge_review(
+            admission["review"] = await load_merge_review(
                 session,
                 context=SimpleNamespace(execution=execution, identity=identity),
                 node=node,
@@ -117,6 +135,7 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
             row, binding = await assigned(check_review=False)
             if (row.run_id, binding.id, binding.revision, row.dispatch_metadata) != before_review:
                 raise RunReportError("review_checks_unavailable", retryable=True)
+        admission["execution"], admission["identity"] = execution, identity
         return row, binding
 
     row, binding = await assigned()
@@ -124,17 +143,43 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
     session.expunge_all()
     await session.rollback()
     provider = provider or MergeProvider()
-    actions_available = True
-    try:
-        token = await provider.token(binding, evidence=True, actions=True)
-    except httpx.HTTPStatusError as error:
-        if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
-            raise
-        token = await provider.token(binding, evidence=True)
-        actions_available = False
+    gitlab = artifact_scope(binding)[0] == "gitlab"
+    if delivery is not None:
+        if not for_merge or not gitlab or binding.head_sha != head_sha:
+            raise RunReportError("review_merge_not_assigned")
+        # A lost response must reconcile the retained pre-merge evidence, never
+        # replace it with a new (already merged) CI observation.
+        delivered = await provider.read(binding)
+        if delivered.merged:
+            from .reviewer_ci_receipt import accepted
+
+            current, current_binding = await assigned()
+            if (current.run_id, current_binding.id, current_binding.revision, current.dispatch_metadata) != assignment:
+                raise RunReportError("review_checks_unavailable", retryable=True)
+            context = SimpleNamespace(execution=admission["execution"], identity=admission["identity"])
+            receipt = await accepted(
+                session, context=context, binding=current_binding, run_id=current.run_id, review=admission["review"], state=delivered
+            )
+            if delivered.head_sha != head_sha or not delivered.merge_sha or receipt is None or receipt.get("base_sha") != delivery.base_sha:
+                raise RunReportError("review_merge_unverifiable")
+            return {"contract_version": 1, "head_sha": head_sha, "merged": True, "merge_sha": delivered.merge_sha}
+    if not gitlab:
+        actions_available = True
+        try:
+            token = await provider.token(binding, evidence=True, actions=True)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
+                raise
+            token = await provider.token(binding, evidence=True)
+            actions_available = False
     async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
-        observer = GitHubMergeObserver(client, token, lambda: datetime.now(UTC))
-        observation = await observer.observe(binding)
+        if gitlab:
+            from .gitlab_merge import observe_gitlab
+
+            observation, _ = await observe_gitlab(binding, client=client)
+        else:
+            observer = GitHubMergeObserver(client, token, lambda: datetime.now(UTC))
+            observation = await observer.observe(binding)
         if observation.head_sha != head_sha:
             raise RunReportError("review_checks_head_changed", retryable=False)
         reasons, checks = evaluate_required_checks(observation)
@@ -188,6 +233,10 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
         "failures": failures[:4],
     }
     if for_merge:
+        if gitlab and observation.merged:
+            # A concurrent request may have delivered this head. Preserve the
+            # pre-merge receipt so the next request can reconcile that delivery.
+            raise RunReportError("review_merge_requirements_changed", retryable=True)
         eligibility = evaluate_observation(observation)
         methods = observation.requirements.allowed_merge_methods
         result.update(
@@ -198,20 +247,56 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
             else next((m for m in ("squash", "merge", "rebase") if m in methods), None),
             pr_node_id=observation.pr_node_id,
         )
+        from .reviewer_ci_receipt import record
+
+        result["ci_receipt"] = await record(
+            session,
+            execution=admission["execution"],
+            identity=admission["identity"],
+            binding=current_binding,
+            run_id=current.run_id,
+            review=admission["review"],
+            observation=observation,
+            eligibility=eligibility,
+            checks=checks,
+        )
+    if delivery is not None:
+        from .reviewer_merge import deliver_gitlab_review
+
+        if result["base_sha"] != delivery.base_sha:
+            raise RunReportError("review_merge_requirements_changed", retryable=True)
+
+        async def reauthorize():
+            # All assignment, accepted review, claim, policy and native CI checks
+            # run again immediately before the protected provider mutation.
+            fresh = await observe_reviewer_checks(
+                session, credential=credential, head_sha=head_sha, for_merge=True, provider=provider, storage=storage, protected=protected
+            )
+            await session.commit()
+            return fresh
+
+        await session.commit()  # Durable CI evidence must precede the merge.
+        return await deliver_gitlab_review(binding, result, method=delivery.method, provider=provider, reauthorize=reauthorize)
     return result
 
 
 async def review_checks(body: ReviewChecksRequest, request: Request):
     try:
         async with get_session_factory()() as session:
-            return await observe_reviewer_checks(
+            result = await observe_reviewer_checks(
                 session, credential=request.headers.get("X-Adp-Report-Credential", ""), head_sha=body.head_sha, for_merge=body.for_merge
             )
+            await session.commit()
+            return result
     except RunReportError as error:
         raise HTTPException(503 if error.retryable else 409, error.code) from None
     except CycleBlockedError as error:
         raise HTTPException(409, error.reason) from None
-    except (EvidenceUnavailableError, httpx.HTTPError):
+    except EvidenceUnavailableError as error:
+        if error.reason is EligibilityReason.CI_REQUIREMENTS_UNRESOLVED:
+            raise HTTPException(409, error.reason.value) from None
+        raise HTTPException(503, "review_checks_unavailable") from None
+    except httpx.HTTPError:
         raise HTTPException(503, "review_checks_unavailable") from None
 
 
@@ -245,7 +330,9 @@ async def protected_assignment(session, request, runtime):
         attempt=attempt,
         persona=metadata["persona"],
         repo=source["repo"],
-        installation_id=int(source["installation_id"]),
+        installation_id=None if source.get("provider") == "gitlab" else int(source["installation_id"]),
+        provider=source.get("provider", "github"),
+        provider_instance=source.get("instance", "https://github.com"),
         provider_repository_id=source["provider_repository_id"],
         terminal_receipt=None,
         dispatch_metadata=metadata,
@@ -256,10 +343,16 @@ async def protected_assignment(session, request, runtime):
 async def protected_review_checks(body, request, runtime):
     try:
         async with get_session_factory()() as session:
-            return await observe_reviewer_checks(session, head_sha=body.head_sha, for_merge=body.for_merge, protected=(request, runtime))
+            result = await observe_reviewer_checks(session, head_sha=body.head_sha, for_merge=body.for_merge, protected=(request, runtime))
+            await session.commit()
+            return result
     except RunReportError as error:
         raise HTTPException(503 if error.retryable else 409, error.code) from None
     except CycleBlockedError as error:
         raise HTTPException(409, error.reason) from None
-    except (EvidenceUnavailableError, httpx.HTTPError):
+    except EvidenceUnavailableError as error:
+        if error.reason is EligibilityReason.CI_REQUIREMENTS_UNRESOLVED:
+            raise HTTPException(409, error.reason.value) from None
+        raise HTTPException(503, "review_checks_unavailable") from None
+    except httpx.HTTPError:
         raise HTTPException(503, "review_checks_unavailable") from None

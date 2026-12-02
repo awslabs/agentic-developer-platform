@@ -100,7 +100,7 @@ removed {
 # =============================================================================
 
 resource "aws_secretsmanager_secret" "gitlab_webhook_secret" {
-  count       = var.gitlab_webhook_enabled ? 1 : 0
+  count       = local.gitlab_legacy_secret_enabled ? 1 : 0
   name        = "adp/${var.environment}/gitlab-webhook-secret"
   description = "GitLab webhook secret token for X-Gitlab-Token header validation"
   kms_key_id  = local.webhook_secrets_kms_key_arn

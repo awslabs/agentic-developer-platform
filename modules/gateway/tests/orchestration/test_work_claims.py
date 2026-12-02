@@ -55,6 +55,21 @@ OTHER_REPO_ID = 123_456_789
 ISSUE = 5127
 
 
+async def test_numeric_repository_ids_are_isolated_by_provider_and_instance(session):
+    scopes = [("github", "https://github.com"), ("gitlab", "https://gitlab.example.test"), ("gitlab", "https://other.example.test")]
+    receipts = []
+    for index, (provider, instance) in enumerate(scopes):
+        binding = ClaimBinding(ORG_A, REPO_ID, ISSUE, provider, instance)
+        result = await claim_work(session, binding=binding, owner=ClaimOwner(OwnerKind.ENGINE_FLOW, f"flow-{index}"), event_id=f"event-{index}")
+        assert result.disposition == Disposition.ADMITTED
+        receipts.append(result.claim_id)
+        competing = await claim_work(
+            session, binding=binding, owner=ClaimOwner(OwnerKind.DIRECT_DISPATCH, f"mention-{index}"), event_id=f"mention-event-{index}"
+        )
+        assert competing.disposition == Disposition.CONFLICT
+    assert len(set(receipts)) == len(scopes)
+
+
 @pytest.mark.parametrize("operation", ["bind", "heartbeat", "release", "handover"])
 async def test_claim_id_never_grants_cross_tenant_access(session, operation):
     receipt = await claim_work(

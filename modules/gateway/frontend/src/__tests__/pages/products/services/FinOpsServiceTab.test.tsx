@@ -22,14 +22,16 @@ vi.mock('@/services/l5Services', () => ({
       && scope.project_id === project && scope.relationship_revision === expected.relationship_revision),
 }));
 
-const scope = { tenant_id: 'tenant-example', product_id: 'product-example', project_id: 'project-example', relationship_revision: '1' };
+const scope = { tenant_id: 'tenant-example', product_id: 'product-example', project_id: 'project-example', relationship_revision: '1', owner_id: 'owner-example' };
 const connection = { tenant_id: scope.tenant_id, project_id: scope.project_id, source_connection_id: 'connection-example', record_type: 'connection', record_id: 'connection-example', record_revision: '1' };
 const billing = { account_ids: ['123456789012'], view_ref: 'view-example' };
+const manual = { trigger_id: 'manual-cost', kind: 'manual', capability: 'cost_inquiry', enabled: true,
+  binding_id: 'binding-example', source_refs: [] };
 const config = { scope, configuration_id: 'configuration-example', revision: 1, state: 'ready', gaps: [],
   handoff_state: 'linked', inherited_fields: ['purpose', 'source_refs'], settings: {
     service_id: 'finops', enabled: true, connection_ref: connection,
     finops: { agent_mode: 'create', native_agent_ref: 'agent-example', billing_scope: billing },
-    purpose: 'Inherited purpose', source_refs: [], profile_ref: { record_id: 'product-example' },
+    purpose: 'Inherited purpose', source_refs: [], profile_ref: { record_id: 'product-example' }, triggers: [manual],
   } };
 const binding = { scope, binding_id: 'binding-example', state: 'ready', gaps: [], configuration_id: config.configuration_id,
   native_configuration_revision: 1, connection_ref: connection, native_agent_display_name: 'Example agent', billing_scope: billing,
@@ -65,6 +67,7 @@ const openSetup = async (title: 'Edit FinOps setup' | 'Provider connection' | 'O
 describe('FinOps Product service', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    sessionStorage.clear();
     vi.mocked(checkFinOpsConfiguration).mockResolvedValue({ ready: true, gaps: [] });
     vi.mocked(getFinOpsOptions).mockResolvedValue({ capabilities: ['cost_inquiry'], unavailable_reasons: [], admissions_enabled: true });
     vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: config, etag: '"config-etag"' } as never);
@@ -88,7 +91,7 @@ describe('FinOps Product service', () => {
     await openSetup('Edit FinOps setup');
     await user.click(screen.getByRole('button', { name: 'Save FinOps configuration' }));
     expect(saveFinOpsConfiguration).toHaveBeenCalledWith('product-example', 'project-example', {
-      service_id: 'finops', enabled: true, connection_ref: connection, finops: config.settings.finops,
+      service_id: 'finops', enabled: true, connection_ref: connection, finops: config.settings.finops, triggers: [manual],
     }, '"config-etag"');
     expect(screen.getByRole('button', { name: 'Start FinOps setup' })).toBeDisabled();
     expect(screen.getByText(/Creating a new FinOps agent: Not available yet/)).toBeInTheDocument();
@@ -120,6 +123,23 @@ describe('FinOps Product service', () => {
     expect(getFinOpsConfiguration).toHaveBeenCalledWith('product-example', 'project-example');
   });
 
+  it('saves monthly intent with the current configuration ETag without starting an inquiry', async () => {
+    const user = userEvent.setup();
+    vi.mocked(saveFinOpsConfiguration).mockResolvedValue({ value: config, etag: '"saved-etag"' } as never);
+    renderTab();
+    await openSetup('Edit FinOps setup');
+    await user.click(screen.getByRole('button', { name: 'Add monthly inquiry' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Enable monthly inquiry monthly-cost' }));
+    await user.click(screen.getByRole('button', { name: 'Save FinOps configuration' }));
+    await waitFor(() => expect(saveFinOpsConfiguration).toHaveBeenCalledWith('product-example', 'project-example',
+      expect.objectContaining({ triggers: [manual, expect.objectContaining({ kind: 'schedule', enabled: true,
+        binding_id: binding.binding_id, schedule: '0 0 1 * *', period_template: 'previous_closed_month',
+        query_template: { metric: 'UnblendedCost', granularity: 'MONTHLY', group_by: ['SERVICE'], currency: 'USD' },
+      })] }), '"config-etag"'));
+    expect(submitFinOpsRun).not.toHaveBeenCalled();
+    expect(startFinOpsBinding).not.toHaveBeenCalled();
+  });
+
   it('starts the first inquiry after current readiness passes while the stored configuration is needs_input', async () => {
     vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, state: 'needs_input' }, etag: '"config-etag"' } as never);
     renderTab();
@@ -135,6 +155,28 @@ describe('FinOps Product service', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Submit cost inquiry' }));
     await waitFor(() => expect(submitFinOpsRun).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
+  });
+
+  it('requires explicit selection between manual source scopes and submits the selected pinned context', async () => {
+    const user = userEvent.setup();
+    const source = { ...connection, record_type: 'document', record_id: 'architecture-example', record_revision: '7' };
+    vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, settings: { ...config.settings,
+      source_refs: [source], triggers: [manual, { ...manual, trigger_id: 'cost-with-context', source_refs: [source] }],
+    } }, etag: '"config-etag"' } as never);
+    renderTab();
+    await openSetup('Provider connection');
+    await visitSection('Runs & schedules');
+    await user.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
+    expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText('Manual inquiry trigger'), 'cost-with-context');
+    expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Original question'), 'Explain the cost drivers in this architecture');
+    await user.type(screen.getByLabelText('Start (inclusive)'), '2026-01-01');
+    await user.type(screen.getByLabelText('End (exclusive)'), '2026-02-01');
+    await user.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
+    await user.click(screen.getByRole('button', { name: 'Submit cost inquiry' }));
+    await waitFor(() => expect(submitFinOpsRun).toHaveBeenCalledWith('product-example', 'project-example',
+      expect.objectContaining({ binding_id: binding.binding_id, sources: [source] }), expect.any(String)));
   });
 
   it.each([false, undefined])('blocks new inquiries when deployment availability is %s despite a ready binding and check', async admissions_enabled => {
@@ -214,6 +256,9 @@ describe('FinOps Product service', () => {
 
   it('requires another check after the selected binding or current readback changes', async () => {
     vi.mocked(listFinOpsBindings).mockResolvedValue({ items: [binding, { ...binding, binding_id: 'binding-two' }] } as never);
+    vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, settings: { ...config.settings,
+      triggers: [manual, { ...manual, trigger_id: 'manual-two', binding_id: 'binding-two' }],
+    } }, etag: '"config-etag"' } as never);
     renderTab();
     await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
@@ -312,7 +357,7 @@ describe('FinOps Product service', () => {
     await user.click(screen.getByRole('button', { name: 'Start FinOps setup' }));
     expect(startFinOpsBinding).toHaveBeenCalledWith('product-example', 'project-example', {
       action: 'link', configuration_revision: 1, native_resource_ref: native,
-    });
+    }, expect.any(String));
     expect(await screen.findByRole('alert')).toHaveTextContent('Setup blocked; operation operation-example. Acceptance is not completion.');
     expect(submitFinOpsRun).not.toHaveBeenCalled();
   });
@@ -611,4 +656,79 @@ describe('FinOps Product service', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('previous answer is not a fresh read');
     expect(screen.queryByLabelText('FinOps answer and evidence')).not.toBeInTheDocument();
   });
+
+  async function prepareInquiry() {
+    await visitSection('Runs & schedules');
+    fireEvent.change(screen.getByLabelText('Original question'), { target: { value: 'Original cost question' } });
+    fireEvent.change(screen.getByLabelText('Start (inclusive)'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('End (exclusive)'), { target: { value: '2026-02-01' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeEnabled());
+  }
+
+  it('retains the original inquiry after a lost response and replays its exact input after remount', async () => {
+    vi.mocked(submitFinOpsRun).mockRejectedValueOnce(new Error('lost response'));
+    const page = renderTab();
+    await prepareInquiry();
+    await userEvent.click(screen.getByRole('button', { name: 'Submit cost inquiry' }));
+    await screen.findByText(/original inquiry outcome is unconfirmed/i);
+    const original = vi.mocked(submitFinOpsRun).mock.calls[0];
+    expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
+    page.unmount();
+    renderTab();
+    await visitSection('Runs & schedules');
+    fireEvent.change(screen.getByLabelText('Original question'), { target: { value: 'A different question' } });
+    expect(submitFinOpsRun).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry original inquiry request' }));
+    await waitFor(() => expect(submitFinOpsRun).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(submitFinOpsRun).mock.calls[1]).toEqual(original);
+    expect(await screen.findByText(/Inquiry admitted; run run-example/)).toBeInTheDocument();
+  });
+
+  it('blocks replacement inquiries when an uncertain original belongs to an older configuration', async () => {
+    vi.mocked(submitFinOpsRun).mockRejectedValueOnce(new Error('lost response'));
+    const page = renderTab();
+    await prepareInquiry();
+    await userEvent.click(screen.getByRole('button', { name: 'Submit cost inquiry' }));
+    await screen.findByText(/original inquiry outcome is unconfirmed/i);
+    page.unmount();
+    vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, revision: 2 }, etag: '"new"' } as never);
+    renderTab();
+    await visitSection('Runs & schedules');
+    expect(await screen.findByText(/configuration changed. Keep this receipt/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retry original inquiry request' })).toBeDisabled();
+    expect(submitFinOpsRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send an inquiry if its original receipt cannot be retained', async () => {
+    renderTab();
+    await prepareInquiry();
+    const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('storage full'); });
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'Submit cost inquiry' }));
+      expect(submitFinOpsRun).not.toHaveBeenCalled();
+    } finally { storage.mockRestore(); }
+  });
+
+  it('replays the original adopted agent reference after an uncertain setup', async () => {
+    vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config,
+      settings: { ...config.settings, finops: { agent_mode: 'adopt' } } }, etag: '"config"' } as never);
+    vi.mocked(startFinOpsBinding).mockRejectedValueOnce(new Error('lost response'));
+    const page = renderTab();
+    await openSetup('Provider connection');
+    fireEvent.change(screen.getByLabelText('Revisioned scoped FinOps agent reference (JSON)'),
+      { target: { value: JSON.stringify(binding.native_resource_ref) } });
+    await userEvent.click(screen.getByRole('button', { name: 'Start FinOps setup' }));
+    await screen.findByText(/original setup outcome is unconfirmed/i);
+    const original = vi.mocked(startFinOpsBinding).mock.calls[0];
+    page.unmount();
+    renderTab();
+    await openSetup('Provider connection');
+    expect(screen.getByRole('button', { name: 'Start FinOps setup' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry original setup request' }));
+    await waitFor(() => expect(startFinOpsBinding).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(startFinOpsBinding).mock.calls[1]).toEqual(original);
+  });
+
 });

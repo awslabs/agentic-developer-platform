@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -79,7 +80,9 @@ class FinalizerFixture(unittest.TestCase):
                 return {"Item": {"pilot_id": {"S": self.pilot},
                                  "record": {"S": json.dumps(self.record, sort_keys=True)}}}
             if operation == "update-item":
-                values = json.loads(arguments[arguments.index("--expression-attribute-values") + 1])
+                parameter = arguments[arguments.index("--expression-attribute-values") + 1]
+                values = json.loads(Path(parameter.removeprefix("file://")).read_text()
+                                    if parameter.startswith("file://") else parameter)
                 if json.dumps(self.record, sort_keys=True) != values[":previous"]["S"]:
                     raise ValueError("concurrent ledger change")
                 self.record = json.loads(values[":next"]["S"])
@@ -193,7 +196,11 @@ class ProtectedFinalizerTest(FinalizerFixture):
         with mock.patch.dict(os.environ, {"GITHUB_ACTOR": "other-operator"}):
             with self.assertRaisesRegex(ValueError, "registered operator"):
                 self.finalize.preflight(self.uri, self.digest, "api")
-        self.finalize.preflight(self.uri, self.digest, "api")
+        evidence = self.finalize.preflight(self.uri, self.digest, "api")
+        self.assertEqual(evidence["pilot_id"], self.pilot)
+        self.assertEqual(evidence["ledger_table"], "protected-ledger")
+        self.assertEqual(evidence["ledger_sha256"], hashlib.sha256(
+            json.dumps(self.record, sort_keys=True).encode()).hexdigest())
         for uri, digest in ((self.uri.replace("devlake-poc/api", "devlake-poc/worker"), self.digest),
                             (self.uri, "sha256:" + "c" * 64)):
             with self.assertRaisesRegex(ValueError, "destination, digest"):

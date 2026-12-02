@@ -1,6 +1,8 @@
 """Durable replay against DynamoDB emulation and the authenticated human route."""
 
 import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import boto3
 import pytest
@@ -203,6 +205,35 @@ def replay_api(api, row, journal, monkeypatch):
 
 
 PATH = "/chat/sessions/sess-123/events"
+
+
+def test_distinct_login_replays_canonical_member_events_without_rebinding_session(replay_api, journal, row, monkeypatch):
+    client, access = replay_api
+    member = SimpleNamespace(id="tenant-member")
+    monkeypatch.setattr(chat, "tenant_member_principal", AsyncMock(return_value=member))
+    append(journal, "admitted-answer", target=delivery(user_id=member.id))
+
+    response = client.get(PATH)
+    assert response.status_code == 200, response.text
+    assert [event["payload"]["text"] for event in response.json()["events"]] == ["admitted-answer"]
+    assert row["owner_user_id"] == "user"
+    assert journal[0].table.get_item(Key={"PK": "session#sess-123", "SK": "output-state"})["Item"]["ownerUserId"] == member.id
+
+    access["allowed"] = False
+    assert client.get(PATH).status_code == 404
+    access["allowed"] = True
+    row["owner_user_id"] = member.id
+    assert client.get(PATH).status_code == 404
+    row["owner_user_id"] = "user"
+    member.id = "foreign-member"
+    assert client.get(PATH).status_code == 404
+
+
+def test_member_resolution_change_during_replay_discards_page(replay_api, journal, monkeypatch):
+    client, _access = replay_api
+    append(journal, "before-change")
+    monkeypatch.setattr(chat, "tenant_member_principal", AsyncMock(side_effect=[SimpleNamespace(id="user"), SimpleNamespace(id="different-member")]))
+    assert client.get(PATH).status_code == 404
 
 
 def test_disconnect_reconnect_replays_owned_events_once_in_order(replay_api, journal):

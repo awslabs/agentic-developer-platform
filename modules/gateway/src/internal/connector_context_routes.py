@@ -61,8 +61,8 @@ def _flags_enabled() -> bool:
     return os.getenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "").lower() == "true" and os.getenv("DEVLAKE_COLLECTION_ENABLED", "").lower() == "true"
 
 
-async def _lock_module(db: AsyncSession, tenant_id: str) -> ConnectorModuleAdmission | None:
-    if await db.scalar(select(Organization.id).where(Organization.id == tenant_id).with_for_update()) is None:
+async def _lock_module(db: AsyncSession, tenant_id: str, *, shared: bool = False) -> ConnectorModuleAdmission | None:
+    if await db.scalar(select(Organization.id).where(Organization.id == tenant_id).with_for_update(read=shared)) is None:
         raise HTTPException(404, detail={"code": "not_found"})
     return await db.get(ConnectorModuleAdmission, tenant_id, populate_existing=True)
 
@@ -123,13 +123,48 @@ async def transition_module(
     if service_tenant(request, tenant_id, "connector:module:transition") != tenant_id:
         raise HTTPException(403, detail={"code": "tenant_not_entitled"})
     admission = await _lock_module(db, tenant_id)
-    if body.enabled and not _flags_enabled():
+    # Module admission also serves database-free Profile discovery. Collection
+    # has its own flag and is checked when admitting collection work below.
+    if body.enabled and os.getenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "").lower() != "true":
         raise HTTPException(503, detail={"code": "feature_disabled"})
     generation = await _set_module_enabled(db, tenant_id, admission, body.enabled)
     return {"enabled": body.enabled, "generation": generation}
 
 
-async def _latest_dependencies(db: AsyncSession, tenant_id: str, project_id: str, cell_id: str):
+async def _latest_dependencies(db: AsyncSession, tenant_id: str, project_id: str, cell_id: str, roots=None):
+    if roots is not None:
+        # Bound the requested dependency graph, not the lifetime event count of
+        # a project. Unrelated collected records must not prevent authorization.
+        latest = {}
+        pending = {descriptor_digest(root) for root in roots}
+        while pending:
+            if len(latest) + len(pending) > 1000:
+                raise HTTPException(409, detail={"code": "policy_capacity_exceeded"})
+            rows = (
+                await db.scalars(
+                    select(ConnectorEvidenceDependency)
+                    .where(
+                        ConnectorEvidenceDependency.tenant_id == tenant_id,
+                        ConnectorEvidenceDependency.project_id == project_id,
+                        ConnectorEvidenceDependency.cell_id == cell_id,
+                        ConnectorEvidenceDependency.identity_hash.in_(pending),
+                    )
+                    .order_by(ConnectorEvidenceDependency.identity_hash, ConnectorEvidenceDependency.revision.desc())
+                    .limit(10001)
+                )
+            ).all()
+            if len(rows) > 10000:
+                raise HTTPException(409, detail={"code": "policy_capacity_exceeded"})
+            requested = pending
+            pending = set()
+            for row in rows:
+                if row.identity_hash in latest:
+                    continue
+                latest[row.identity_hash] = row
+                if isinstance(row.depends_on, list):
+                    pending.update(descriptor_digest(identity) for identity in row.depends_on)
+            pending -= latest.keys() | requested
+        return latest
     rows = (
         await db.scalars(
             select(ConnectorEvidenceDependency)
@@ -163,8 +198,12 @@ async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_au
     if delegation is None:
         raise HTTPException(404, detail={"code": "not_found"})
     await scoped_product(db, actor, body.product_id, body.project_id, body.delegation_id)
-    admission = await _lock_module(db, delegation.tenant_id)
-    if not _flags_enabled():
+    flags_enabled = _flags_enabled()
+    # Active readers may authorize independent records concurrently. Module
+    # transitions (including an observed flag disable) retain the exclusive
+    # organization lock, so they still serialize with every admitted reader.
+    admission = await _lock_module(db, delegation.tenant_id, shared=flags_enabled)
+    if not flags_enabled:
         await _set_module_enabled(db, delegation.tenant_id, admission, False)
         raise HTTPException(503, detail={"code": "feature_disabled"})
     if admission is not None and not admission.enabled:
@@ -218,7 +257,7 @@ async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_au
     source_ref = grant.source_selections[0]
     if source_ref["record_revision"] != (binding.observed or {}).get("source_revision"):
         raise HTTPException(409, detail={"code": "stale_source"})
-    latest = await _latest_dependencies(db, delegation.tenant_id, body.project_id, cell.id)
+    latest = await _latest_dependencies(db, delegation.tenant_id, body.project_id, cell.id, [source_ref])
     if descriptor_digest(source_ref) in latest:
         envelope = _dependency_envelope(realm, source_ref, latest)
     else:
@@ -229,7 +268,7 @@ async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_au
     if envelope["audience"] != cell.audience:
         raise HTTPException(409, detail={"code": "policy_denied"})
     source_policy = next(policy for policy in envelope["required_policies"] if policy["ref"] == realm.source_policy_ref)
-    if source_policy["visibility"] == "shared":
+    if source_policy["visibility"] == "shared" and not (binding.managed_gitlab_product_id and delegation.managed_gitlab_product_id):
         if binding.credential_id:
             credential = await db.get(UserCredential, binding.credential_id)
             if credential is None or credential.user_id is not None:
@@ -319,6 +358,11 @@ async def resolve_context(
         response.status_code = 200
         response.headers["Cache-Control"] = "no-store"
         return {"context_version": 1, "handle": current.id, "expires_at": _aware(current.expires_at).isoformat()}
+    # Adding the root during the first page would change dependency_versions
+    # after the collector has pinned its context and correctly fence that run.
+    from src.internal.connector_story_policy import register_story_source
+
+    await register_story_source(db, delegation.tenant_id, body.project_id, cell.id, body.operation_id, grant.source_selections[0])
     context = ConnectorOperationContext(
         tenant_id=delegation.tenant_id,
         project_id=body.project_id,
@@ -447,9 +491,13 @@ async def derive_evidence(
         raise HTTPException(404, detail={"code": "not_found"})
     cell = await db.get(ConnectorCell, (current["tenant_id"], current["cell_id"]))
     realm = await db.get(ConnectorPolicyRealm, (current["tenant_id"], current["project_id"], cell.realm_id, cell.realm_revision))
-    latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"])
+    latest = await _latest_dependencies(db, current["tenant_id"], current["project_id"], current["cell_id"], [root])
+    from src.internal.connector_pipeline_policy import register_pipeline_projection
+
+    latest = await register_pipeline_projection(db, current, root, latest)
     envelope = _dependency_envelope(realm, root, latest, body.asserted_audience)
     if envelope["audience"] != cell.audience:
         raise HTTPException(409, detail={"code": "policy_denied"})
+    await db.commit()
     response.headers["Cache-Control"] = "no-store"
     return {"policy_envelope": envelope, "destinations": _destinations(cell.object_prefix, cell.audience)}

@@ -8,6 +8,7 @@
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
+import { ProductExplore } from '@/components/knowledge/ProductExplore';
 import { CodeBlock } from './CodeBlock';
 import { TypingIndicator } from './TypingIndicator';
 import type { ChatMessage } from '@/types/chat';
@@ -46,14 +47,17 @@ export function ChatMessageRenderer({ message }: ChatMessageRendererProps) {
   const coverage = Array.isArray(evidence?.coverage) ? evidence.coverage.filter(entry => entry && typeof entry.source === 'string') : [];
   const sources = Array.isArray(evidence?.sources) ? evidence.sources.filter(entry => entry && typeof entry.url === 'string') : [];
   const hasGaps = coverage.some(entry => ['denied', 'unavailable', 'partial'].includes(entry.status));
+  const productAnswer = evidence?.product_answer;
+  const productIncomplete = productAnswer && (productAnswer.coverage.status === 'partial' ||
+    productAnswer.mixed_revisions.length > 0 || productAnswer.truncation.truncated);
   const sourceLinks = sources.map(source => ({ label: source.label, href: safeEvidenceUrl(source.url) }))
     .filter((source): source is { label: string; href: string } => typeof source.label === 'string' && !!source.href);
 
-  const reportedStatus = evidence?.has_more || (hasGaps && (evidence?.status === 'ok' || evidence?.status === 'empty'))
+  const reportedStatus = evidence?.has_more || productIncomplete || (hasGaps && (evidence?.status === 'ok' || evidence?.status === 'empty'))
     ? 'partial' : evidence?.status;
-  const coverageLabel = reportedStatus === 'empty' && !coverage.length
+  const coverageLabel = reportedStatus === 'empty' && !coverage.length && !productAnswer
     ? 'Empty reported; source coverage unverified'
-    : reportedStatus === 'ok' && !coverage.length
+    : reportedStatus === 'ok' && !coverage.length && !productAnswer
       ? 'Available reported; source coverage unverified'
       : reportedStatus ? EVIDENCE_STATUS_LABELS[reportedStatus] : null;
 
@@ -146,10 +150,19 @@ export function ChatMessageRenderer({ message }: ChatMessageRendererProps) {
           </div>
         ) : null}
 
+        {!isUser && message.status === 'complete' && productAnswer?.architecture_view &&
+          <div className="mt-3 min-w-0" aria-label="Product architecture answer">
+            <ProductExplore key={productAnswer.architecture_view.product_id} productId={productAnswer.architecture_view.product_id}
+              sourceIds={productAnswer.architecture_view.source_ids?.length ? productAnswer.architecture_view.source_ids : undefined}
+              emptyState={<p>Open this Product’s Knowledge tab to check repository connections and architecture indexing.</p>} />
+          </div>}
+
         {/* Streaming indicator */}
         {isStreaming && !message.content && (
           <TypingIndicator toolUse={message.toolUse} />
         )}
+
+        {isStreaming && !evidence && <p className="text-xs">Checking sources; citations are not ready.</p>}
 
         {/* Tool use indicator below content when streaming */}
         {isStreaming && message.content && message.toolUse && (
@@ -189,6 +202,45 @@ export function ChatMessageRenderer({ message }: ChatMessageRendererProps) {
                     ))}
                   </ul>
                 ) : <p>Source links not reported.</p>}
+                {productAnswer && <>
+                  <p>Product coverage: {productAnswer.coverage.status}.</p>
+                  {productAnswer.coverage.missing_sources.length > 0 &&
+                    <p>Missing sources: {productAnswer.coverage.missing_sources.join(', ')}.</p>}
+                  {productAnswer.coverage.unavailable_services.length > 0 &&
+                    <p>Unavailable services: {productAnswer.coverage.unavailable_services.join(', ')}.</p>}
+                  {productAnswer.truncation.truncated && <p>Some cited claims were omitted by answer limits.</p>}
+                  {productAnswer.mixed_revisions.length > 0 && <ul aria-label="Mixed source revisions" className="list-disc pl-4">
+                    {productAnswer.mixed_revisions.map(item => <li key={item.source_id}>
+                      {item.source_id}: {item.revisions.join(', ')}
+                    </li>)}
+                  </ul>}
+                  <ol aria-label="Product claim citations" className="list-decimal pl-4">
+                    {productAnswer.sections[0].claims.map((claim, index) => {
+                      const citationId = `${message.id}-citation-${index}`;
+                      return <li key={claim.citation_id}>
+                        <a href={`#${citationId}`} className="underline" onClick={() => document.getElementById(citationId)?.focus()}>
+                          Citation {index + 1}
+                        </a>{' '}{claim.text}
+                        <div id={citationId} tabIndex={-1} aria-label={`Citation ${index + 1} source`}>
+                          {claim.kind === 'indexed_passage' ? 'Indexed source excerpt' :
+                            `${claim.kind} ${claim.source_id} · native revision ${claim.native_revision} · analyzed revision ${claim.analyzed_revision}`}
+                          <ul aria-label={`Citation ${index + 1} references`} className="list-disc pl-4">
+                            {claim.evidence.map((ref, refIndex) => {
+                              const href = safeEvidenceUrl(ref.url ?? ref.label);
+                              return <li key={`${ref.label}-${refIndex}`}>
+                                {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="underline" title={ref.label}>{claim.kind === 'indexed_passage' ? 'Open source' : ref.label}</a> : ref.label}
+                              </li>;
+                            })}
+                          </ul>
+                          {claim.corrections?.map(correction => <p key={correction.revision}>
+                            Correction revision {correction.revision}: {correction.summary}
+                            {correction.conflicting_inference && ' (conflicts with inferred claim)'}
+                          </p>)}
+                        </div>
+                      </li>;
+                    })}
+                  </ol>
+                </>}
               </>
             ) : <p>Source window, freshness and coverage not reported for this answer.</p>}
           </section>

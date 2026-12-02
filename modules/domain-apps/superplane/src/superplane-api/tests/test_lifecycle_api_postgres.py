@@ -35,6 +35,8 @@ from app.adapters.operation_authority_source import (
 from app.config import settings
 from app.models.cloud_account import CloudAccount
 from app.models.cluster import Cluster
+from app.models.cluster_membership import ClusterMembership
+from app.models.cluster_registration_request import ClusterRegistrationRequest
 from app.models.lifecycle import (
     WorkspaceLifecycleArtifact,
     WorkspaceLifecycleControlOperation,
@@ -132,6 +134,8 @@ async def lifecycle(ledger, installation_postgres_url, monkeypatch, tmp_path):  
                     CloudAccount,
                     Cluster,
                     Workspace,
+                    ClusterMembership,
+                    ClusterRegistrationRequest,
                     OrganizationGrantRecord,
                     WorkspaceGrantRecord,
                     OperationApproval,

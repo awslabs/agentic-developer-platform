@@ -3,7 +3,7 @@
 # GitLab Backup Script
 # =============================================================================
 # Creates a GitLab backup, uploads to S3, and prunes old local backups.
-# Installed by Terraform; runs daily via cron at 02:00 UTC.
+# Installed by Terraform; invoked by the configured SSM maintenance window.
 # =============================================================================
 set -euo pipefail
 
@@ -51,6 +51,16 @@ aws s3 cp /etc/gitlab/gitlab-secrets.json \
   "s3://$${BUCKET}/config/$${TIMESTAMP}_gitlab-secrets.json" \
   --sse AES256 \
   --only-show-errors
+
+# ADP_REGISTRY_CONFIG_BACKUP_BEGIN
+# gitlab.rb references this owned fragment when the registry is installed.
+if [ -f /etc/gitlab/adp-container-registry.rb ]; then
+  aws s3 cp /etc/gitlab/adp-container-registry.rb \
+    "s3://$${BUCKET}/config/$${TIMESTAMP}_adp-container-registry.rb" \
+    --sse AES256 \
+    --only-show-errors
+fi
+# ADP_REGISTRY_CONFIG_BACKUP_END
 
 # -----------------------------------------------------------------------------
 # Prune local backups older than 7 days

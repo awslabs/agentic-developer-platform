@@ -82,20 +82,26 @@ def verify_results(root, pass_root, results, selectors, environment, cleanups):
 
 def execute_attempt(root, environment):
     """Missing producers fail before fixtures; only completed observations become checks."""
+    cases = required_cases()
+    verify_fixture_providers(cases)
+    return _execute_verified_passes(root, environment, cases=cases, inventory_runner=run_inventory,
+                                    scope="product-profile")
+
+
+def _execute_verified_passes(root, environment, *, cases, inventory_runner, scope):
+    """Shared evidence validation; callers own their fixed acceptance inventory."""
     from tests.e2e.product_onboarding.product_completion_regression import select_manifest
 
     root = Path(root)
     if (not root.is_absolute() or root.is_symlink() or not root.is_dir()
             or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o777 != 0o700):
         raise ValueError("Regression needs a private attempt directory")
-    cases = required_cases()
-    verify_fixture_providers(cases)
     selected = load(root, root / "required-checks.json")
     manifest = select_manifest(
         root / "release-manifest.json", release_id=selected["release_id"],
         manifest_sha256=selected["manifest_sha256"], environment=environment,
     )
-    identity = {"release_id": manifest["release_id"], "manifest_sha256": selected["manifest_sha256"],
+    identity = {"scope": scope, "release_id": manifest["release_id"], "manifest_sha256": selected["manifest_sha256"],
                 "source_revision": environment["PRODUCT_EXPECTED_REVISION"],
                 "workflow_run_id": int(environment["GITHUB_RUN_ID"]),
                 "workflow_attempt": int(environment["GITHUB_RUN_ATTEMPT"])}
@@ -103,7 +109,7 @@ def execute_attempt(root, environment):
     for prefix in ("pass-1", "pass-2"):
         pass_root = root / prefix
         pass_root.mkdir(mode=0o700)
-        results = run_inventory(pass_root, namespace_prefix=prefix)
+        results = inventory_runner(pass_root, namespace_prefix=prefix)
         if set(results) != set(cases):
             raise ValueError("Regression pass has missing or unexpected cases")
         cleanups, observed = {}, {}

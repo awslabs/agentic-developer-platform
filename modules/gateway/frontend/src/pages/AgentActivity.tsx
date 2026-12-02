@@ -36,7 +36,7 @@ import { InvocationDetail } from '@/components/InvocationDetail';
 import { LastUpdated } from '@/components/LastUpdated';
 import { TranscriptViewer } from '@/components/TranscriptViewer';
 import { usePermissions } from '@/hooks/usePermissions';
-import { getMyInvocations, getMyChains, getAllInvocations, getMyInvocationDetail } from '@/services/activity';
+import { getMyInvocations, getMyChains, getAllInvocations, getMyInvocationDetail, getAdminInvocationDetail } from '@/services/activity';
 import { formatRelativeTime, formatDateTime } from '@/utils/format';
 // Issue #4207: CostBadge/ChainCostBadge each had their own copy of the 4/2-decimal
 // split and the null policy. Formatting is shared now; these only style it.
@@ -362,6 +362,7 @@ const STATUS_OPTIONS = [
   // Issue #4187: filterable so "what did the spend caps stop?" is one click.
   { value: 'budget_stopped', label: 'Budget stopped' },
   { value: 'tool_authorized', label: 'Tool authorized' },
+  { value: 'tool_denied', label: 'Tool not permitted' },
   // Issue #3964: filterable so "which runs did we stop on purpose?" is one click —
   // the question an operator asks when reconciling a spike in ended runs against
   // deliberate intervention rather than breakage (AC-A11).
@@ -371,6 +372,7 @@ const STATUS_OPTIONS = [
 const CHANNEL_OPTIONS = [
   { value: '', label: 'All sources' },
   { value: 'github', label: 'GitHub' },
+  { value: 'gitlab', label: 'GitLab' },
   { value: 'slack', label: 'Slack' },
   { value: 'api', label: 'API' },
   { value: 'manual', label: 'Manual' },
@@ -410,7 +412,7 @@ function AgentActivityView() {
   const [searchParams] = useSearchParams();
 
   // View toggle: "mine" or "all" (admin only)
-  const [viewMode, setViewMode] = useState<'mine' | 'all'>('mine');
+  const [viewMode, setViewMode] = useState<'mine' | 'all'>(() => isAdmin && searchParams.get('scope') === 'all' ? 'all' : 'mine');
 
   // Issue #1662: Group-by toggle: "run" (flat) or "chain" (grouped)
   // Issue #3723 follow-up: a status filter in the URL (dashboard tile click)
@@ -500,7 +502,8 @@ function AgentActivityView() {
     if (!deepLinkId) return;
 
     let cancelled = false;
-    (activityScope ? getMyInvocationDetail(deepLinkId, activityScope) : getMyInvocationDetail(deepLinkId))
+    (activityScope ? getMyInvocationDetail(deepLinkId, activityScope)
+      : isAdmin && searchParams.get('scope') === 'all' ? getAdminInvocationDetail(deepLinkId) : getMyInvocationDetail(deepLinkId))
       .then((item) => {
         if (!cancelled) {
           setDetailItem(item);
@@ -513,7 +516,7 @@ function AgentActivityView() {
     return () => {
       cancelled = true;
     };
-  }, [searchParams, activityScope]);
+  }, [searchParams, activityScope, isAdmin]);
 
   // Build query params
   // Issue #1658: include_non_triggering=true tells the backend to include

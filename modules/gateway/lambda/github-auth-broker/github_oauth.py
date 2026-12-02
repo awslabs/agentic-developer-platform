@@ -89,15 +89,15 @@ def get_github_user(access_token: str) -> GitHubUser:
     if not user_id:
         raise ValueError("GitHub /user response missing 'id'")
 
-    email = data.get("email") or ""
-    # If the user has their email set to private, /user returns email=null even
-    # with user:email scope. Fall back to /user/emails (requires user:email
-    # scope — which we request) and pick the primary verified address.
-    if not email:
-        try:
-            email = _fetch_primary_email(headers)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to fetch /user/emails fallback: %s", exc)
+    # The provisioner marks this address verified in Cognito, so use GitHub's
+    # explicit verification flag even when /user exposes a public address.
+    # GitHub App user tokens need the App's "Email addresses: read" permission;
+    # the user:email OAuth scope alone applies only to OAuth apps/classic PATs.
+    email = ""
+    try:
+        email = _fetch_primary_email(headers)
+    except Exception:  # noqa: BLE001
+        logger.warning("Failed to fetch verified GitHub email")
 
     return GitHubUser(
         id=int(user_id),
@@ -111,8 +111,8 @@ def get_github_user(access_token: str) -> GitHubUser:
 def _fetch_primary_email(headers: dict) -> str:
     """Call /user/emails and return the primary verified email, or empty string.
 
-    Returns empty when the scope is missing, the response shape is unexpected,
-    or no verified primary is present. The caller decides how to treat an
+    Returns empty when permission is missing, the response shape is unexpected,
+    or no verified address is present. The caller decides how to treat an
     empty result (in our case: let the Cognito provisioner skip the email
     attribute rather than set email_verified=true without an email).
     """
@@ -123,14 +123,10 @@ def _fetch_primary_email(headers: dict) -> str:
     payload = resp.json()
     if not isinstance(payload, list):
         return ""
-    # Prefer primary + verified; fall back to any verified; else any entry.
-    for entry in payload:
-        if entry.get("primary") and entry.get("verified") and entry.get("email"):
-            return entry["email"]
-    for entry in payload:
-        if entry.get("verified") and entry.get("email"):
-            return entry["email"]
-    for entry in payload:
-        if entry.get("email"):
-            return entry["email"]
-    return ""
+    verified = [
+        entry
+        for entry in payload
+        if isinstance(entry, dict) and entry.get("verified") is True and isinstance(entry.get("email"), str) and entry["email"].strip()
+    ]
+    primary = next((entry for entry in verified if entry.get("primary") is True), None)
+    return (primary or verified[0])["email"].strip() if verified else ""

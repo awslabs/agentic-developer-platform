@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: smart-endpoint-reconciler
+  namespace: adp-gateway
+  annotations:
+    eks.amazonaws.com/role-arn: REPLACE_WITH_RECONCILER_ROLE_ARN
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: smart-endpoint-reconciler
+  namespace: smart-gateway
+rules:
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [von]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [von]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: smart-endpoint-reconciler
+  namespace: smart-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: smart-endpoint-reconciler
+subjects:
+  - kind: ServiceAccount
+    name: smart-endpoint-reconciler
+    namespace: adp-gateway
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smart-endpoint-reconciler
+  namespace: adp-gateway
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: smart-endpoint-reconciler
+  template:
+    metadata:
+      labels:
+        app: smart-endpoint-reconciler
+    spec:
+      serviceAccountName: smart-endpoint-reconciler
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reconciler
+          image: REPLACE_WITH_SMART_ENDPOINT_RECONCILER_IMAGE
+          # Explicit so the gateway writer inspector (sync-gateway-writers.py) can
+          # recognise this process and exclude it like the GitLab reconciler.
+          command: ["python", "-m", "reconciler.worker"]
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          envFrom:
+            - configMapRef:
+                name: bedrockgateway-config
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

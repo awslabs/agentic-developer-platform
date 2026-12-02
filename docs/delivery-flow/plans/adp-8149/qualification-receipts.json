@@ -1,0 +1,62 @@
+{
+  "recorded_at": "2026-11-10T16:22:43.296105+00:00",
+  "status": "qualified",
+  "merged_prs": [
+    "https://github.com/aws-e/adp/pull/9812",
+    "https://github.com/aws-e/adp/pull/9815",
+    "https://github.com/aws-e/adp/pull/9817",
+    "https://github.com/aws-e/adp/pull/9819"
+  ],
+  "workflow": {
+    "id": 42852313290,
+    "url": "https://github.com/aws-e/adp/actions/runs/42852313290",
+    "status": "success",
+    "source_revision": "42a61b40a9ad7337649c5bbc2717a4b9d5b3858a",
+    "definition_revision": "42a61b40a9ad7337649c5bbc2717a4b9d5b3858a",
+    "mode": "qualify",
+    "wave": "w1"
+  },
+  "actual_github_oidc_role_verification": "passed",
+  "real_worker_gets": {
+    "named_ingestion_scaledjob": "passed",
+    "worker_pods": "passed_without_impersonation"
+  },
+  "scope_tests": [
+    "ordinary user identity binding",
+    "different-tenant denial via API, CLI and MCP",
+    "two Product scopes per run",
+    "pinned source facts, citations and revisions via API, MCP and ADP UI",
+    "CLI asset and source digest readback",
+    "worker completion, service account and immutable image",
+    "evaluator fault controls"
+  ],
+  "owned_cleanup": {
+    "status": "passed",
+    "fresh_fixture_namespaces": 2,
+    "products_archived": 4,
+    "assets_soft_removed_and_search_invalidated": 4,
+    "mcp_executions_closed": 4
+  },
+  "trust_or_iam_changed": false,
+  "protected_settings_changed": false,
+  "deployment_native_admission_gates_changed": false,
+  "limitation": "Qualification verifies installed Context behavior. Proposed understanding features, comparative engine evaluations and remaining S11/S12 delivery work are not accepted by this baseline.",
+  "qualification_runs": [
+    {
+      "run": 1,
+      "accepted": true,
+      "cases_passed": 14,
+      "cases_required": 14,
+      "cleanup_status": "passed",
+      "report_sha256": "d3a6e7364715e87ccee77bd0e829fba93608d6b86e19b54f2d9bb0aeef6ec94e"
+    },
+    {
+      "run": 2,
+      "accepted": true,
+      "cases_passed": 14,
+      "cases_required": 14,
+      "cleanup_status": "passed",
+      "report_sha256": "08e52f4621feac55999f9252a3e4991263ab90313fa52532281569b6f2efd256"
+    }
+  ]
+}

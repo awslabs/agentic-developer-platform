@@ -70,18 +70,27 @@ def job_status(state):
 
 
 class RunProbeCycleTests(unittest.TestCase):
-    def run_script(self, *, suspend=False, local_switch="true", state="complete", log="", timeout="20"):
+    def run_script(self, *, suspend=False, local_switch="true", state="complete", log="", timeout="20", native=None, claude=None, change_cronjob=None):
         with tempfile.TemporaryDirectory() as temp:
             stub_dir = Path(temp)
             (stub_dir / "bin").mkdir()
             kubectl = stub_dir / "bin/kubectl"
             kubectl.write_text(STUB)
             kubectl.chmod(kubectl.stat().st_mode | stat.S_IXUSR)
-            (stub_dir / "cronjob.json").write_text(json.dumps(cronjob(suspend, local_switch)))
+            template = cronjob(suspend, local_switch)
+            if change_cronjob:
+                change_cronjob(template)
+            (stub_dir / "cronjob.json").write_text(json.dumps(template))
             (stub_dir / "job-status.json").write_text(json.dumps(job_status(state)))
             (stub_dir / "job-log.txt").write_text(log)
             env = dict(os.environ, PATH=f"{stub_dir / 'bin'}:{os.environ['PATH']}", STUB_DIR=str(stub_dir),
                        ENVIRONMENT="test", TIMEOUT_SECONDS=timeout, POLL_SECONDS="1")
+            for key in ("NATIVE_PROBE_PERSONA", "NATIVE_PROBE_MODEL", "CLAUDE_PROBE_MODEL"):
+                env.pop(key, None)
+            if native:
+                env.update(NATIVE_PROBE_PERSONA=native[0], NATIVE_PROBE_MODEL=native[1])
+            if claude:
+                env["CLAUDE_PROBE_MODEL"] = claude
             result = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, text=True, capture_output=True)
             applied = json.loads((stub_dir / "applied.json").read_text()) if (stub_dir / "applied.json").exists() else None
             calls = (stub_dir / "calls").read_text() if (stub_dir / "calls").exists() else ""
@@ -162,3 +171,68 @@ class RunProbeCycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeProbeTests(RunProbeCycleTests):
+    def test_explicit_native_probe_leaves_scheduler_off_and_arms_one_exact_model(self):
+        result, applied, calls = self.run_script(suspend=True, local_switch="false",
+            native=("agent-codex-developer", "openai.gpt-6-luna"), log=json.dumps({"persona":"agent-codex-developer",
+            "model_id":"openai.gpt-6-luna","status":"completed","outcome":"proven","evidence_recorded":True,"provider_request_id":"provider-1"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = {v["name"]:v["value"] for v in applied["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["ADP_NATIVE_PROBE_MODEL"], "openai.gpt-6-luna")
+        self.assertEqual(env["ADP_NATIVE_PROBE_PERSONA"], "agent-codex-developer")
+        self.assertEqual(applied["spec"]["parallelism"], 1)
+        self.assertEqual(applied["spec"]["completions"], 1)
+        self.assertEqual(calls.count("apply"), 1)
+
+    def test_native_recorded_error_does_not_claim_qualification(self):
+        result, _, _ = self.run_script(native=("agent-codex-developer", "openai.gpt-6-luna"),
+            log=json.dumps({"persona":"agent-codex-developer","model_id":"openai.gpt-6-luna","status":"completed",
+                "outcome":"error","evidence_recorded":True,"provider_request_id":"provider-1"}))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not proven",result.stdout)
+
+
+class ClaudeProbeTests(RunProbeCycleTests):
+    MODEL = "global.anthropic.claude-sonnet-5"
+
+    def receipt(self, **changes):
+        return json.dumps(dict(model_id=self.MODEL, status="completed", outcome="proven",
+                               evidence_recorded=True, provider_request_id="provider-1", **changes))
+
+    def test_explicit_claude_probe_arms_one_job_and_clears_other_selectors(self):
+        def old_selectors(template):
+            template["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"].extend([
+                {"name": key, "value": "old"} for key in
+                ("ADP_NATIVE_PROBE_PERSONA", "ADP_NATIVE_PROBE_MODEL", "ADP_TASK_PROBE_PERSONA", "ADP_TASK_INPUT_TRANSPORT")])
+        result, applied, calls = self.run_script(suspend=True, local_switch="false", claude=self.MODEL,
+                                                log=self.receipt(), change_cronjob=old_selectors)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        spec = applied["spec"]
+        env = {v["name"]: v["value"] for v in spec["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env, {"AWS_REGION": "us-east-1", "ADP_PERSONA_MODEL_PROBE_ENABLED": "true", "ADP_CLAUDE_PROBE_MODEL": self.MODEL})
+        self.assertEqual((spec["parallelism"], spec["completions"], spec["backoffLimit"]), (1, 1, 0))
+        self.assertEqual(calls.count("apply"), 1)
+        self.assertNotIn("patch", calls)
+
+    def test_unknown_or_mixed_selection_creates_nothing(self):
+        for model, native in [("sonnet5", None), ("openai.gpt-6-luna", None), (self.MODEL, ("agent-codex-developer", "openai.gpt-6-luna"))]:
+            result, applied, _ = self.run_script(claude=model, native=native)
+            self.assertEqual(result.returncode, 2)
+            self.assertIsNone(applied)
+
+    def test_retrying_job_is_refused_before_creation(self):
+        def retries(template):
+            template["spec"]["jobTemplate"]["spec"]["backoffLimit"] = 1
+        result, applied, _ = self.run_script(claude=self.MODEL, change_cronjob=retries)
+        self.assertEqual(result.returncode, 2)
+        self.assertIsNone(applied)
+
+    def test_wrong_or_unrecorded_result_cannot_claim_success(self):
+        for changes in ({"model_id": "us.anthropic.claude-sonnet-4-6"}, {"provider_request_id": None},
+                        {"evidence_recorded": False}, {"outcome": "error"}):
+            receipt = json.loads(self.receipt())
+            receipt.update(changes)
+            result, _, _ = self.run_script(claude=self.MODEL, log=json.dumps(receipt))
+            self.assertEqual(result.returncode, 1)

@@ -1444,6 +1444,7 @@ def test_the_observed_cluster_identity_is_read_from_aws():
     assert observed.arn == CLUSTER_ARN
     assert observed.certificate_authority_data == CA_DATA
     assert observed.status == "ACTIVE"
+    assert observed.version == "1.31"
     # The account comes from the ARN, not from the caller's STS answer: reading it from
     # `get-caller-identity` would compare the caller's account against itself and always
     # agree, which is the request-against-itself comparison `target.py` refuses.
@@ -1535,17 +1536,19 @@ def test_transport_refuses_wrong_kubeconfig_before_cluster_access(
     )
     runner = _Scripted(
         {
+            "version --client -o json": {"clientVersion": {"gitVersion": "v1.34.1"}},
             "config view": {
                 "clusters": [
                     {"cluster": {"server": server, "certificate-authority-data": ca}}
                 ]
-            }
+            },
         }
     )
     access = _access(runner)
     with pytest.raises(BootstrapRefused, match="endpoint or CA"):
         access.bind_target(verified_target, binding)
-    assert len(runner.calls) == 1
+    assert len(runner.calls) == 2
+    assert all("version" in argv or "config" in argv for argv, _ in runner.calls)
 
 
 def test_transport_pins_verified_snapshot_despite_source_replacement(
@@ -1564,6 +1567,7 @@ def test_transport_pins_verified_snapshot_despite_source_replacement(
     source.write_text("original")
     runner = _Scripted(
         {
+            "version --client -o json": {"clientVersion": {"gitVersion": "v1.34.1"}},
             "config view": {
                 "clusters": [
                     {
@@ -1613,6 +1617,9 @@ class _ReadRetryRunner(_Scripted):
     def __init__(self, results):
         super().__init__(
             {
+                "version --client -o json": {
+                    "clientVersion": {"gitVersion": "v1.34.1"}
+                },
                 "config view": {
                     "clusters": [
                         {
@@ -1622,13 +1629,13 @@ class _ReadRetryRunner(_Scripted):
                             }
                         }
                     ]
-                }
+                },
             }
         )
         self.results = iter(results)
 
     def run(self, args, *, data=None, timeout=120):
-        if "config" in args:
+        if "config" in args or "version" in args:
             return super().run(args, data=data, timeout=timeout)
         self.calls.append((tuple(args), data))
         result = next(self.results)

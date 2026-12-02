@@ -26,6 +26,12 @@ PYTHON_TARBALL_SHA256=178d3d83b6e8e99285a65d3fce9c16b87952cc5efdb4d1a0e3ff3be18f
 GH_VERSION=2.103.2
 GH_TARBALL_URL=https://github.com/cli/cli/releases/download/v2.103.2/gh_2.103.2_linux_amd64.tar.gz
 GH_TARBALL_SHA256=62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8
+# GitLab CLI for the box's native glab OAuth (adp_gitlab_auth.py, #9913): required by
+# MIN_GLAB there, and the private build instance has no egress to gitlab.com's package
+# repositories, so the bundle carries the release binary (profclems/glab checksums.txt, linux_amd64).
+GLAB_VERSION=1.125.0
+GLAB_TARBALL_URL=https://gitlab.com/gitlab-org/cli/-/releases/v1.125.0/downloads/glab_1.125.0_linux_amd64.tar.gz
+GLAB_TARBALL_SHA256=c7325f14e408be26fcc1ba5f7a7f71f02c1a20aa3ac6018a57fb04901ea5549a
 # Repository inputs (relative to the repo root) and the installed prefix the
 # venv is relocated to (install_crew.py switches /opt/adp/crew/current).
 CLIENTS_DIR=modules/agent-factory/agent/kirocrew-clients

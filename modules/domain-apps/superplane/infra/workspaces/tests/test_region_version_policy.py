@@ -7,7 +7,7 @@ the SHAPE of an identifier; availability is a fact about the world on a date. So
 accepted, and failed at apply on:
 
 *   `xx-fake-1` — matches `^[a-z]{2}(-[a-z]+)+-[0-9]$` and is not a region.
-*   `us-east-2` — entirely real, and not a region this platform has reviewed.
+*   `us-west-1` — entirely real, and not a region this platform has reviewed.
 *   `1.25` — matches `^1\\.(2[5-9]|3[0-9])$` and left EKS standard support in May 2024.
 *   `1.39` — matches, and does not exist.
 
@@ -234,17 +234,17 @@ def test_the_version_ordering_is_numeric_not_lexicographic() -> None:
 def test_an_unreviewed_but_real_region_is_refused_as_a_decision() -> None:
     """F6's "unavailable" case, and the distinction that makes the refusal useful.
 
-    `us-east-2` exists. Someone who asked for it did not mistype — they asked for something the
+    `us-west-1` exists. Someone who asked for it did not mistype — they asked for something the
     platform has considered and declined, and the message must say which, or they will
     reasonably assume a bug and retry.
     """
     with pytest.raises(UnsupportedTargetError) as caught:
-        check_region("us-east-2")
+        check_region("us-west-1")
     message = str(caught.value)
     assert "reviewed exclusion, not an oversight" in message, (
         f"a real-but-excluded region must be distinguished from a typo. Got: {message}"
     )
-    assert EXCLUDED_REGIONS["us-east-2"].split(":")[0] in message
+    assert EXCLUDED_REGIONS["us-west-1"].split(":")[0] in message
 
 
 def test_a_nonexistent_region_that_matches_the_regex_is_refused() -> None:

@@ -8,6 +8,7 @@ import { usePersonCap } from '@/hooks/usePersonCap';
 import { formatWireMoney, parseWireMoney } from '@/utils/cost';
 import { BudgetLines } from './BudgetLines';
 import { PerOrgSpend } from './PerOrgSpend';
+import { DevBoxModelUsage } from './DevBoxModelUsage';
 import type { BudgetPeriodType } from '@/types/budget';
 
 const muted = 'text-sm text-gray-500 dark:text-gray-400';
@@ -66,7 +67,7 @@ export function MonthlySpendView() {
         <div><dt className={muted}>Direct usage</dt><dd className="mt-1 text-xl tabular-nums">{formatWireMoney(spend.error ? null : spend.data?.totals.direct_usd)}</dd></div>
         <div><dt className={muted}>Cloud agents</dt><dd className="mt-1 text-xl tabular-nums">{formatWireMoney(spend.error ? null : spend.data?.totals.cloud_usd)}</dd></div>
       </dl>
-      <p className={`mt-4 ${muted}`}>Model usage across your workspaces. Managed by your platform admin.</p>
+      <p className={`mt-4 ${muted}`}>Model usage across your workspaces, including Dev Box and Kiro Crew in Cloud agents. Managed by your platform admin.</p>
       {cap.data?.enforcement_mode && cap.data.enforcement_mode !== 'hard' && <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">This monthly budget is advisory.</p>}
       {envelope.data?.binding?.enforcement_mode === 'shadow' && <p className="mt-2 text-sm">Workspace restrictions are currently advisory (shadow mode).</p>}
       <p className={`mt-2 ${muted}`}>{envelope.data?.freshness?.cost_backfill_lag ? 'Recent usage is still being priced.' : 'Settled usage; recent requests may still be awaiting pricing.'}</p>
@@ -81,6 +82,7 @@ export function MonthlySpendView() {
         <tfoot><tr><th scope="row" className="text-left py-3 px-2">Month to date</th>{[spend.data.totals.direct_usd, spend.data.totals.cloud_usd, spend.data.totals.total_usd].map((value, i) => <td key={i} className="text-right font-semibold py-3 px-2">{formatWireMoney(value)}</td>)}</tr></tfoot>
       </table></div>}
     </details></Card>
+    <DevBoxModelUsage month={spend.error ? undefined : spend.data?.month} />
     <Card><details><summary className="cursor-pointer font-medium">Budget details</summary><p className="mt-3 text-sm">{cap.error ? 'Budget source unavailable' : cap.data?.source ? ({ own: 'Individual budget', admin: 'Individual budget', team_default: 'Team default', org_default: 'Organization default', platform_default: 'Platform default' }[cap.data.source]) : cap.data?.cap_status === 'uncapped' ? 'No budget set' : 'Loading budget source…'}</p>
       <p className={`mt-2 ${muted}`}>Individual → Team → Organization → Platform default. The closest configured budget applies. With several memberships at the same level, the lowest budget applies.</p>
       <details className="mt-4" onToggle={e => setRestrictionsOpen(e.currentTarget.open)}><summary className="cursor-pointer text-sm font-medium">Additional restrictions</summary><p className={`my-3 ${muted}`}>Existing daily, weekly and workspace controls can also restrict requests while your monthly budget has money remaining.</p>

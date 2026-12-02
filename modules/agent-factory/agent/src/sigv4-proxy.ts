@@ -23,7 +23,9 @@ import { Hash } from '@smithy/hash-node';
 import { workerAwsCredentialProvider, workerIdentityHeaders, readIdentityToken, gatewaySigningRegion } from './lib/runIdentity';
 import { handleKnowledgeBridge } from './lib/knowledgeBridge';
 import { proxyPort } from './lib/proxyPort';
+import { ExecutionHeartbeat, HeartbeatReply } from './lib/executionHeartbeat';
 import { responsesOutputDefault, withResponsesOutputBound } from './lib/responsesOutputBound';
+import { ModelPolicyRefused, nativeCodexModelPolicyApplies, prepareNativeCodexRequest } from './model-policy-runtime';
 import { modelAdmissionProgress, AdmissionStatus } from './lib/modelAdmissionProgress';
 
 const args = process.argv.slice(2);
@@ -143,6 +145,55 @@ const reportModelAdmission = (status: AdmissionStatus, remaining: number): Promi
 };
 const admissionProgress = modelAdmissionProgress(reportModelAdmission);
 
+// The original run's proxy owns liveness, independently of LLM turns and tools.
+// Reuse the existing execution route; the heartbeat action never invokes a provider.
+const executionPath = /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments\/[0-9a-f-]{36}\/execution$/;
+const executionHeartbeat = new ExecutionHeartbeat((path, operationId) => new Promise<HeartbeatReply>(resolve => {
+  const body = JSON.stringify({ action: 'heartbeat', operation_id: operationId });
+  let request: http.ClientRequest | undefined;
+  let finished = false;
+  const finish = (reply: HeartbeatReply) => {
+    if (finished) return;
+    finished = true; clearTimeout(timer); request?.destroy(); resolve(reply);
+  };
+  const timer = setTimeout(() => finish({ status: 503, body: null }), 30_000);
+  void (async () => {
+    try {
+      if (!executionPath.test(path) || process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true') {
+        finish({ status: 403, body: null }); return;
+      }
+      const upstreamPath = targetUrl.pathname.slice(0, -'/agent'.length) + path;
+      const signed = await signer.sign({
+        method: 'POST', hostname: targetUrl.hostname, protocol: targetUrl.protocol,
+        path: upstreamPath, headers: {
+          host: targetUrl.host, 'content-type': 'application/json',
+          'content-length': String(Buffer.byteLength(body)), ...workerIdentityHeaders(),
+        }, body,
+      });
+      if (finished) return;
+      request = https.request({
+        hostname: targetUrl.hostname, port: targetUrl.port || 443,
+        path: upstreamPath, method: 'POST', headers: signed.headers,
+      }, response => {
+        const chunks: Buffer[] = []; let size = 0;
+        response.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 65536) { response.destroy(); finish({ status: 502, body: null }); }
+          else chunks.push(chunk);
+        });
+        response.on('error', () => finish({ status: 503, body: null }));
+        response.on('end', () => {
+          let value: unknown = null;
+          try { value = JSON.parse(Buffer.concat(chunks).toString()); } catch { /* non-JSON refusal */ }
+          finish({ status: response.statusCode || 502, body: value });
+        });
+      });
+      request.on('error', () => finish({ status: 503, body: null }));
+      request.end(body);
+    } catch { finish({ status: 503, body: null }); }
+  })();
+}), message => console.log(`[proxy] ${message}`));
+
 const server = http.createServer(async (req, res) => {
   if (await handleKnowledgeBridge(req, res)) return;
   // Health-check endpoint for entrypoint readiness probe (issue #747)
@@ -154,6 +205,23 @@ const server = http.createServer(async (req, res) => {
 
   const method = req.method || 'GET';
   const toolsRoute = /^\/tools(?:\/|\?|$)/.test(req.url || '');
+  const deploymentRoute = (req.url || '').startsWith('/superplane/');
+  const catalogRoute = method === 'GET' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/(?:deployment-profiles|batch-profiles)$/.test(req.url || '');
+  const capacityRoute = method === 'POST' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/capacity-requests(?:\/preview|\/[0-9a-f-]{36}\/(?:allocations|workload-receipt))?$/.test(req.url || '') ||
+    method === 'GET' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/capacity-requests\/[0-9a-f-]{36}(?:\/workload)?$/.test(req.url || '');
+  const memberKubeconfigRoute = method === 'POST' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/kubeconfig$/.test(req.url || '');
+  const deploymentAllowed = catalogRoute || capacityRoute || memberKubeconfigRoute || method === 'POST' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/(?:deployments|batch-jobs)(?:\/preview)?$/.test(req.url || '') ||
+    ['GET', 'POST'].includes(method) &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments\/[0-9a-f-]{36}\/execution$/.test(req.url || '');
+  if (deploymentRoute && (process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' || !deploymentAllowed ||
+      !targetUrl.pathname.endsWith('/agent'))) {
+    res.writeHead(404); res.end(); return;
+  }
   if (toolsRoute && (!toolsTargetUrl || process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' ||
       !/^\/tools(?:\/[A-Za-z0-9_-]+)*$/.test((req.url || '').split('?')[0]))) {
     res.writeHead(404); res.end(); return;
@@ -161,6 +229,7 @@ const server = http.createServer(async (req, res) => {
   const upstream = toolsRoute ? toolsTargetUrl! : targetUrl;
   const upstreamPath = toolsRoute
     ? upstream.pathname + (req.url || '').slice('/tools'.length)
+    : deploymentRoute ? targetUrl.pathname.slice(0, -'/agent'.length) + req.url
     : targetUrl.pathname.replace(/\/$/, '') + (req.url || '/');
   const upstreamUrl = `${upstream.protocol}//${upstream.host}${upstreamPath}`;
 
@@ -168,6 +237,9 @@ const server = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const originalBody = Buffer.concat(chunks);
+  if (catalogRoute && originalBody.length) {
+    res.writeHead(400); res.end(); return;
+  }
   // Codex can omit this optional provider field. Send a real output bound so
   // the engine can quote/reserve cost before forwarding; sign these final bytes.
   const body = method === 'POST' && !req.headers['content-encoding']
@@ -227,6 +299,8 @@ const server = http.createServer(async (req, res) => {
   let proxyReq: http.ClientRequest | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
+  let rateLimitAttempts = 0;
+  let rateLimitDeadline: number | undefined;
   const admissionKey = Symbol();
   res.once('close', () => {
     admissionProgress.clear(admissionKey);
@@ -252,9 +326,20 @@ const server = http.createServer(async (req, res) => {
 
   const dispatch = async (): Promise<void> => {
     if (res.destroyed) return;
-    if (attempt && Date.now() >= deadline) { exhausted(); return; }
+    if ((attempt || rateLimitAttempts) && Date.now() >= deadline) { exhausted(); return; }
     let signed: { headers: Record<string, string> };
+    let requestBody = body;
     try {
+      if (!toolsRoute && nativeCodexModelPolicyApplies(method, req.url || '/')) {
+        // Never reuse the prior decision/body after an admission wait. A live
+        // rollback must see the original SDK model, not our last substitution.
+        if (req.headers['content-encoding']) throw new ModelPolicyRefused();
+        const decision = await prepareNativeCodexRequest(body);
+        requestBody = decision.body;
+        headers['x-adp-model-evidence'] = decision.evidenceId;
+        delete headers['transfer-encoding'];
+        headers['content-length'] = String(requestBody.length);
+      }
       if (process.env.ADP_AGENT_AUTHORITY_ENABLED === 'true') {
         for (const [name, value] of Object.entries(workerIdentityHeaders())) {
           headers[name.toLowerCase()] = value;
@@ -264,16 +349,20 @@ const server = http.createServer(async (req, res) => {
       }
       signed = await (toolsRoute ? toolsSigner! : signer).sign({
         method, hostname: upstream.hostname, path: parsed.pathname, query,
-        protocol: upstream.protocol, headers, body: body.length ? body : undefined,
+        protocol: upstream.protocol, headers, body: requestBody.length ? requestBody : undefined,
       });
     } catch (err) {
       if (res.destroyed) return;
+      if (err instanceof ModelPolicyRefused) {
+        res.writeHead(503, { 'content-type': 'application/json', 'x-should-retry': 'false' });
+        res.end(JSON.stringify({ error: 'model_policy_unavailable' })); return;
+      }
       console.error('[proxy] signing error:', err);
       res.writeHead(502); res.end('Proxy signing error'); return;
     }
     if (res.destroyed) return;
-    if (attempt && Date.now() >= deadline) { exhausted(); return; }
-    console.log(`[proxy] → ${method} ${upstreamUrl} (${body.length}b)`);
+    if ((attempt || rateLimitAttempts) && Date.now() >= deadline) { exhausted(); return; }
+    console.log(`[proxy] → ${method} ${upstreamUrl} (${requestBody.length}b)`);
 
     const upstreamRequest = https.request({
       hostname: parsed.hostname,
@@ -314,6 +403,30 @@ const server = http.createServer(async (req, res) => {
           try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
           catch { payload = undefined; }
           const error = payload?.error;
+          // Only the gateway's explicit pre-provider rejection is safe to
+          // replay. Generic/provider 429s and interrupted streams pass through.
+          if (proxyRes.statusCode === 429 && error === 'rate_limited' &&
+              proxyRes.headers['x-adp-admission-rejected'] === 'rate_limit') {
+            admissionProgress.clear(admissionKey);
+            rateLimitDeadline ??= Math.min(deadline, Date.now() + 120_000);
+            const remaining = rateLimitDeadline - Date.now();
+            const wait = Math.max(retryAfterMs(proxyRes.headers['retry-after']),
+              1000 * 2 ** rateLimitAttempts + Math.random() * 200);
+            if (rateLimitAttempts >= 3 || wait >= remaining) {
+              forward(); res.end(); return;
+            }
+            rateLimitAttempts += 1;
+            console.log(`[proxy] waiting for gateway rate limit (attempt ${rateLimitAttempts}/3)`);
+            retryTimer = setTimeout(() => {
+              const elapsedTimer = retryTimer;
+              retryTimer = undefined;
+              if (elapsedTimer) clearTimeout(elapsedTimer);
+              if (res.destroyed) return;
+              if (Date.now() >= rateLimitDeadline!) { forward(); res.end(); }
+              else void dispatch();
+            }, wait);
+            return;
+          }
           const settlement = typeof payload?.detail === 'object' && payload.detail !== null
             ? payload.detail as Record<string, unknown> : payload;
           const settlementError = settlement?.error;
@@ -403,6 +516,18 @@ const server = http.createServer(async (req, res) => {
         else if (!res.destroyed) res.destroy();
       });
 
+      if (deploymentRoute && executionPath.test(req.url || '') && proxyRes.statusCode === 200) {
+        const observed: Buffer[] = []; let size = 0;
+        proxyRes.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size <= 65536) observed.push(chunk);
+        });
+        proxyRes.once('end', () => {
+          if (size > 65536) return;
+          try { executionHeartbeat.observe(req.url!, 200, JSON.parse(Buffer.concat(observed).toString())); }
+          catch { /* Never infer a lease from incomplete or malformed responses. */ }
+        });
+      }
       proxyRes.pipe(res);
     });
 
@@ -422,11 +547,13 @@ const server = http.createServer(async (req, res) => {
 
     proxyReq = upstreamRequest;
     if (res.destroyed) { upstreamRequest.destroy(); return; }
-    if (body.length) upstreamRequest.write(body);
+    if (requestBody.length) upstreamRequest.write(requestBody);
     upstreamRequest.end();
   };
   await dispatch();
 });
+
+server.once('close', () => executionHeartbeat.stop());
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`[sigv4-proxy] listening on http://127.0.0.1:${PORT}`);

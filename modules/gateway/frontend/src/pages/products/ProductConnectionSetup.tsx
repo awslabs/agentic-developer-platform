@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Modal } from '@/components/ui';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import Connections from '@/pages/settings/Connections';
-import ConnectAws from '@/pages/settings/ConnectAws';
+import ProductAwsSetup from './ProductAwsSetup';
 import { useRevalidatingFeaturesQuery } from '@/hooks/useFeatures';
 import JiraContextSources from './JiraContextSources';
 import { registerProfileCredential } from '@/services/credentials';
@@ -11,7 +11,7 @@ import type { ConnectionService, ProductConnectionContext } from '@/services/pro
 const services: { id: ConnectionService; name: string; description: string }[] = [
   { id: 'github', name: 'GitHub', description: 'Connect repositories through the GitHub App.' },
   { id: 'aws', name: 'AWS account', description: 'Create an access role and verify the connection.' },
-  { id: 'jira', name: 'Jira', description: 'Set up shared access, then choose projects and boards.' },
+  { id: 'jira', name: 'Jira', description: 'Set up shared access, then choose Spaces and boards.' },
   { id: 'slack', name: 'Slack', description: 'Connect your Slack account for agent tools.' },
   { id: 'sonarqube', name: 'SonarQube', description: 'Register read-only project quality access for Profile.' },
   { id: 'jenkins', name: 'Jenkins', description: 'Register read-only CI job access for Profile.' },
@@ -22,15 +22,19 @@ const services: { id: ConnectionService; name: string; description: string }[] =
   { id: 'slack_profile', name: 'Slack channels', description: 'Register a separately consented, read-only test-channel token for Profile.' },
 ];
 
-type Props = ProductConnectionContext & { onClose: () => void; onSaved: () => void; initialService?: ConnectionService };
+type Props = ProductConnectionContext & { onClose: () => void; onSaved: () => void; initialService?: ConnectionService; embedded?: boolean };
 
-export default function ProductConnectionSetup({ productId, projectId, onClose, onSaved, initialService }: Props) {
+export default function ProductConnectionSetup({ productId, projectId, onClose, onSaved, initialService, embedded }: Props) {
   const { data: features } = useRevalidatingFeaturesQuery();
   const [service, setService] = useState<ConnectionService | null>(initialService ?? null);
   const available = services.filter(item => ['github', 'aws', 'jira', 'slack'].includes(item.id) || features?.devlake_connectors === true);
   const selected = available.find(item => item.id === service);
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => { content.current?.focus(); }, [service]);
+
+  if (embedded && initialService) return <div className="product-connection-setup space-y-4">
+    <ConnectionStep service={initialService} productId={productId} projectId={projectId} onSaved={onSaved} onClose={onClose} onBack={onClose} embedded />
+  </div>;
 
   return <Modal isOpen onClose={onClose} title={selected ? `Connect ${selected.name}` : 'Add connection'} size={selected ? 'xl' : 'md'} closeOnOverlayClick={false}>
     <div ref={content} tabIndex={-1} className="product-connection-setup space-y-4 outline-none">
@@ -53,25 +57,25 @@ function SetupProgress({ step }: { step: number }) {
   </ol>;
 }
 
-function ConnectionStep({ service, productId, projectId, onSaved, onClose, onBack }: Props & { service: ConnectionService; onBack: () => void }) {
+function ConnectionStep({ service, productId, projectId, onSaved, onClose, onBack, embedded }: Props & { service: ConnectionService; onBack: () => void }) {
   const [ready, setReady] = useState(false);
   const connected = () => { setReady(true); onSaved(); };
   const connector = !['github', 'aws', 'jira', 'slack'].includes(service);
   return <>
-        <SetupProgress step={ready ? 3 : 2} />
+        {!embedded && <SetupProgress step={ready ? 3 : 2} />}
         <p>{connector ? 'Register a read-only credential in the existing ADP vault, then choose and verify its native scope in Profile. This does not grant Insights collection.'
           : service === 'jira' ? 'Shared access belongs to this Product. A platform administrator manages the credentials; members choose the Jira sources.'
           : service === 'slack' ? 'This connects your Slack account with the permissions you approve. Product members do not inherit your account access.'
             : service === 'aws' ? 'Create and verify access here. AWS opens in another tab when you authorize the role.'
               : 'Use the existing GitHub App to connect repositories. GitHub may ask you to authorize access; setup returns here afterward.'}</p>
         {service === 'jira' && <JiraContextSources productId={productId} projectId={projectId} onSaved={onSaved} setup onReadyChange={setReady} />}
-        {service === 'aws' && <ConnectAws embedded onConnected={connected} />}
+        {service === 'aws' && <ProductAwsSetup productId={productId} onConnected={connected} />}
         {connector && <ConnectorCredentialSetup service={service} onConnected={connected} />}
         {(service === 'github' || service === 'slack') && <Connections service={service} productContext={{ productId, projectId }} onReadyChange={setReady} />}
-        {ready && <p role="status" className="rounded border border-green-300 bg-green-50 p-3 text-green-900">{connector ? 'Credential registered. Choose and verify a native source before using its Profile reference.' : service === 'jira' ? 'Jira sources are connected for this Product.' : service === 'slack' ? 'Your Slack account is verified and available to agent tools.' : 'Connection available. Return to your Product to choose its sources.'}</p>}
+        {ready && <p role="status" className="rounded border border-green-300 bg-green-50 p-3 text-green-900">{embedded ? 'Access is ready. Continue to choose what to add to this product.' : connector ? 'Credential registered. Choose and verify a native source before using its Profile reference.' : service === 'jira' ? 'Jira sources are connected for this Product.' : service === 'slack' ? 'Your Slack account is verified and available to agent tools.' : 'Connection available. Return to your Product to choose its sources.'}</p>}
         <div className="flex flex-wrap justify-between gap-3 border-t pt-4">
-          <button type="button" className="rounded border px-3 py-2" onClick={onBack}>Choose another service</button>
-          <button type="button" className="rounded border px-3 py-2" onClick={onClose}>{ready ? 'Done — return to Product' : 'Close setup'}</button>
+          {!embedded && <button type="button" className="rounded border px-3 py-2" onClick={onBack}>Choose another service</button>}
+          <button type="button" className="rounded border px-3 py-2" onClick={onClose}>{embedded ? (service === 'aws' ? 'Continue to AWS accounts' : 'Continue to repositories') : ready ? 'Done — return to Product' : 'Close setup'}</button>
         </div>
       </>;
 }

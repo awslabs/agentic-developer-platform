@@ -8,12 +8,14 @@ from l5_services.api.bindings import view_binding
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.profile_handoff import product_capabilities
 from l5_services.security_registration import current_model, current_registration
 from sqlalchemy import select
 
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import required_l5_work_operations
 from src.auth.l5_execution_scope import current_execution_scope
+from src.auth.product_aws_authority import credential_owner_access
 from src.l5_service_identity import worker_id
 from src.products.models import ProductChange, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -21,6 +23,39 @@ from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
 def _active(expiry):
     return expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) > datetime.now(UTC)
+
+
+def repository_source_current(source, row, settings, service_id):
+    if not (
+        row.native_id == source.get("record_id")
+        and row.kind == "repository"
+        and row.status == "healthy"
+        and row.unlinked_at is None
+        and (row.installation_id or row.credential_id or row.managed_gitlab_product_id) == source.get("source_connection_id")
+    ):
+        return False
+    revision = (row.observed or {}).get("source_revision")
+    if revision == source.get("record_revision"):
+        return True
+    # A predeployment MR review explicitly selects both comparison commits.
+    # Its older base is not a stale source binding if the exact selected head
+    # is still current. Native MR/source checks remain mandatory at admission.
+    if service_id != "devops" or row.provider != "gitlab":
+        return False
+    from l5_services.devops.code_review_configuration import validate_settings
+
+    try:
+        validate_settings(settings)
+        head = settings["devops"]["code_review"]["repository_ref"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return bool(
+        source in settings.get("source_refs", [])
+        and revision == head.get("record_revision")
+        and source.get("record_type") == "repository_commit"
+        and re.fullmatch(r"[a-f0-9]{40}", str(source.get("record_revision", "")))
+        and all(source.get(key) == head.get(key) for key in head if key != "record_revision")
+    )
 
 
 async def current_profile_revision(db, configuration, version, profile):
@@ -54,7 +89,16 @@ async def current_profile_revision(db, configuration, version, profile):
     ).all()
     if configuration.handoff_state != "linked" or len(rows) != current_revision - int(saved_revision):
         return False
-    for expected_revision, (operation, change) in enumerate(rows, start=int(saved_revision) + 1):
+    if await _linked_profile_changes(db, configuration, rows, int(saved_revision)):
+        return True
+    from src.l5_profile_continuity import unchanged_profile_inputs
+
+    return await unchanged_profile_inputs(db, configuration, version, profile, rows, _linked_profile_changes)
+
+
+async def _linked_profile_changes(db, configuration, rows, saved_revision):
+    """The existing exact L5 handoff proof, also used for mixed history."""
+    for expected_revision, (operation, change) in enumerate(rows, start=saved_revision + 1):
         request = operation.request or {}
         linked_ref = request.get("configuration_ref") or {}
         linked_revision = linked_ref.get("record_revision")
@@ -90,32 +134,37 @@ async def current_profile_revision(db, configuration, version, profile):
             "record_id": linked.configuration_id,
             "record_revision": str(linked_version.revision),
         }
-        capabilities = (
-            [linked.service_id] if linked.service_id in {"devops", "finops", "well_architected"} else linked_version.settings.get("capabilities")
-        )
+        capabilities = product_capabilities(linked.service_id, linked_version.settings.get("capabilities") or [])
         if linked_ref != expected_ref or not capabilities or request.get("capabilities") != capabilities:
             return False
     return True
 
 
-async def project_readiness(db, configuration, version, service_id, profile):
+async def profile_input_gaps(db, configuration, version, service_id, profile):
+    """Check current Product inputs while retaining verified L5 handoff revisions."""
     settings = version.settings
-    tenant_id, product_id, project_id = configuration.tenant_id, configuration.product_id, configuration.project_id
     selections = {
         item.get("capability")
         for item in (profile.get("configuration") or {}).get("selected_capabilities") or []
         if isinstance(item, dict) and item.get("ownership_mode") != "not_applicable"
     }
-    required = {"security": set(settings.get("capabilities") or []), "finops": {"finops"}, "well_architected": {"well_architected"}}[service_id]
+    required = set(product_capabilities(service_id, settings.get("capabilities") or []))
     gaps = []
     if not required or not required <= selections:
         gaps.append("capability_not_selected")
+    if not await current_profile_revision(db, configuration, version, profile):
+        gaps.append("profile_revision_stale")
+    return gaps
+
+
+async def project_readiness(db, configuration, version, service_id, profile):
+    settings = version.settings
+    tenant_id, product_id, project_id = configuration.tenant_id, configuration.product_id, configuration.project_id
+    gaps = await profile_input_gaps(db, configuration, version, service_id, profile)
     if configuration.handoff_state != "linked":
         gaps.append("configuration_not_linked")
     if settings.get("enabled") is not True:
         gaps.append("configuration_disabled")
-    if not await current_profile_revision(db, configuration, version, profile):
-        gaps.append("profile_revision_stale")
     sources = settings.get("source_refs") or []
     repositories = [source for source in sources if isinstance(source, dict) and source.get("record_type") in {"repository", "repository_commit"}]
     if repositories:
@@ -129,15 +178,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
             )
         ).all()
         for source in repositories:
-            if not any(
-                row.kind == "repository"
-                and row.status == "healthy"
-                and row.unlinked_at is None
-                and (row.installation_id or row.credential_id) == source.get("source_connection_id")
-                and (row.observed or {}).get("source_revision") == source.get("record_revision")
-                for row in rows
-                if row.native_id == source.get("record_id")
-            ):
+            if not any(repository_source_current(source, row, settings, service_id) for row in rows if row.native_id == source.get("record_id")):
                 gaps.append("source_revision_stale")
                 break
     connection = settings.get("connection_ref")
@@ -146,7 +187,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
         credential is None
         or credential.id != connection.get("source_connection_id")
         or credential.org_id != tenant_id
-        or credential.user_id != configuration.owner_id
+        or not await credential_owner_access(db, credential, configuration.owner_id, configuration.project_id)
         or credential.service != "aws"
         or credential.credential_type != "aws_role"
         or credential.aws_verified_version_id != connection.get("record_revision")
@@ -230,6 +271,12 @@ async def project_readiness(db, configuration, version, service_id, profile):
     if not active:
         gaps.append("execution_delegation")
     if service_id == "security":
+        required = set(settings.get("capabilities") or [])
+        if "vulnerability_remediation" in settings.get("capabilities", []):
+            from l5_services.security_registration import current_continuum
+
+            if not any(current_continuum(binding, settings) is not None for binding in valid):
+                gaps.append("continuum_integration_unqualified")
         if (
             "code_review" in required
             and not any(current_registration(binding) is not None for binding in valid)

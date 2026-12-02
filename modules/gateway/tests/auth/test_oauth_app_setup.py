@@ -32,7 +32,10 @@ def missing():
 
 
 @pytest.fixture
-def setup():
+def setup(monkeypatch):
+    from src.shared.identity import oauth_setup
+
+    monkeypatch.setattr(oauth_setup, "get_github_app_provider", lambda: SimpleNamespace(get_credentials=lambda: ("12345", "fixture-key")))
     control, sm = MagicMock(), MagicMock()
     control.get_workload_identity.return_value = {"allowedResourceOauth2ReturnUrls": [RETURN]}
     control.get_oauth2_credential_provider.return_value = {
@@ -529,8 +532,9 @@ def test_github_replacement_is_idempotent(setup):
     setup.control.update_oauth2_credential_provider.assert_not_called()
 
 
-def test_github_app_client_can_be_registered_on_a_fresh_deployment(setup):
-    setup.settings.github_app_id = "12345"
+@pytest.mark.parametrize("environment_app_id", ["", "67890"])
+def test_github_app_client_can_be_registered_on_a_fresh_deployment(setup, environment_app_id):
+    setup.settings.github_app_id = environment_app_id
     app = {**setup.control.get_oauth2_credential_provider.return_value, "credentialProviderVendor": "GithubOauth2"}
     setup.control.get_oauth2_credential_provider.side_effect = [missing(), app]
     setup.register("github", "app-client", "new-secret", replace=True, app_id="12345", before_effects=MagicMock())

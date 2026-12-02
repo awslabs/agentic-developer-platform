@@ -28,6 +28,7 @@ import rfc8785
 from lib.codex_source_limits import MAX_PROVIDER_ARCHIVE_BYTES, MAX_VALIDATION_ARCHIVE_BYTES
 from lib.codex_validation import (
     RepositoryValidationExecutor,
+    VALIDATION_TMP_BYTES,
     ValidationCancelled,
     ValidationUnavailable,
 )
@@ -239,7 +240,7 @@ class KubernetesValidationExecutor(RepositoryValidationExecutor):
                         for index, chunk in enumerate(chunks)
                     ]}},
                     {"name": "work", "emptyDir": {"medium": "Memory", "sizeLimit": "512Mi"}},
-                    {"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": "64Mi"}},
+                    {"name": "tmp", "emptyDir": {"medium": "Memory", "sizeLimit": f"{VALIDATION_TMP_BYTES // (1024 * 1024)}Mi"}},
                 ],
             },
         }
@@ -412,6 +413,7 @@ class KubernetesValidationExecutor(RepositoryValidationExecutor):
                     "image": check.image, "runtimeImage": image_id, "network": "none",
                     "isolationRevision": "v1",
                     "uid": 65534, "memory_mb": check.memory_mb, "cpus": check.cpus,
+                    "tmp_bytes": VALIDATION_TMP_BYTES,
                 })).hexdigest(),
                 "status": "passed" if passed else "failed",
                 "exitCode": terminated["exitCode"] if terminated else None,

@@ -1,0 +1,235 @@
+{
+  "schema_version": 1,
+  "request_shape_normalization": "claude-code-probe-context-v5",
+  "probe_prompt_sha256": "9e1fdea65b5ba7339557628bf074553ed86cc65ed9de38a3e870a33817b949e0",
+  "catalogue_order": [
+    "global.anthropic.claude-opus-5-5",
+    "us.anthropic.claude-opus-5",
+    "global.anthropic.claude-opus-5",
+    "global.anthropic.claude-opus-4-8",
+    "global.anthropic.claude-opus-4-7",
+    "global.anthropic.claude-opus-4-6-v1",
+    "global.anthropic.claude-opus-4-5-20251101-v1:0",
+    "global.anthropic.claude-sonnet-5-5",
+    "global.anthropic.claude-sonnet-5",
+    "global.anthropic.claude-sonnet-4-6",
+    "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "global.anthropic.claude-haiku-5-5",
+    "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "us.anthropic.claude-sonnet-4-6"
+  ],
+  "manifest_order": [
+    "us.anthropic.claude-opus-5",
+    "global.anthropic.claude-opus-5-5",
+    "global.anthropic.claude-opus-5",
+    "global.anthropic.claude-opus-4-8",
+    "global.anthropic.claude-opus-4-7",
+    "global.anthropic.claude-opus-4-6-v1",
+    "global.anthropic.claude-opus-4-5-20251101-v1:0",
+    "global.anthropic.claude-sonnet-5-5",
+    "global.anthropic.claude-sonnet-5",
+    "global.anthropic.claude-sonnet-4-6",
+    "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "global.anthropic.claude-haiku-5-5",
+    "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "us.anthropic.claude-sonnet-4-6"
+  ],
+  "models": {
+    "global.anthropic.claude-opus-5-5": {
+      "family": "Opus",
+      "version": "5.5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "adaptive",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "opus55",
+        "claude_code": ["claude-opus-5-5"]
+      },
+      "request_shape_digest": "3c48306cf1b63fe250f9ec42b66c6acd204aaac1985dd2903247ffdfa597fd0c"
+    },
+    "us.anthropic.claude-opus-5": {
+      "family": "Opus",
+      "version": "5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": null,
+        "claude_code": []
+      },
+      "request_shape_digest": "10c23d9adb546d334b4950164a92b9218f8fd26e460dcfb50e0030f70ef8960a"
+    },
+    "global.anthropic.claude-opus-5": {
+      "family": "Opus",
+      "version": "5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "adaptive",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "opus5",
+        "claude_code": ["claude-opus-5"]
+      },
+      "request_shape_digest": "4926f699880e688888ff3dc07a4ae58ba0ba493ae897c4cbab3a0d33481163b6"
+    },
+    "global.anthropic.claude-opus-4-8": {
+      "family": "Opus",
+      "version": "4.8",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "opus48",
+        "claude_code": ["claude-opus-4-8"]
+      },
+      "request_shape_digest": "567cd0833823cf08a5203f0629e52058feff5a2835ef6f1085892b7cbbf7f7fa"
+    },
+    "global.anthropic.claude-opus-4-7": {
+      "family": "Opus",
+      "version": "4.7",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "opus47",
+        "claude_code": ["claude-opus-4-7"]
+      },
+      "request_shape_digest": "afc7fa55ee27e2b9bb6605a5497bdde60cf85f462cc265c2d733375e574f9670"
+    },
+    "global.anthropic.claude-opus-4-6-v1": {
+      "family": "Opus",
+      "version": "4.6",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "opus46",
+        "claude_code": ["claude-opus-4-6"]
+      },
+      "request_shape_digest": "d0aa5769a843dcca0beb3c11bbda2b8d33ccd144ccc134ac4ae9810151b93ed9"
+    },
+    "global.anthropic.claude-opus-4-5-20251101-v1:0": {
+      "family": "Opus",
+      "version": "4.5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "opus45",
+        "claude_code": ["claude-opus-4-5-20251101"]
+      },
+      "request_shape_digest": "952e9ba857a6c5d4365e56610b5ab0a6fffbef16eb7d3958d7474bb241a670fc"
+    },
+    "global.anthropic.claude-sonnet-5-5": {
+      "family": "Sonnet",
+      "version": "5.5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "sonnet55",
+        "claude_code": ["claude-sonnet-5-5"]
+      },
+      "request_shape_digest": "75af25a11e630a6128ed9f2d00d74054e7344f411440b283160c4989ed23c1c6"
+    },
+    "global.anthropic.claude-sonnet-5": {
+      "family": "Sonnet",
+      "version": "5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "adaptive",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "sonnet5",
+        "claude_code": ["claude-sonnet-5"]
+      },
+      "request_shape_digest": "0868d9b173bfcf4d968a7f26ee90eef33662bf2ae9ba5e585aaa9727024e03be"
+    },
+    "global.anthropic.claude-sonnet-4-6": {
+      "family": "Sonnet",
+      "version": "4.6",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "sonnet46",
+        "claude_code": ["claude-sonnet-4-6"]
+      },
+      "request_shape_digest": "75a833522daab4e9e870d5d461875a6a404b08ce48cadb127b3ec712ceaaa32f"
+    },
+    "global.anthropic.claude-sonnet-4-5-20250929-v1:0": {
+      "family": "Sonnet",
+      "version": "4.5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "sonnet45",
+        "claude_code": ["claude-sonnet-4-5-20250929"]
+      },
+      "request_shape_digest": "17a6c59ec08cacc57fe513b03ba0d4de82ef17a6c2deb701ca7510c4d6ad9092"
+    },
+    "global.anthropic.claude-haiku-5-5": {
+      "family": "Haiku",
+      "version": "5.5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "adaptive",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "haiku55",
+        "claude_code": ["claude-haiku-5-5"]
+      },
+      "request_shape_digest": "dd704b790714a60352964bb6b1ae66f3a98b923dfe036d5e379a53a975e85455"
+    },
+    "global.anthropic.claude-haiku-4-5-20251001-v1:0": {
+      "family": "Haiku",
+      "version": "4.5",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": "haiku45",
+        "claude_code": ["claude-haiku-4-5-20251001", "claude-haiku-4-5"]
+      },
+      "request_shape_digest": "e275c3c97e25722bbdeab2351fa34ffcbb74569caa9ead1a91c58d31d86f789a"
+    },
+    "us.anthropic.claude-sonnet-4-6": {
+      "family": "Sonnet",
+      "version": "4.6",
+      "compatibility_class": "claude-agent-sdk",
+      "lifecycle": "active",
+      "lifecycle_version": 1,
+      "thinking_shape": "legacy",
+      "harness_contract_revision_source": "compatibility_class",
+      "aliases": {
+        "compact": null,
+        "claude_code": []
+      },
+      "request_shape_digest": "075f2f18dd4d0995d0d5488d269d04ab0aff95b939769e36549150838415af4c"
+    }
+  }
+}

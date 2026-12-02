@@ -77,6 +77,18 @@ jobs:
             -backend-config="bucket=${ADP_STATE_BUCKET}" \
             -input=false -reconfigure
 
+      - name: Retain live control selection
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          CONTROL_INPUTS="$RUNNER_TEMP/gateway-control-inputs.tfvars.json"
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          terraform show -json | python3 ../../../platform/scripts/agent_control_inputs.py \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" \
+            --var-file "../../../${{ env.VAR_FILE }}" > "$CONTROL_INPUTS"
+          echo "ADP_GATEWAY_CONTROL_INPUTS=$CONTROL_INPUTS" >> "$GITHUB_ENV"
+
       - name: Retain native credential owner input
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
@@ -86,17 +98,53 @@ jobs:
           terraform show -json | python3 ../../../platform/scripts/native_credential_inputs.py > "$NATIVE_INPUTS"
           echo "ADP_NATIVE_INPUTS=$NATIVE_INPUTS" >> "$GITHUB_ENV"
 
+      - name: Retain personal GitHub access input
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          GITHUB_USER_ACCESS_INPUTS="$RUNNER_TEMP/gateway-github-user-access.tfvars.json"
+          terraform show -json | python3 ../../../platform/scripts/github_user_access_inputs.py > "$GITHUB_USER_ACCESS_INPUTS"
+          echo "ADP_GITHUB_USER_ACCESS_INPUTS=$GITHUB_USER_ACCESS_INPUTS" >> "$GITHUB_ENV"
+
+      - name: Retain installed Task and probe settings
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          TASK_INPUTS="$RUNNER_TEMP/gateway-task-inputs.tfvars.json"
+          terraform show -json | python3 ../../../platform/scripts/internal_task_inputs.py --module gateway > "$TASK_INPUTS"
+          echo "ADP_TASK_INPUTS=$TASK_INPUTS" >> "$GITHUB_ENV"
+
+      - name: Retain Product profile selection
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          PROFILE_INPUTS="$RUNNER_TEMP/gateway-profile-inputs.tfvars.json"
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          terraform show -json | python3 ../../../platform/scripts/product_profile_inputs.py --retain-from-stdin \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" > "$PROFILE_INPUTS"
+          ONBOARDING_INPUTS="$RUNNER_TEMP/gateway-onboarding-inputs.tfvars.json"
+          PROFILE_SELECTED=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["product_profile_enabled"]).lower())' "$PROFILE_INPUTS")
+          terraform show -json | python3 ../../../platform/scripts/product_onboarding_inputs.py --retain-from-stdin \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" \
+            --product-profile-selected "$PROFILE_SELECTED" > "$ONBOARDING_INPUTS"
+          python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.write_text(json.dumps({**json.loads(p.read_text()), **json.load(open(sys.argv[2]))}) + "\n")' "$PROFILE_INPUTS" "$ONBOARDING_INPUTS"
+          echo "ADP_PROFILE_INPUTS=$PROFILE_INPUTS" >> "$GITHUB_ENV"
+
       - name: Retain Product dispatch input
         working-directory: ${{ env.TF_WORKING_DIR }}
         env:
           # Empty retains live intent; explicit true/false is a protected rollout.
           ADP_PRODUCT_STORY_DISPATCH_ENABLED: ${{ vars.ADP_PRODUCT_STORY_DISPATCH_ENABLED }}
+          ADP_GITLAB_FLOW_ENABLED: ${{ vars.ADP_GITLAB_FLOW_ENABLED }}
         run: |
           set -euo pipefail
           umask 077
           DISPATCH_INPUTS="$RUNNER_TEMP/gateway-dispatch-inputs.tfvars.json"
           ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-          terraform show -json | python3 ../../../platform/scripts/product_dispatch_inputs.py \
+          terraform show -json | python3 ../../../platform/scripts/product_dispatch_inputs.py --include-gitlab \
             --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" > "$DISPATCH_INPUTS"
           echo "ADP_DISPATCH_INPUTS=$DISPATCH_INPUTS" >> "$GITHUB_ENV"
 
@@ -119,7 +167,7 @@ jobs:
           set -e
           PIN_ARGS=()
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
-          terraform plan -var-file="../../../${{ env.VAR_FILE }}" -var-file="$ADP_NATIVE_INPUTS" "${PIN_ARGS[@]}" -var-file="$ADP_DISPATCH_INPUTS" -out=tfplan -no-color 2>&1 | tee /tmp/plan-output.txt
+          terraform plan -var-file="../../../${{ env.VAR_FILE }}" -var-file="$ADP_GATEWAY_CONTROL_INPUTS" -var-file="$ADP_NATIVE_INPUTS" -var-file="$ADP_GITHUB_USER_ACCESS_INPUTS" -var-file="$ADP_TASK_INPUTS" -var-file="$ADP_PROFILE_INPUTS" "${PIN_ARGS[@]}" -var-file="$ADP_DISPATCH_INPUTS" -out=tfplan -no-color 2>&1 | tee /tmp/plan-output.txt
 
       - name: Post or update PR comment
         uses: actions/github-script@v9
@@ -189,3 +237,17 @@ jobs:
         run: |
           terraform init -backend=false -input=false
           terraform validate -no-color
+      - name: Verify API response contracts with a mocked provider
+        working-directory: modules/gateway/infra/modules/cloudfront
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          terraform init -backend=false -input=false
+          terraform test -filter=tests/task_route_test.tftest.hcl -no-color
+      - name: Verify API Gateway routes with a mocked provider
+        working-directory: modules/gateway/infra/modules/api-gateway
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          terraform init -backend=false -input=false
+          terraform test -no-color

@@ -164,3 +164,33 @@ the resource, and use the corresponding reconciliation operation if needed;
 never infer that no native work started from a disconnected client. The
 [installed error scenario](../../../modules/gateway/tests/cli/test_devops_service.py)
 checks controlled faults, refusal and redaction; it is not live evidence.
+
+## Findings from completed investigations
+
+The shared DevOps mapper indexes native `finding` journal records for every
+Product. The Findings list and CLI distinguish `ruled_out` (`contradicted`) from
+`confirmed` (`supported`, a provider claim, not independent validation).
+Unrecognized resolutions remain `unverified`; resource names in provider prose
+are retained as text, never promoted to authorized Product source references.
+Repeated observations use the latest provider timestamp; conflicting observations
+at the same time are rejected. The original report remains unchanged.
+
+New investigations persist the finding index during collection. For a report
+collected before this mapper was deployed, use its current result revision in
+`findings-index.json`, for example `{"expected_revision": 1}`:
+
+```sh
+adp service result reconcile-findings --service devops --product example-product --project example-project \
+  --result-id example-result --input findings-index.json --json
+adp service findings --service devops --product example-product --project example-project \
+  --result-id example-result --json
+```
+
+This command calls `POST /results/{result_id}/findings/reconcile`. It requires
+current access to that Product/project/result and checks the retained report’s
+identity, size and digest. It repairs only the derived finding rows/count and
+index version. It preserves the native assessment revision, raw evidence, run,
+provider state, costs, publication receipts and existing triage decisions.
+Repeated calls do not duplicate findings. It never calls AWS, resumes work or
+changes budgets; GET requests remain read-only. A conflict returns
+`findings_evidence_conflict` and leaves the index unchanged.

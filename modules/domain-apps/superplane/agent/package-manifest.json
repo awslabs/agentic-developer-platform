@@ -1,0 +1,29 @@
+{
+  "python_dependencies": [],
+  "assets": [
+    "personas/superplane-operator.md",
+    "personas/superplane-researcher.md",
+    "skills/skypilot/SKILL.md",
+    "skills/skypilot/scripts/capacity_task.py",
+    "skills/skypilot/scripts/aws_capacity_check.py",
+    "skills/skypilot/scripts/grouped_serving.py",
+    "skills/skypilot/scripts/workspace_kubeconfig.py",
+    "skills/skypilot/scripts/hybrid_node.py",
+    "skills/skypilot/scripts/hybrid_wireguard.py",
+    "skills/skypilot/references/eks-hybrid.md",
+    "skills/skypilot/references/flexible-serving.md",
+    "skills/skypilot/references/hybrid-node-scripts.md",
+    "skills/skypilot/references/nebius-issue-execution.md",
+    "skills/skypilot/references/aws-hybrid-issue-execution.md",
+    "skills/skypilot/references/model-workload.json",
+    "skills/superplane/SKILL.md",
+    "skills/superplane/PORT-NOTES.md",
+    "skills/skypilot/scripts/workload_baselines/nebius.py",
+    "skills/skypilot/scripts/workload_baselines/qwen_probe.py",
+    "skills/skypilot/scripts/approve_serving_csr.py",
+    "skills/skypilot/scripts/prepare_nodes.py",
+    "skills/skypilot/references/node-preparation.md",
+    "skills/skypilot/references/serving-inference.md",
+    "skills/skypilot/scripts/setup_network.py"
+  ]
+}

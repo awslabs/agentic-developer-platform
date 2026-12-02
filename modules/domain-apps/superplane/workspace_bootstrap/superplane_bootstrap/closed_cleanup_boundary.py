@@ -34,6 +34,18 @@ def cleanup_revalidator(qualification, descriptor, *, read_snapshot, read_expiry
     Every callback reads expiry, all journals and expiry again; no result cache
     supplies current authority. Native cleanup independently locks/checks progress.
     """
+    from .acquisition_recovery import KIND as ACQUISITION
+
+    if qualification.get("evidence_kind") == ACQUISITION:
+        from .closed_cleanup_acquisition import cleanup_revalidator as acquisition
+
+        return acquisition(
+            qualification,
+            descriptor,
+            read_snapshot=read_snapshot,
+            read_expiry=read_expiry,
+        )
+
     from harness_jobs import settled_bootstrap_repeat as repeat
 
     expected = copy.deepcopy(qualification)

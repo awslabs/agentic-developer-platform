@@ -71,6 +71,59 @@ async def isolated_database(monkeypatch, installation_postgres_url):
         await admin.dispose()
 
 
+async def test_alembic_migration_preserves_independent_skypilot_schema(
+    isolated_database,
+):
+    admin, engine, url, _, schema, _ = isolated_database
+    sky_schema = "sky_" + schema
+    async with admin.begin() as connection:
+        await connection.execute(text(f'CREATE SCHEMA "{sky_schema}"'))
+        await connection.execute(
+            text(
+                f'CREATE TABLE "{sky_schema}".retained_state (version text, payload text)'
+            )
+        )
+        await connection.execute(
+            text(
+                f"INSERT INTO \"{sky_schema}\".retained_state VALUES ('0.12', 'existing-cluster')"
+            )
+        )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=dict(os.environ, DATABASE_URL=url, SUPERPLANE_DB_SCHEMA=schema),
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        async with admin.connect() as connection:
+            assert (
+                await connection.execute(
+                    text(f'SELECT version, payload FROM "{sky_schema}".retained_state')
+                )
+            ).one() == ("0.12", "existing-cluster")
+            assert (
+                await connection.execute(
+                    text("SELECT to_regclass(:sky_version), to_regclass(:api_version)"),
+                    {
+                        "sky_version": f"{sky_schema}.alembic_version",
+                        "api_version": f"{schema}.alembic_version",
+                    },
+                )
+            ).one() == (None, f"{schema}.alembic_version")
+        async with engine.connect() as connection:
+            assert (
+                await connection.execute(
+                    text("SELECT version_num FROM alembic_version")
+                )
+            ).scalar_one() == "065_capacity_requests"
+    finally:
+        async with admin.begin() as connection:
+            await connection.execute(text(f'DROP SCHEMA "{sky_schema}" CASCADE'))
+
+
 @pytest.mark.parametrize(
     "initial_head",
     [
@@ -143,7 +196,7 @@ async def test_full_chain_lands_only_in_owned_schema(isolated_database, initial_
     )
     assert result.returncode == 0, result.stderr
     observed = await installation.database_check(migrating=True)
-    assert observed["revision"] == "058_interrupted_planning"
+    assert observed["revision"] == "065_capacity_requests"
     async with engine.connect() as conn:
         assert (
             await conn.execute(
@@ -213,7 +266,7 @@ async def test_full_chain_lands_only_in_owned_schema(isolated_database, initial_
         async with engine.connect() as conn:
             assert (
                 await conn.execute(text("SELECT version_num FROM alembic_version"))
-            ).scalar_one() == "058_interrupted_planning"
+            ).scalar_one() == "065_capacity_requests"
             assert (
                 await conn.execute(
                     text("SELECT workload_kind FROM deployments WHERE id=:id"),
@@ -248,7 +301,7 @@ async def test_full_chain_lands_only_in_owned_schema(isolated_database, initial_
             ).scalar_one() == "kept"
             assert (
                 await conn.execute(text("SELECT version_num FROM alembic_version"))
-            ).scalar_one() == "058_interrupted_planning"
+            ).scalar_one() == "065_capacity_requests"
     async with admin.connect() as conn:
         assert (
             await conn.execute(text(f'SELECT value FROM "{foreign}".sentinel'))
@@ -620,7 +673,7 @@ async def test_audit_migration_preserves_unattributed_evidence_on_downgrade(
         ).one() == ("unresolved", "denied")
         assert (
             await conn.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "058_interrupted_planning"
+        ).scalar_one() == "065_capacity_requests"
 
 
 async def test_cluster_scopes_migrate_empty_and_enforce_tenant_foreign_keys(
@@ -728,7 +781,7 @@ async def test_cluster_scopes_migrate_empty_and_enforce_tenant_foreign_keys(
     async with engine.begin() as conn:
         assert (
             await conn.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "058_interrupted_planning"
+        ).scalar_one() == "065_capacity_requests"
         assert (
             await conn.execute(
                 text("SELECT count(*) FROM organization_grant_cluster_scopes")

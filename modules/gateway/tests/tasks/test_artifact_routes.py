@@ -509,6 +509,19 @@ async def test_the_owner_downloads_the_exact_bytes(client, store) -> None:
     assert response.content == CONTENT
 
 
+async def test_configured_cross_origin_browser_can_read_the_artifact_digest(api, client, store):
+    from fastapi.middleware.cors import CORSMiddleware
+
+    origin = "https://ui.example.test"
+    api.add_middleware(CORSMiddleware, allow_origins=[origin], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+    bind(store)
+    response = await client.get(f"/v1/tasks/{TASK}/artifacts/{ARTIFACT}", headers={"Origin": origin})
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert response.headers["access-control-expose-headers"].lower() == "x-adp-content-sha256"
+    assert response.headers["x-adp-content-sha256"] == hashlib.sha256(CONTENT).hexdigest()
+
+
 async def test_the_download_is_a_download_not_a_document(client, store) -> None:
     """T6-AC05: caller-supplied bytes cannot execute in the gateway's origin.
 

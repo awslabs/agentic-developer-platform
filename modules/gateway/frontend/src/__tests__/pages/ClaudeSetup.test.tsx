@@ -149,7 +149,7 @@ describe('ClaudeSetup', () => {
     const troubleshooting = within(getTroubleshootingCard());
 
     expect(troubleshooting.getByText('adp login')).toBeInTheDocument();
-    expect(troubleshooting.getByText('adp import')).toBeInTheDocument();
+    expect(troubleshooting.getByText('adp login --method password')).toBeInTheDocument();
   });
 
   it.each([

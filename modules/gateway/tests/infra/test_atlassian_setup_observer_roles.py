@@ -2,15 +2,22 @@
 
 from pathlib import Path
 
+import pytest
+
 from tests.infra import hcl_policy_render as hcl
 
 POLICY = Path(__file__).resolve().parents[2] / "infra/atlassian-setup-observer.tf"
 
 
-def test_opt_in_observer_roles_trust_only_protected_tools_environment():
+@pytest.mark.parametrize("enabled,expected_keys", [(False, set()), (True, {"core", "adapter"})])
+def test_opt_in_observer_roles_trust_only_protected_tools_environment(enabled, expected_keys):
     text = POLICY.read_text()
     assert "default     = false" in text
-    assert "for_each = var.atlassian_mcp_setup_observer_roles_enabled" in text
+    scope = hcl.Scope({"var.atlassian_mcp_setup_observer_roles_enabled": enabled}, [POLICY])
+    resources = [block for block in hcl.blocks(POLICY) if block.kind == "resource"]
+    assert len(resources) == 2
+    for resource in resources:
+        assert set(hcl.evaluate(hcl.parse(resource.attributes["for_each"]), scope)) == expected_keys
     assert '"token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"' in text
     assert '"token.actions.githubusercontent.com:sub" = "repo:aws-e/adp:environment:adp-tools-deploy-${var.environment}"' in text
     assert "aws_iam_openid_connect_provider" not in text

@@ -1,13 +1,8 @@
 name: Deploy Engineering Insights
 run-name: ADP deployment ${{ inputs.adp_correlation || github.sha }}
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'modules/insights/**'
-      - '!modules/insights/poc/devlake/**'
-      - '!modules/insights/tests/devlake_poc/**'
-      - '.github/workflows/insights-deploy.yml'
+  # Optional infrastructure is released explicitly after admission. A merge
+  # must not apply infrastructure while the flow target remains unresolved.
   workflow_dispatch:
     inputs:
       adp_correlation:
@@ -25,6 +20,11 @@ on:
         required: false
         default: ''
         type: string
+      adp_contract_digest:
+        description: Accepted native delivery contract digest
+        required: false
+        default: ''
+        type: string
       environment:
         description: Target deployment environment
         required: true
@@ -36,7 +36,7 @@ on:
         required: true
         default: infra
         type: choice
-        options: [infra, emitter, distiller, verify]
+        options: [infra, emitter, worker, distiller, continuous, disable-continuous, verify]
       mode:
         description: Plan only, or apply after reviewing permissions
         required: true
@@ -44,10 +44,16 @@ on:
         type: choice
         options: [plan, apply]
       image:
-        description: Immutable service image for emitter or distiller stage
+        description: Immutable service image for emitter, worker or distiller stage
         required: false
         default: ''
         type: string
+      continuous_providers:
+        description: Provider scope pinned by the accepted continuous delivery contract
+        required: false
+        default: 'github,gitlab,jira'
+        type: choice
+        options: ['github,gitlab,jira', 'github,gitlab']
 permissions:
   contents: read
   id-token: write
@@ -56,7 +62,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   insights:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name != 'push' || (inputs.environment == '' && inputs.stage == ''))
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: arc-runner-deploy
     environment: adp-insights-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 45
@@ -66,9 +72,13 @@ jobs:
       ADP_STAGE: ${{ inputs.stage || 'infra' }}
       ADP_MODE: ${{ inputs.mode || 'apply' }}
       ADP_IMAGE: ${{ inputs.image || '' }}
+      ADP_CONTINUOUS_PROVIDERS: ${{ inputs.continuous_providers || 'github,gitlab,jira' }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision || github.sha }}
+      ADP_EXPECTED_SOURCE_REVISION: ${{ inputs.adp_source_revision || '' }}
+      ADP_EXPECTED_DEFINITION_REVISION: ${{ inputs.adp_definition_revision || '' }}
       ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
-      TF_VAR_deployment_role_boundaries: ${{ vars.ADP_INSIGHTS_ROLE_BOUNDARIES || '{}' }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest || '' }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,14 +97,19 @@ jobs:
           git fetch --no-tags origin "$ADP_WORKFLOW_REVISION"
           git show "$ADP_WORKFLOW_REVISION:.github/workflows/insights-deploy.yml" | cmp - .github/workflows/insights-deploy.yml
           [[ "$ADP_ENVIRONMENT" == dev || "$ADP_ENVIRONMENT" == prod ]]
-          [[ "$ADP_STAGE" == infra || "$ADP_STAGE" == emitter || "$ADP_STAGE" == distiller || "$ADP_STAGE" == verify ]]
+          [[ "$ADP_STAGE" == infra || "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller || "$ADP_STAGE" == continuous || "$ADP_STAGE" == disable-continuous || "$ADP_STAGE" == verify ]]
           [[ "$ADP_MODE" == plan || "$ADP_MODE" == apply ]]
           [[ "$ADP_STAGE" != verify || "$ADP_MODE" == apply ]]
-          [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == distiller || -z "$ADP_IMAGE" ]]
-          if [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == distiller ]]; then
+          [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller || -z "$ADP_IMAGE" ]]
+          if [[ "$ADP_STAGE" == continuous ]]; then
+            [[ "$ADP_CONTINUOUS_PROVIDERS" == github,gitlab,jira || "$ADP_CONTINUOUS_PROVIDERS" == github,gitlab ]]
+            [[ "$ADP_ENVIRONMENT" == dev && "$ADP_MODE" == apply ]]
+            [[ "$ADP_EXPECTED_SOURCE_REVISION" =~ ^[a-f0-9]{40}$ && "$ADP_EXPECTED_DEFINITION_REVISION" =~ ^[a-f0-9]{40}$ && "$ADP_WORKFLOW_REVISION" == "$ADP_EXPECTED_DEFINITION_REVISION" ]]
+            [[ "$ADP_CONTRACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          fi
+          if [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller ]]; then
             [[ "$ADP_IMAGE" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/adp-${ADP_ENVIRONMENT}-insights-${ADP_STAGE}@sha256:[a-f0-9]{64}$ ]]
           fi
-          if [[ "${{ github.event_name }}" == push ]]; then [[ "$ADP_ENVIRONMENT" == dev && "$ADP_STAGE" == infra ]]; fi
       - name: Establish protected deployment identity
         uses: ./.github/actions/trusted-deployment
         with:
@@ -106,7 +121,7 @@ jobs:
           ADP_ACCOUNT_ID=$(aws ssm get-parameter --name "/adp/${ADP_ENVIRONMENT}/platform/account-id" --region "$AWS_REGION" --query Parameter.Value --output text)
           [[ "$ADP_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
           [[ "$(aws sts get-caller-identity --query Account --output text)" == "$ADP_ACCOUNT_ID" ]]
-          if [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == distiller ]]; then
+          if [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller ]]; then
             expected_repo="${ADP_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/adp-${ADP_ENVIRONMENT}-insights-${ADP_STAGE}"
             [[ "$ADP_IMAGE" == "$expected_repo"@sha256:* ]]
             expected_digest="${ADP_IMAGE##*@}"
@@ -114,10 +129,36 @@ jobs:
             [[ "$observed_digest" == "$expected_digest" ]]
           fi
           echo "ADP_ACCOUNT_ID=$ADP_ACCOUNT_ID" >> "$GITHUB_ENV"
+      - name: Load Insights deployment configuration from AWS
+        id: deployment-config
+        run: python3 modules/insights/scripts/read_deployment_config.py
+      - name: Retain AWS configuration version receipt
+        if: always() && steps.deployment-config.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-deployment-config-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-deployment-config/receipt.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.9.8'
           terraform_wrapper: false
+      - name: Install native release evidence validators
+        if: env.ADP_STAGE == 'continuous'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/insights-validators"
+          "$RUNNER_TEMP/insights-validators/bin/python" -m pip install pydantic==2.12.5 boto3==1.40.76 'PyJWT[crypto]==2.14.0'
+          echo "$RUNNER_TEMP/insights-validators/bin" >> "$GITHUB_PATH"
+      - name: Check continuous release bindings before target mutation
+        if: env.ADP_STAGE == 'continuous'
+        run: |
+          set -euo pipefail
+          kubeconfig="$RUNNER_TEMP/insights-kubeconfig"
+          aws eks update-kubeconfig --name "adp-${ADP_ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$kubeconfig" >/dev/null
+          echo "KUBECONFIG=$kubeconfig" >> "$GITHUB_ENV"
+          KUBECONFIG="$kubeconfig" python3 modules/insights/scripts/verify_continuous_ingestion.py preflight
       - name: Run owning module stage
         run: |
           set -euo pipefail
@@ -127,6 +168,17 @@ jobs:
           if [[ "$ADP_MODE" == plan ]]; then args+=(--plan); fi
           if [[ -n "$ADP_IMAGE" ]]; then args+=(--image "$ADP_IMAGE"); fi
           bash modules/insights/deploy.sh "${args[@]}"
+      - name: Verify continuous release and write native evidence
+        if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
+        run: python3 modules/insights/scripts/verify_continuous_ingestion.py verify
+      - name: Observe selected ready workload
+        if: env.ADP_MODE == 'apply' && env.ADP_IMAGE != '' && (env.ADP_STAGE == 'emitter' || env.ADP_STAGE == 'worker')
+        run: |
+          set -euo pipefail
+          kubeconfig="$RUNNER_TEMP/insights-kubeconfig"
+          aws eks update-kubeconfig --name "adp-${ADP_ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$kubeconfig" >/dev/null
+          echo "KUBECONFIG=$kubeconfig" >> "$GITHUB_ENV"
+          kubectl --kubeconfig "$kubeconfig" -n adp-insights rollout status "deployment/insights-${ADP_STAGE}" --timeout=180s
       - name: Record verified release evidence
         if: env.ADP_MODE == 'apply'
         env:
@@ -134,6 +186,7 @@ jobs:
           ADP_INPUT_STAGE: ${{ inputs.stage || 'infra' }}
           ADP_INPUT_MODE: ${{ inputs.mode || 'apply' }}
           ADP_INPUT_IMAGE: ${{ inputs.image || '' }}
+          ADP_INPUT_CONTINUOUS_PROVIDERS: ${{ inputs.continuous_providers || 'github,gitlab,jira' }}
           ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
         run: python3 modules/insights/scripts/release_evidence.py
       - name: Publish engine context
@@ -150,5 +203,21 @@ jobs:
         with:
           name: adp-release-insights-${{ github.run_attempt }}
           path: ${{ runner.temp }}/adp-release-insights/release.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish continuous native delivery evidence
+        if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-continuous-delivery-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-continuous-delivery/delivery.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish continuous qualification summary
+        if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-continuous-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-continuous/summary.json
           if-no-files-found: error
           retention-days: 7

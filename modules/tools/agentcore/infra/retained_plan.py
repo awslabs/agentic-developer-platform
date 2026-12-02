@@ -35,6 +35,7 @@ SERVICE_POLICIES = {
 COMPUTED_ROLES = {
     "aws_iam_role.service[0]": ("aws_iam_role.service", SERVICE_POLICIES),
     "aws_iam_role.browser_service[0]": ("aws_iam_role.browser_service", {"aws_iam_role_policy.browser_service[0]"}),
+    "aws_iam_role.websearch_gateway[0]": ("aws_iam_role.websearch_gateway", {"aws_iam_role_policy.websearch_connector[0]"}),
 }
 
 

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.e2e.product_onboarding import test_v08
+from tests.e2e.product_onboarding.product_v08_callbacks import EXPECTED
 from tests.e2e.product_onboarding.test_v08_handoff_selector import (
     REQUIREMENTS,
     SOURCE,
@@ -22,6 +23,12 @@ def repository_run(monkeypatch):
     run["provider_observer"] = lambda: {"repositories": [{"native_id": "91"}],
                                         "observation_ref": "private:provider-observer"}
     run["resume_cli"] = lambda _: {"id": run["session_id"], "tenant_id": run["fixture"]["tenant_id"]}
+    run["verify_callbacks"] = lambda: {
+        "operation_id": "repo-operation", "semantics": "terminal_repository_rejection", "state_unchanged": True,
+        "before_sha256": "a" * 64, "after_sha256": "a" * 64,
+        "observations": [{"case": name, "status": status, "code": code} for name, status, code in EXPECTED],
+        "provider_unchanged": True, "receipt_ref": "private:callbacks",
+    }
     observed = []
     original_get = run["provider"].request.get
 
@@ -46,7 +53,7 @@ def test_repository_selector_checks_cli_observer_and_cleanup(monkeypatch):
     assert cleanups == [1] and len(observed) == 1
 
 
-@pytest.mark.parametrize("fault", ["source", "cli_checksum", "no_observer", "no_cleanup", "stale_cli"])
+@pytest.mark.parametrize("fault", ["source", "cli_checksum", "no_observer", "no_cleanup", "stale_cli", "missing_callbacks", "failed_callbacks"])
 def test_repository_selector_rejects_missing_pins_or_readback(monkeypatch, fault):
     run, cleanups, _observed = repository_run(monkeypatch)
     if fault == "source":
@@ -59,9 +66,13 @@ def test_repository_selector_rejects_missing_pins_or_readback(monkeypatch, fault
         run["cleanup"] = lambda: {"status": "failed"}
     if fault == "stale_cli":
         run["resume_cli"] = lambda _: {"id": "other-session", "tenant_id": run["fixture"]["tenant_id"]}
-    with pytest.raises((ValueError, AssertionError), match="pinned deployed|readback|cleanup"):
+    if fault == "missing_callbacks":
+        del run["verify_callbacks"]
+    if fault == "failed_callbacks":
+        run["verify_callbacks"] = lambda: {"state_unchanged": False}
+    with pytest.raises((ValueError, AssertionError), match="pinned deployed|readback|cleanup|callback evidence"):
         test_v08.run_repository_recovery(run, SOURCE, REQUIREMENTS)
-    assert cleanups == ([] if fault == "source" or fault == "cli_checksum" or fault == "no_cleanup" else [1])
+    assert cleanups == ([] if fault in ("source", "cli_checksum", "no_cleanup", "missing_callbacks") else [1])
 
 
 def test_repository_selector_collects_and_requires_real_fixture(monkeypatch):

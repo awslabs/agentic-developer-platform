@@ -133,6 +133,66 @@ def test_unsupported_server_contract_does_not_dispatch(monkeypatch, tmp_path):
         tools_l5.l5_operations.cache_clear()
 
 
+def test_result_run_filter_maps_assessment_reference_to_query(monkeypatch):
+    monkeypatch.setattr(tools_l5, "files", lambda package: CONTRACT.parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    scope = {"product_id": "product", "project_id": "project", "service_id": "security"}
+    try:
+        method, path, query, headers, body = tools_l5.l5_http_request(
+            "l5___list_results", {**scope, "assessment_ref": "run/one", "limit": 20, "cursor": "next-page"}
+        )
+        assert method == "GET" and path == "/v1/products/product/projects/project/services/security/results"
+        assert query == {"run_id": "run/one", "limit": 20, "cursor": "next-page"}
+        assert headers == {} and body is None
+        assert tools_l5.l5_http_request("l5___list_results", scope)[2] == {}
+        with pytest.raises(HTTPException) as error:
+            tools_l5.l5_http_request("l5___list_results", {**scope, "run_id": "forged"})
+        assert error.value.status_code == 422
+    finally:
+        tools_l5.l5_tool_catalogue.cache_clear()
+        tools_l5.l5_operations.cache_clear()
+
+
+def test_linked_repair_selectors_are_forwarded_as_queries(monkeypatch):
+    monkeypatch.setattr(tools_l5, "files", lambda package: CONTRACT.parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    scope = {"product_id": "product", "project_id": "project", "service_id": "security", "result_id": "result", "artifact_id": "patch"}
+    attempt = "00000000-0000-4000-8000-000000000001"
+    try:
+        for operation in (
+            "prepare_continuum_remediation",
+            "get_continuum_remediation_status",
+            "prepare_continuum_remediation_rescan",
+            "start_continuum_remediation_rescan",
+            "verify_continuum_remediation",
+            "merge_continuum_remediation",
+        ):
+            arguments = {**scope, "attempt_id": attempt}
+            if operation != "get_continuum_remediation_status":
+                arguments["input"] = {}
+            if operation == "prepare_continuum_remediation":
+                arguments.update(idempotency_key="continuum-prepare-key", input={"board_artifact_id": "art_fresh"})
+            method, path, query, headers, body = tools_l5.l5_http_request("l5___" + operation, arguments)
+            assert query == {"attempt_id": attempt}
+            assert attempt not in path and body == arguments.get("input")
+        method, path, query, headers, body = tools_l5.l5_http_request(
+            "l5___retry_continuum_remediation",
+            {
+                **scope,
+                "idempotency_key": "continuum-retry-key",
+                "input": {"expected_predecessor_task_id": "tsk_" + attempt, "reason": "Retry frozen evidence"},
+            },
+        )
+        assert method == "POST" and path.endswith("/retry") and not query
+        assert headers == {"Idempotency-Key": "continuum-retry-key"}
+        assert body["expected_predecessor_task_id"] == "tsk_" + attempt
+    finally:
+        tools_l5.l5_tool_catalogue.cache_clear()
+        tools_l5.l5_operations.cache_clear()
+
+
 def test_unimplemented_http_operations_are_not_discovered(monkeypatch):
     monkeypatch.syspath_prepend(str(CONTRACT.parents[4] / "modules/L5-services/src"))
     monkeypatch.setattr(tools_l5, "files", lambda package: CONTRACT.parents[4] / "docs/l5-services")
@@ -396,8 +456,13 @@ def test_cli_discovers_and_calls_security_tools_without_run_id_authority(monkeyp
 
     monkeypatch.setattr(client, "gateway_request", gateway)
     listing = client.handle({"method": "tools/list"})
+    assert len(listing["tools"]) == len(tools) + 5
+    assert len({tool["name"] for tool in listing["tools"]}) == len(listing["tools"])
     assert {tool["name"] for tool in tools} <= {tool["name"] for tool in listing["tools"]}
-    assert next(tool for tool in listing["tools"] if tool["name"] == "l5___get_configuration")["outputSchema"]
+    original = next(tool for tool in tools if tool["name"] == "l5___get_configuration")
+    advertised = next(tool for tool in listing["tools"] if tool["name"] == "l5___get_configuration")
+    assert original["outputSchema"] and "outputSchema" not in advertised
+    assert advertised["inputSchema"] == original["inputSchema"]
     result = client.handle(
         {
             "method": "tools/call",
@@ -884,3 +949,105 @@ async def test_cancelled_or_failed_call_cannot_supply_the_next_backend(compiled_
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=tools_l5._l5_application(create_router)), base_url="http://test") as client:
         response = await client.get("/v1/products/product-example/projects/project-example/services/finops/configuration")
     assert response.status_code == 503
+
+
+def test_cli_discovery_fits_full_facade_and_native_catalogue(monkeypatch):
+    cli = CONTRACT.parents[4] / "modules/gateway/cli"
+    monkeypatch.syspath_prepend(str(cli))
+    spec = importlib.util.spec_from_file_location("l5_mcp_capacity_fixture", cli / "adp-mcp.py")
+    client = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(client)
+    native_names = sorted(client.native_handoff.PRIVATE_TOOLS)
+    monkeypatch.setattr(client.native_handoff, "ready", lambda: {"result": {"tools": native_names}})
+
+    def forbidden_native_call(*args, **kwargs):
+        raise AssertionError("Capacity validation must never invoke a native host")
+
+    monkeypatch.setattr(client.native_handoff, "current_binding", forbidden_native_call)
+    monkeypatch.setattr(client.native_handoff, "rpc", forbidden_native_call)
+    native = client.native_handoff.descriptors(native_names)
+    tools = [{key: value for key, value in tool.items() if key != "x-http-operation"} for tool in json.loads(CONTRACT.read_text())]
+    families = {
+        "browser": ("close", "inspect", "start", "step"),
+        "code_interpreter": ("close", "execute", "file", "result", "start"),
+        "websearch": ("answer", "search"),
+        "atlassian": ("get_jira_issue", "search_jira"),
+        "knowledge": ("browse", "experience", "impact", "remember", "search", "secure", "understand"),
+    }
+    facade = [
+        {"name": f"{family}___{operation}", "description": "Approved facade tool.", "inputSchema": {"type": "object", "properties": {}}}
+        for family, operations in families.items()
+        for operation in operations
+    ]
+    # Reserve 16 KiB for 20 approved facade schemas/annotations, exceeding the
+    # observed 15,779-byte contribution without retaining private owner data.
+    # The real CLI also adds its browser/interpreter TTL properties below.
+    reserve = 16 * 1024
+    facade[0]["description"] += "x" * (reserve - len(json.dumps(facade, ensure_ascii=True, separators=(",", ":")).encode()))
+    assert len(facade) == 20
+    assert len(json.dumps(facade, ensure_ascii=True, separators=(",", ":")).encode()) == reserve
+    calls = []
+
+    def gateway(path, body=None):
+        calls.append(path)
+        if path == "/v1/l5/mcp/tools/list":
+            return {"tools": tools}
+        if path == "/agent/tools":
+            # Facade L5 copies must be deduplicated in favor of direct discovery;
+            # private native descriptors may originate only from the local host.
+            return {
+                "tools": [
+                    *facade,
+                    *[{**tool, "description": "Facade duplicate"} for tool in tools],
+                    *[{**tool, "description": "Untrusted facade native copy"} for tool in native],
+                ]
+            }
+        raise AssertionError(path)
+
+    monkeypatch.setattr(client, "gateway_request", gateway)
+    listing = client.handle({"method": "tools/list"})
+    advertised = {tool["name"]: tool for tool in listing["tools"]}
+    expected_names = {tool["name"] for tool in [*facade, *tools, *native, *client.LOCAL_TOOLS]}
+    assert len(advertised) == len(listing["tools"]) == len(tools) + 27
+    assert set(advertised) == expected_names
+    for tool in tools:
+        # Only optional response-schema metadata is omitted by the eager CLI
+        # bridge. Direct discovery retains it; names, input validation,
+        # annotations and full tool-call results are unchanged.
+        assert "outputSchema" in tool
+        assert advertised[tool["name"]] == {key: value for key, value in tool.items() if key != "outputSchema"}
+    for tool in [*native, *client.LOCAL_TOOLS]:
+        assert advertised[tool["name"]] == tool
+    assert calls == ["/v1/l5/mcp/tools/list", "/agent/tools"]
+    assert client.MAX_EAGER_MCP_SCHEMA_BYTES == 128 * 1024
+    assert len(json.dumps(listing["tools"], ensure_ascii=True, separators=(",", ":")).encode()) <= 512 * 1024
+
+    # Discovery metadata must not turn into a result projection. Keep nested
+    # typed receipts, artifact-upload material and provider evidence intact.
+    payload = {
+        "http_status": 200,
+        "data": {
+            "state": "awaiting_artifacts",
+            "attempt_id": "retained-attempt",
+            "auto_rescan": False,
+            "task_request": {"inputs": {"publication_repair": {"attempt_id": "retained-attempt"}}},
+            "patch_upload": {"parts": [{"name": "board", "bytes": 123}]},
+            "publication": {"number": 1, "provider": "gitlab"},
+            "ci": {"state": "blocked"},
+        },
+    }
+    result = {"structuredContent": payload, "content": [{"type": "text", "text": json.dumps(payload)}]}
+    arguments = {"product_id": "product", "project_id": "project", "service_id": "security", "input": {"reason": "Fix CI"}}
+
+    def call(path, body):
+        assert path == "/v1/l5/mcp/tools/call"
+        assert body == {"tool": "l5___repair_continuum_ci", "arguments": arguments}
+        return result
+
+    monkeypatch.setattr(client, "gateway_request", call)
+    assert client.handle({"method": "tools/call", "params": {"name": "l5___repair_continuum_ci", "arguments": arguments}}) == result
+
+    oversized = {**tools[0], "inputSchema": {**tools[0]["inputSchema"], "description": "x" * (512 * 1024)}}
+    monkeypatch.setattr(client, "gateway_request", lambda path, body=None: {"tools": [oversized] if path == "/v1/l5/mcp/tools/list" else []})
+    with pytest.raises(client.ToolError, match="Unsupported eager tool capacity"):
+        client.handle({"method": "tools/list"})

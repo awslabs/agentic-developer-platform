@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "General admitted evidence dataset manifest v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tenant_id", "project_id", "product_id", "generation", "inputs", "row_count", "objects"],
+  "properties": {
+    "schema_version": {"const": "dataset-manifest/2.0"},
+    "tenant_id": {"type": "string", "minLength": 1},
+    "project_id": {"type": "string", "minLength": 1},
+    "product_id": {"type": "string", "minLength": 1},
+    "generation": {"type": "integer", "minimum": 1},
+    "row_count": {"type": "integer", "minimum": 0},
+    "history": {"type": "object", "additionalProperties": false,
+      "required": ["row_count", "order"],
+      "properties": {"row_count": {"type": "integer", "minimum": 0},
+                     "order": {"const": "admission_then_source"}}},
+    "inputs": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["admission_id", "receipt_digest", "source_revision", "policy_revision", "mapping_versions", "objects", "row_count"], "properties": {"mapping_versions": {"type": "array", "items": {"type": "string", "minLength": 1}}, "mapping_status": {"enum": ["recorded", "partial", "not_recorded"]}}}},
+    "objects": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["name", "sha256", "size", "row_count"]}}
+  }
+}

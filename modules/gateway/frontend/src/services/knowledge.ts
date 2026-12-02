@@ -20,6 +20,118 @@ import type {
   BulkCommitResponse,
 } from '@/types';
 
+export interface ProductMap {
+  schema_version: number;
+  product_id: string;
+  directory?: string;
+  inventory?: Array<{ path: string; name: string; type: 'directory' | 'file'; file_count: number;
+    source_id: string; component_id: string; support: boolean }>;
+  groups: Array<{ id: string; source_id: string; name: string; source_url?: string; analyzed_revision: string; publication_id: string; indexed_at?: string | null }>;
+  components: Array<{ id: string; group_id: string; source_id: string; record_id: string; type: string;
+    name: string; file: string; line?: number; responsibility: string; analyzed_revision: string;
+    origin: string; coverage: Record<string, unknown>; evidence_refs: Array<{
+      version_id: string; start: number; end: number; object_key: string }> }>;
+  edges: Array<{ id: string; from_id: string; to_id: string; relation_type: string; source_id: string }>;
+  coverage: { status: string; omissions: string[]; analyzed_revisions: string[]; source_count: number;
+    max_nodes: number; truncated: boolean };
+}
+
+export async function getProductMap(productId: string, signal?: AbortSignal, options?: { overview: boolean; directory: string; source_id?: string }): Promise<ProductMap> {
+  const query = options ? `?${new URLSearchParams({ overview: String(options.overview), directory: options.directory, ...(options.source_id ? { source_id: options.source_id } : {}) })}` : '';
+  const result = await apiClient.get<ProductMap>(`/agent-context/products/${encodeURIComponent(productId)}/map${query}`, signal);
+  if (result?.product_id !== productId || result.schema_version !== 1 || !Array.isArray(result.groups)
+      || !Array.isArray(result.components) || !Array.isArray(result.edges) || !result.coverage) {
+    throw new Error('Product map changed or is unavailable. Refresh to retry.');
+  }
+  return result;
+}
+
+export interface ProductTrace {
+  target: string;
+  status: 'ok' | 'partial' | 'not_found';
+  paths: Array<{ entities: Array<{ record_id: string; source_revision: string;
+    payload: { name?: string; file?: string; line?: number }; native_ref: { product_id: string } }> }>;
+  gaps: Array<{ after_id: string; reason: string }>;
+  truncated: boolean;
+}
+
+export async function getProductTrace(productId: string, target: string, sourceId: string): Promise<ProductTrace> {
+  const result = await apiClient.post<ProductTrace>(`/agent-context/products/${encodeURIComponent(productId)}/trace`, {
+    target, source_filters: [sourceId], max_depth: 3, max_nodes: 100,
+  });
+  if (result?.target !== target || !Array.isArray(result.paths) || !Array.isArray(result.gaps)
+    || !['ok', 'partial', 'not_found'].includes(result.status)
+    || result.paths.some(path => !Array.isArray(path.entities)
+      || path.entities.some(entity => entity.native_ref?.product_id !== productId))) {
+    throw new Error('The trace changed or is unavailable. Refresh the map and try again.');
+  }
+  return result;
+}
+
+export interface ProductGuideSection {
+  guide_id: string;
+  section_id: string;
+  order: number;
+  title: string;
+  body: string;
+  role: string;
+  objective: string;
+  source_revision: string;
+  source_paths: string[];
+  source_excerpts?: Array<{ path: string; text: string; first_line: number; last_line: number }>;
+  citations: Array<{ bucket: string; object_key: string; version_id: string; sha256: string; start: number; end: number }>;
+  coverage: { status: string; omitted_uncited_sections?: number; truncated?: boolean; unavailable_stages?: string[] };
+}
+
+export interface ProductGuide {
+  guide_id: string;
+  source_id: string;
+  source_name?: string;
+  asset_id?: string;
+  source_url?: string;
+  indexed_at?: string | null;
+  analyzed_revision: string;
+  producer_version: string;
+  configuration_revision: number;
+  coverage: ProductGuideSection['coverage'];
+  sections: ProductGuideSection[];
+}
+
+const guidePath = (productId: string) => `/agent-context/products/${encodeURIComponent(productId)}/guides`;
+
+export interface ProductAnswer {
+  sections: Array<{ title: string; claims: Array<{ text: string; source_id: string; kind: string;
+    analyzed_revision: string; citation_id: string; evidence: Array<Record<string, unknown>> }> }>;
+  coverage: { status: string; missing_sources: string[] };
+  retrieval?: { status: 'saved_evidence_only' | 'searched'; reason: string | null; message: string };
+}
+
+export async function askProductKnowledge(productId: string, question: string, signal?: AbortSignal, sourceFilters: string[] = []): Promise<ProductAnswer> {
+  const result = await apiClient.post<ProductAnswer>(`/agent-context/products/${encodeURIComponent(productId)}/explain`, {
+    question, max_items: 5, max_tokens: 8192, freshness_policy: 'current', source_filters: sourceFilters,
+  }, signal);
+  if (!Array.isArray(result?.sections) || !result.coverage || result.sections.some(section =>
+    !Array.isArray(section.claims) || section.claims.some(claim => typeof claim.text !== 'string'
+      || !claim.citation_id || !Array.isArray(claim.evidence) || !claim.evidence.length))) {
+    throw new Error('Cited answer unavailable. Please try again.');
+  }
+  return result;
+}
+
+export async function listProductGuides(productId: string, filters: { source?: string; role?: string; objective?: string } = {}, signal?: AbortSignal) {
+  const result = await apiClient.get<{ guides: ProductGuide[]; coverage?: ProductGuide['coverage'] }>(`${guidePath(productId)}${buildQueryString(filters)}`, signal);
+  if (!Array.isArray(result?.guides)) throw new Error('Guide list is unavailable. Please retry.');
+  return result;
+}
+
+export async function getProductGuide(productId: string, guideId: string, signal?: AbortSignal) {
+  const guide = await apiClient.get<ProductGuide>(`${guidePath(productId)}/${encodeURIComponent(guideId)}`, signal);
+  if (guide?.guide_id !== guideId || !Array.isArray(guide.sections)) {
+    throw new Error('Guide detail changed or is unavailable. Refresh guides.');
+  }
+  return guide;
+}
+
 // ---------------------------------------------------------------------------
 // Asset CRUD
 // ---------------------------------------------------------------------------
@@ -125,6 +237,12 @@ export async function createAsset(body: AssetCreateRequest): Promise<KnowledgeAs
 }
 
 export interface ProductKnowledgeSource {
+  provider?: string;
+  kind?: string;
+  profile_managed?: boolean;
+  profile_policy?: 'off' | 'excluded' | 'enabled';
+  last_attempt_at?: string | null;
+  ingested_revision?: string | null;
   binding_id: string;
   name?: string;
   source_ref?: string;
@@ -142,6 +260,33 @@ export interface ProductKnowledgeSource {
   revision?: number;
   last_refreshed_at?: string | null;
   error?: string | null;
+}
+
+export interface ProductDiffImpact {
+  source_binding_id: string;
+  base_revision: string;
+  head_revision: string;
+  changes: Array<{ old_path: string; new_path: string; status: string; reason: string }>;
+  omissions: Array<{ status: string; reason: string; old_path?: string; new_path?: string }>;
+  affected: Array<{ record_id: string; file: string; source_revision: string; evidence_refs: Array<{ start: number; end: number }>; reason?: string }>;
+  components: Array<{ file: string; source_id: string }>;
+  candidate_tests: Array<{ file: string; reason: string; source_revision: string; evidence_refs: Array<{ start: number; end: number }>; advisory: true }>;
+  coverage: { test_coverage: string; unresolved_changes: number; dynamic_calls: string };
+  truncated: boolean;
+}
+
+export async function getProductDiffImpact(productId: string, request: {
+  source_binding_id: string; base_revision: string; head_revision: string; diff: string;
+}): Promise<ProductDiffImpact> {
+  const result = await apiClient.post<ProductDiffImpact>(
+    `/agent-context/products/${encodeURIComponent(productId)}/impact`, request,
+  );
+  if (result?.source_binding_id !== request.source_binding_id || result.base_revision !== request.base_revision
+      || result.head_revision !== request.head_revision || !Array.isArray(result.candidate_tests)
+      || !Array.isArray(result.affected) || !Array.isArray(result.omissions) || !result.coverage) {
+    throw new Error('Could not confirm the pinned impact result. Please retry.');
+  }
+  return result;
 }
 
 export async function listProductKnowledgeSources(productId: string, after?: string) {
@@ -165,6 +310,51 @@ export async function includeProductKnowledgeSource(productId: string, bindingId
   );
   if (result.product_id !== productId || result.owner_sub || result.project_id) throw new Error('Could not confirm Product source registration.');
   return transformAsset(result);
+}
+
+export interface ProductContextConfiguration {
+  schema_version: 1;
+  profile_sources?: { enabled: boolean; excluded_binding_ids: string[] };
+  sources: Array<{ kind: 'binding' | 'asset'; id: string }>;
+  capabilities: { search: boolean; structure: boolean; documentation: boolean; impact: boolean };
+  engines: { search: 'search-v1'; structure: 'scip-v1'; documentation: 'markdown-v1' };
+  refresh: { enabled: boolean; interval_minutes: number };
+  limits: { compute_seconds: number; model_tokens: number; concurrency: number };
+}
+
+export interface ProductContextConfigurationView {
+  product_id: string;
+  revision: number;
+  requested: ProductContextConfiguration;
+  effective: ProductContextConfiguration;
+  availability: Record<keyof ProductContextConfiguration['capabilities'], boolean>;
+  reasons: Partial<Record<keyof ProductContextConfiguration['capabilities'], string>>;
+  source_availability: Array<{ kind: 'binding' | 'asset'; id: string; state: 'available' | 'connection_unavailable' | 'read_invalidated' }>;
+  coverage: 'complete' | 'partial';
+  can_configure: boolean;
+}
+
+function confirmProductConfiguration(value: ProductContextConfigurationView, productId: string) {
+  if (value?.product_id !== productId || !Number.isInteger(value.revision) || !value.requested || !value.effective) {
+    throw new Error('Could not confirm Product Context configuration. Please refresh and try again.');
+  }
+  return value;
+}
+
+export async function getProductContextConfiguration(productId: string, signal?: AbortSignal) {
+  const result = await apiClient.get<ProductContextConfigurationView>(
+    `/agent-context/products/${encodeURIComponent(productId)}/configuration`, signal,
+  );
+  return confirmProductConfiguration(result, productId);
+}
+
+export async function setProductContextConfiguration(
+  productId: string, expectedRevision: number, requested: ProductContextConfiguration, signal?: AbortSignal,
+) {
+  const result = await apiClient.put<ProductContextConfigurationView>(
+    `/agent-context/products/${encodeURIComponent(productId)}/configuration`, { ...requested, expected_revision: expectedRevision }, signal,
+  );
+  return confirmProductConfiguration(result, productId);
 }
 
 /** Soft-delete an asset. */
@@ -300,6 +490,7 @@ export async function bulkCommit(body: BulkCommitRequest): Promise<BulkCommitRes
 // ---------------------------------------------------------------------------
 
 interface RawAsset {
+  last_indexed_at?: string | null;
   id: string;
   asset_type: string;
   source_ref: string;
@@ -322,6 +513,7 @@ interface RawAsset {
 
 function transformAsset(raw: RawAsset): KnowledgeAsset {
   return {
+    lastIndexedAt: raw.last_indexed_at ?? null,
     id: raw.id,
     assetType: raw.asset_type,
     sourceRef: raw.source_ref,
@@ -375,4 +567,46 @@ function transformStage(raw: {
     metrics: raw.metrics,
     workerPod: raw.worker_pod,
   };
+}
+
+export interface ProductIndexReceipt {
+  operation_id: string; configuration_revision: number; state: string;
+  source_states?: Record<string, string>;
+}
+export async function indexProductSource(productId: string, assetId: string, revision: number, key: string): Promise<ProductIndexReceipt> {
+  return apiClient.post(`/agent-context/products/${encodeURIComponent(productId)}/index-requests/from-source`, {
+    asset_id: assetId, expected_configuration_revision: revision, idempotency_key: key,
+  });
+}
+export async function getProductIndexRequest(productId: string, operationId: string): Promise<ProductIndexReceipt> {
+  const result = await apiClient.get<ProductIndexReceipt>(`/agent-context/products/${encodeURIComponent(productId)}/index-requests/${encodeURIComponent(operationId)}`);
+  if (result.operation_id !== operationId) throw new Error('Could not confirm indexing progress.');
+  return result;
+}
+
+export interface ArchitectureView {
+  id: string;
+  product_id: string;
+  name: string;
+  source_ids: string[];
+  created_at: string;
+}
+
+export async function listArchitectureViews(productId: string, signal?: AbortSignal): Promise<ArchitectureView[]> {
+  const result = await apiClient.get<{ product_id: string; items: ArchitectureView[] }>(
+    `/agent-context/products/${encodeURIComponent(productId)}/architecture-views`, signal);
+  if (result.product_id !== productId || !Array.isArray(result.items) || result.items.some(view => view.product_id !== productId)) {
+    throw new Error('Saved views are unavailable');
+  }
+  return result.items;
+}
+
+export async function saveArchitectureView(productId: string, viewId: string, name: string, sourceIds: string[]): Promise<ArchitectureView> {
+  return apiClient.put<ArchitectureView>(`/agent-context/products/${encodeURIComponent(productId)}/architecture-views/${encodeURIComponent(viewId)}`, {
+    name, source_ids: sourceIds,
+  });
+}
+
+export async function deleteArchitectureView(productId: string, viewId: string): Promise<void> {
+  await apiClient.delete(`/agent-context/products/${encodeURIComponent(productId)}/architecture-views/${encodeURIComponent(viewId)}`);
 }

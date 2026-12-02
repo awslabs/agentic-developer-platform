@@ -6,9 +6,10 @@ terraform {
   }
 }
 locals {
-  active    = var.enabled ? 1 : 0
-  route_arn = "${var.api_execution_arn}/${var.stage_name}/POST/tools/validation"
-  group     = "adp-validation-service"
+  active       = var.enabled ? 1 : 0
+  route_active = var.enabled && var.manage_api_route ? 1 : 0
+  route_arn    = "${var.api_execution_arn}/${var.stage_name}/POST/tools/validation"
+  group        = "adp-validation-service"
 }
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
@@ -118,6 +119,10 @@ resource "aws_lambda_function" "service" {
   }
   lifecycle {
     precondition {
+      condition     = !var.manage_api_route || var.tools_parent_resource_id != ""
+      error_message = "Standalone route ownership requires an existing /tools parent. Use manage_api_route=false after reviewing the handoff to the canonical gateway route owner."
+    }
+    precondition {
       condition     = var.api_execution_arn == "arn:${data.aws_partition.current.partition}:execute-api:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:${var.rest_api_id}" && alltrue([for arn in var.worker_role_arns : startswith(arn, "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/")])
       error_message = "Validation API and worker roles must belong to the selected AWS account and region."
     }
@@ -183,20 +188,20 @@ resource "kubernetes_cluster_role_binding" "namespace" {
   }
 }
 resource "aws_api_gateway_resource" "service" {
-  count       = local.active
+  count       = local.route_active
   rest_api_id = var.rest_api_id
   parent_id   = var.tools_parent_resource_id
   path_part   = "validation"
 }
 resource "aws_api_gateway_method" "service" {
-  count         = local.active
+  count         = local.route_active
   rest_api_id   = var.rest_api_id
   resource_id   = aws_api_gateway_resource.service[0].id
   http_method   = "POST"
   authorization = "AWS_IAM"
 }
 resource "aws_api_gateway_integration" "service" {
-  count                   = local.active
+  count                   = local.route_active
   rest_api_id             = var.rest_api_id
   resource_id             = aws_api_gateway_resource.service[0].id
   http_method             = aws_api_gateway_method.service[0].http_method

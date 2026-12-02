@@ -39,6 +39,15 @@ checkpoints, not separate editable plans. Restore this file before replanning
 on a retry. Parent totals are regenerated from the children; never edit them
 independently or infer completion merely from a PR merge.
 
+The saved board is controller-owned delivery metadata and remains in the PR/MR.
+Report it separately from product code, test and documentation changes when
+checking file scope. Before implementation, check that any strict whole-diff
+file restriction permits this issue's exact board path. Do not delete, edit or
+hide the board, broadly exempt `.adp/**`, or silently override an explicit
+restriction. A conflict needs a bounded issue-owner clarification. On retry,
+read that clarification and update the affected task's note and evidence while
+retaining its ID and the completed tasks; the controller persists the board.
+
 Read the issue's Validation table (stable IDs such as `AC-01`) or its bold
 criterion markers (such as `DATA01`). For **each** acceptance ID, the board gets:
 
@@ -62,6 +71,15 @@ one behavior change in one package or component, roughly 300 changed lines at
 most, with its covering test runnable by one command. Titles are verb + object
 ("authorize by-id reads against session scope"), not categories ("auth work").
 `files` lists the primary paths once known.
+
+Separate implementer work from delivery gates. A developer's final task may
+verify local checks and publish a ready PR; it must not require waiting for
+repository CI, reviewer approval or its own merge. Report those gates and their
+owners in the handoff so the native flow/reviewer can enforce them. An observed
+code failure still needs repair, and required checks still gate merge. Preserve
+an inherited task's ID and evidence when correcting mistaken gate ownership;
+never report a pending gate as passed. This ownership guidance adds no new
+mechanical task-board rejection or operator gate.
 
 ## Step 3: Order and work the board
 

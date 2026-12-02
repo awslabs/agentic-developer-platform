@@ -135,6 +135,13 @@ aware of it. `_completeness` therefore refuses to call an inventory complete whi
 call `may_have_happened`, and the reader reports `complete=False` rather than an empty
 membership -- which the domain converts into retained exposure (`accounting.py:199`).
 
+A resolved failed plan may instead prove that its allocation has no resources.
+Every creating call must be observed ABSENT, each provider must complete a fresh
+listing, and the original fence must seal and query that empty allocation. Its
+report carries explicit proof metadata and a fresh query nonce, never an invented
+resource. A plain empty report remains unverified; no usage or billed-cost claim
+is inferred from the absence proof.
+
 ## What this module does not do
 
 It holds no ledger, computes no balance and returns no amount. `assess_cleanup` reports
@@ -167,6 +174,7 @@ from .allocation import (
     allocation_epoch,
     allocation_id_for,
     creating_calls_unaccounted_for,
+    may_create,
 )
 from .allocation import (
     bounded_text as _text,
@@ -178,7 +186,11 @@ from .allocation import (
     sealed_revision as _allocation_sealed_revision,
 )
 from .execution import BudgetDisposition, audit
-from .execution_plan import PlanProgress, confirmed_plan_progress
+from .execution_plan import (
+    PlanProgress,
+    allocation_finalization_ready,
+    confirmed_plan_progress,
+)
 from .execution_rpc import ExecutionGrant
 from .identity import ContractViolation, OperationRefused, ResolvedPrincipal
 from .leases import ExecutionLease, lock_lease
@@ -487,6 +499,15 @@ def _canonical_observations(observations: Mapping[str, ResourceObservation]) -> 
             f"a provider report carries at most {MAX_INVENTORY_RESOURCES} observations"
         )
     payload: dict[str, dict[str, object]] = {}
+    if isinstance(observations, _ObservedReport) and observations.empty_query_id:
+        if observations:
+            raise ContractViolation("empty allocation proof cannot contain resources")
+        # Proof metadata, not an invented member or resource observation. A plain
+        # empty mapping has no nonce and cannot reproduce this attestation.
+        payload["empty_allocation_proof"] = {
+            "kind": "resolved_failure_without_resources",
+            "observation_id": observations.empty_query_id,
+        }
     for name, observed in observations.items():
         _text(name, "observed resource id", _MAX_RESOURCE_ID)
         if not isinstance(observed, ResourceObservation):
@@ -576,6 +597,7 @@ class _ObservedReport(Mapping):
     sealed: str
     binding: str
     observations: Mapping[str, ResourceObservation]
+    empty_query_id: str = ""
 
     def __post_init__(self):
         object.__setattr__(
@@ -730,6 +752,12 @@ class InventoryAuthority:
                     workspace_id=lease.workspace_id,
                     allocation_id=allocation_id,
                 )
+                if not resources and not await self._empty_failure(
+                    connection, lease, allocation_id
+                ):
+                    raise _Refused(
+                        "empty allocation failure is unverified", "empty membership"
+                    )
                 missing = await self._providers_without_enumeration(
                     connection,
                     lease=lease,
@@ -753,14 +781,18 @@ class InventoryAuthority:
             raise OperationRefused(str(refusal)) from None
         observed = await self.query_provider(lease, resources, nonce)
         _canonical_observations(observed)
-        if not observed or any(item.observation_id for item in observed.values()):
+        if (not observed and resources) or any(
+            item.observation_id for item in observed.values()
+        ):
             raise ContractViolation(
                 "provider query must return fresh, unstamped observations"
             )
         stamped = {
             key: replace(item, observation_id=nonce) for key, item in observed.items()
         }
-        return _ObservedReport(self, lease, sealed, binding, stamped)
+        return _ObservedReport(
+            self, lease, sealed, binding, stamped, nonce if not resources else ""
+        )
 
     async def publish_report(
         self,
@@ -776,7 +808,9 @@ class InventoryAuthority:
         and digest. Cached payloads alone cannot acquire publication authority.
         """
         _require_lease(lease)
-        if not observations:
+        if not observations and not (
+            isinstance(observations, _ObservedReport) and observations.empty_query_id
+        ):
             # An empty report cannot attest anything, and the consumer treats an empty
             # observation set alongside a non-empty allocation as unresolved
             # (`accounting.py:243`). Refused here so the executor learns at publication
@@ -853,9 +887,17 @@ class InventoryAuthority:
                 current_query = await self._current_query(
                     connection, lease, allocation_id
                 )
-                if {item.observation_id for item in observations.values()} != {
-                    current_query
-                }:
+                nonces = {item.observation_id for item in observations.values()}
+                if observations.empty_query_id:
+                    if resources or not await self._empty_failure(
+                        connection, lease, allocation_id
+                    ):
+                        raise _Refused(
+                            "empty allocation proof no longer applies",
+                            "empty membership changed",
+                        )
+                    nonces = {observations.empty_query_id}
+                if nonces != {current_query}:
                     raise _Refused(
                         "provider observation was superseded by a newer query",
                         "stale observation",
@@ -1306,9 +1348,7 @@ class InventoryAuthority:
                 # membership another operation is concurrently changing.
                 allocation_id = await self._hold_allocation(connection, lease)
                 await self._require_listing(connection, lease, allocation_id, attempt)
-                if await confirmed_plan_progress(
-                    connection, lease.operation_id
-                ) is not (PlanProgress.COMPLETE):
+                if not await allocation_finalization_ready(connection, lease):
                     refusal_after_commit = _Refused(
                         "resource creation has not finished under the fence; an "
                         "enumeration taken mid-creation cannot prove completeness",
@@ -1483,19 +1523,17 @@ class InventoryAuthority:
                     workspace_id=lease.workspace_id,
                     allocation_id=allocation_id,
                 )
-                if not resources:
-                    # Sealing an empty allocation would produce a complete, empty
-                    # inventory -- which reads as "nothing to clean up" and releases
-                    # everything. An allocation with no enumerated members has either
-                    # created nothing or enumerated nothing, and this module cannot tell
-                    # those apart, so it refuses to certify either.
+                if not resources and not await self._empty_failure(
+                    connection, lease, allocation_id
+                ):
+                    # Empty membership alone cannot distinguish no creation from
+                    # missing enumeration. Only resolved absent creation qualifies
+                    # for the independent listing and query-proof gates below.
                     raise _Refused(
                         "an allocation with no enumerated members cannot be sealed",
                         "empty membership",
                     )
-                if await confirmed_plan_progress(
-                    connection, lease.operation_id
-                ) is not (PlanProgress.COMPLETE):
+                if not await allocation_finalization_ready(connection, lease):
                     raise _Refused(
                         "resource creation has not finished under the fence",
                         "creation unfinished",
@@ -2007,8 +2045,8 @@ class InventoryAuthority:
         described.
 
         1. **Creation is fenced and finished.** `confirmed_plan_progress` re-derives the
-           approved step plan from the digest-bound request and requires a contiguous
-           run of *succeeded* calls covering all of it. A `PREFIX` is an operation still
+           approved step plan from the digest-bound request and requires complete
+           success or a resolved failed subset. A `PREFIX` is an operation still
            creating things, and membership taken mid-creation is a snapshot that will
            grow after it was called complete.
 
@@ -2068,11 +2106,13 @@ class InventoryAuthority:
         _, quarantined = await self._epoch(connection, lease, allocation_id)
         if quarantined:
             return False
-        if len(resources) > MAX_INVENTORY_RESOURCES or not resources:
+        if len(resources) > MAX_INVENTORY_RESOURCES:
             return False
-        if await confirmed_plan_progress(connection, lease.operation_id) is not (
-            PlanProgress.COMPLETE
+        if not resources and not await self._empty_failure(
+            connection, lease, allocation_id
         ):
+            return False
+        if not await allocation_finalization_ready(connection, lease):
             return False
         if sealed_revision is None or sealed_revision != _revision(resources):
             return False
@@ -2084,7 +2124,7 @@ class InventoryAuthority:
         ):
             return False
         calls = await connection.fetch(
-            "SELECT stage, outcome, provider, provider_ref FROM "
+            "SELECT operation_kind, stage, outcome, provider, provider_ref FROM "
             "harness_provider_call_intent WHERE operation_id=$1",
             lease.operation_id,
         )
@@ -2108,6 +2148,7 @@ class InventoryAuthority:
             if (
                 outcome == "succeeded"
                 and reference
+                and may_create(call["operation_kind"], provider=call["provider"])
                 and (str(call["provider"]), str(reference)) not in known
             ):
                 return False
@@ -2119,6 +2160,42 @@ class InventoryAuthority:
             workspace_id=lease.workspace_id,
             allocation_id=allocation_id,
             known=known,
+        )
+
+    async def _empty_failure(self, connection, lease, allocation_id):
+        """Empty membership is eligible only after all creating effects are absent.
+
+        This is not completeness: callers must independently require fresh provider
+        enumerations, the allocation epoch/seal and an authenticated query receipt.
+        No successful, failed-but-uncertain, foreign or inflight creation qualifies.
+        """
+        if (
+            await confirmed_plan_progress(connection, lease.operation_id)
+            is not PlanProgress.RESOLVED_FAILURE
+        ):
+            return False
+        rows = await connection.fetch(
+            "SELECT operation_id,operation_kind,provider,stage,outcome,provider_ref "
+            "FROM harness_provider_call_intent WHERE org_id=$1 AND workspace_id=$2 "
+            "AND allocation_id=$3 LIMIT 1024",
+            lease.org_id,
+            lease.workspace_id,
+            allocation_id,
+        )
+        if len(rows) >= 1024:
+            return False
+        creating = [
+            row
+            for row in rows
+            if may_create(row["operation_kind"], provider=row["provider"])
+        ]
+        return any(
+            row["operation_id"] == lease.operation_id for row in creating
+        ) and all(
+            row["stage"] in {"observed", "reconciled"}
+            and stored_outcome(row["outcome"]) == "absent"
+            and not row["provider_ref"]
+            for row in creating
         )
 
     async def _sealed_revision(

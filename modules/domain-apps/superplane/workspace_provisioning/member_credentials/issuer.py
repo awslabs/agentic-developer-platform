@@ -42,6 +42,38 @@ def delegation_specs(binding: CredentialBinding):
         if binding.scope == "mutator"
         else []
     )
+    serving = [
+        {
+            "apiGroups": ["apps"],
+            "resources": ["deployments", "replicasets"],
+            "verbs": verbs,
+        },
+        {"apiGroups": [""], "resources": ["services", "endpoints"], "verbs": verbs},
+        {
+            "apiGroups": ["discovery.k8s.io"],
+            "resources": ["endpointslices"],
+            "verbs": read,
+        },
+    ]
+    if binding.scope != "mutator":
+        serving = []
+    if binding.scope == "mutator":
+        # Workload authentication belongs to this member namespace. Projection
+        # Secrets live in the management namespace and remain inaccessible.
+        serving.extend(
+            [
+                {
+                    "apiGroups": [""],
+                    "resources": ["secrets"],
+                    "verbs": ["get", "create", "delete"],
+                },
+                {
+                    "apiGroups": [""],
+                    "resources": ["services/proxy", "pods/exec", "pods/portforward"],
+                    "verbs": ["get", "create"],
+                },
+            ]
+        )
     bodies = [
         {
             "apiVersion": "v1",
@@ -70,6 +102,7 @@ def delegation_specs(binding: CredentialBinding):
                 # Service and the original Job Pod's log in this namespace.
                 # It receives no Service mutation or Secret/fleet authority.
                 *probe_reads,
+                *serving,
             ],
         },
         {

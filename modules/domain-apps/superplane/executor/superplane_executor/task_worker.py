@@ -16,7 +16,11 @@ from uuid import uuid4
 
 import asyncpg
 import boto3
-from harness_jobs.identity import OperationRefused
+from harness_jobs.identity import (
+    OperationRefused,
+    admitted_credential_reference,
+    admitted_credential_target,
+)
 from harness_jobs.schema import check_schema_version
 
 from .authority import GatewayAuthority, read_token
@@ -41,6 +45,65 @@ LIFECYCLE_PHASES = frozenset(
 )
 RETIREMENT_ACCESS_PHASE = "prepare-retirement-access"
 RETIREMENT_PHASE = "retire-workspace"
+
+
+async def registered_probe(transport, operation, *, adp_org_id):
+    from superplane_contracts.registered_profiles import (
+        REGISTRATION_FIELDS,
+        valid_binding,
+    )
+
+    from .registered_profile_probe import probe_installed_adapter
+    from .registered_readiness import digest, inspector
+
+    lease = operation.grant.lease
+    credential, service, _ = admitted_credential_reference(
+        operation.request_payload, operation.plan_digest
+    )
+    provider, account = admitted_credential_target(
+        operation.request_payload, operation.plan_digest
+    )
+    if service != "aws" or provider != "aws":
+        raise OperationRefused("registered Product authority unavailable")
+    response = await transport.post(
+        PREFIX + "/provider-preflight", {"operation_id": lease.operation_id}
+    )
+    receipt = response.get("registered_target") if isinstance(response, dict) else None
+    if (
+        not isinstance(receipt, dict)
+        or set(receipt)
+        != REGISTRATION_FIELDS | {"schema_version", "name", "cluster_name"}
+        or receipt["schema_version"] != 1
+    ):
+        raise OperationRefused("registered target authority unavailable")
+    binding = {field: receipt[field] for field in REGISTRATION_FIELDS}
+    if (
+        not valid_binding(binding)
+        or response.get("version") != 2
+        or response.get("operation_id") != lease.operation_id
+        or response.get("org_id") != lease.org_id
+        or response.get("workspace_id") != lease.workspace_id
+        or response.get("adp_org_id") != adp_org_id
+        or response.get("binding_digest") != digest(binding)
+        or response.get("account_id") != account
+        or response.get("credential_id") != credential
+        or binding["aws_account_id"] != account
+        or binding["credential_reference_id"] != credential
+        or response.get("role_arn") != binding["role_arn"]
+        or response.get("product_id") != binding["product_id"]
+        or response.get("project_id") != binding["project_id"]
+        or response.get("product_run_id")
+        != operation.request.parameters.get("product_run_id")
+    ):
+        raise OperationRefused("registered target authority unavailable")
+    return await probe_installed_adapter(
+        required("SUPERPLANE_CONTROLLER_PROFILES_FILE"),
+        lease.org_id,
+        adp_org_id,
+        binding,
+        inspector(transport, operation),
+        operation_id=lease.operation_id,
+    )
 
 
 def require_selected_task_mode(*, lifecycle, phase=None):
@@ -207,6 +270,7 @@ async def controller_task(
             workspace=Workspace(
                 required("SUPERPLANE_WORKSPACE_CREDENTIALS_DIR"),
                 required("SUPERPLANE_MANAGEMENT_API_SERVER"),
+                authority=transport,
             ),
             domain_pool=domain_pool,
             execution_pool=execution_pool,
@@ -333,6 +397,17 @@ async def execute(transport, original, deadline, stop):
             and "runtime_config_sha256" not in parameters
         ):
             raise OperationRefused("paid worker lifecycle configuration is missing")
+        if "product_run_id" in parameters:
+            if lifecycle or not isinstance(original.get("adp_org_id"), str):
+                raise OperationRefused("registered Product authority unavailable")
+            readiness = await registered_probe(
+                transport, operation, adp_org_id=original["adp_org_id"]
+            )
+            if not readiness["available"]:
+                raise OperationRefused(
+                    "registered provisioning unavailable: "
+                    + ", ".join(readiness["missing"])
+                )
         domain, execution = await pools(stack)
         if phase in {RETIREMENT_ACCESS_PHASE, RETIREMENT_PHASE}:
             from workspace_provisioning.retirement_access_runtime import (

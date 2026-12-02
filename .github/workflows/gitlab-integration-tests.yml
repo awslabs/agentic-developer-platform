@@ -27,6 +27,8 @@ jobs:
       - name: Verify fleet-diagnostics helpers
         working-directory: modules/agent-factory
         run: python3 -m pytest tests/unit/test_fleet_diagnostics.py -q --tb=short
+      - name: Verify protected GitLab flow configuration
+        run: python3 -m pytest modules/source-control/gitlab/delivery-flow/tests -q --tb=short
     permissions:
       contents: read
   gitlab-live-fleet:
@@ -242,6 +244,7 @@ jobs:
     paths:
       - modules/agent-factory/**
       - modules/source-control/gitlab/**
+      - .github/workflows/gitlab-flow-configuration.yml
     branches:
       - main
   push:
@@ -250,6 +253,7 @@ jobs:
     paths:
       - modules/agent-factory/**
       - modules/source-control/gitlab/**
+      - .github/workflows/gitlab-flow-configuration.yml
   workflow_call:
     inputs:
       target_environment:

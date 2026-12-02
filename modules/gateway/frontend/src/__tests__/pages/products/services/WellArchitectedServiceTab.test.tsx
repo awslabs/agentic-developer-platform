@@ -5,20 +5,23 @@ import WellArchitectedServiceTab from '@/pages/products/services/WellArchitected
 import ProductServices from '@/pages/products/services/ProductServices';
 import { compareWellArchitectedResults, checkWellArchitectedConfiguration, getWellArchitectedConfiguration, getWellArchitectedOptions, saveWellArchitectedConfiguration,
   getWellArchitectedPublicationStatus, getWellArchitectedResult, getWellArchitectedRun, listWellArchitectedBindings,
-  listWellArchitectedResults, listWellArchitectedRuns, startWellArchitectedBinding, submitWellArchitectedRun } from '@/services/l5Services';
+  listWellArchitectedResults, listWellArchitectedRuns, submitWellArchitectedRun } from '@/services/l5Services';
+import { setupWellArchitectedBinding } from '@/services/wellArchitectedBindings';
+
+vi.mock('@/services/wellArchitectedBindings', () => ({ selectWellArchitectedProfile: vi.fn(), setupWellArchitectedBinding: vi.fn() }));
 
 vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(),
   compareWellArchitectedResults: vi.fn(), checkWellArchitectedConfiguration: vi.fn(), getWellArchitectedConfiguration: vi.fn(),
   getWellArchitectedOptions: vi.fn(), saveWellArchitectedConfiguration: vi.fn(),
   getWellArchitectedPublicationStatus: vi.fn(), getWellArchitectedResult: vi.fn(), getWellArchitectedRun: vi.fn(), listWellArchitectedBindings: vi.fn(),
-  listWellArchitectedResults: vi.fn(), listWellArchitectedRuns: vi.fn(), startWellArchitectedBinding: vi.fn(), submitWellArchitectedRun: vi.fn() }));
+  listWellArchitectedResults: vi.fn(), listWellArchitectedRuns: vi.fn(), submitWellArchitectedRun: vi.fn() }));
 
 const props = { productId: 'product-one', projectId: 'project-one', tenantId: 'tenant-one' };
 const connection = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
 const source = { ...connection, record_type: 'document', record_id: 'design-one', record_revision: '5' };
 const profile = { ...connection, record_type: 'product', record_id: 'product-one' };
 const options = { connections: [connection], sources: [source], regions: [], capabilities: ['architecture_review' as const], unavailable_reasons: [] };
-const configuration = { value: { scope: { tenant_id: 'tenant-one', project_id: 'project-one', product_id: 'product-one', relationship_revision: '5' },
+const configuration = { value: { scope: { tenant_id: 'tenant-one', project_id: 'project-one', product_id: 'product-one', relationship_revision: '5', owner_id: 'owner-one' },
   configuration_id: 'config-one', revision: 1, state: 'needs_input', gaps: ['binding_not_ready'], handoff_state: 'linked', hash: 'hash-one', inherited_fields: ['purpose'],
   settings: { service_id: 'well_architected', profile_ref: profile, source_refs: [source], capabilities: ['architecture_review'], enabled: false, purpose: 'Review documented decisions',
     well_architected: { review_mode: 'source_only', pillars: ['SECURITY'], goal_refs: [] } } }, etag: '"hash-one"' };
@@ -41,7 +44,7 @@ async function openStatus() {
 }
 
 describe('Well-Architected Product tab', () => {
-  beforeEach(() => { vi.resetAllMocks(); vi.mocked(getWellArchitectedOptions).mockResolvedValue(options);
+  beforeEach(() => { vi.resetAllMocks(); sessionStorage.clear(); vi.mocked(getWellArchitectedOptions).mockResolvedValue(options);
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(configuration as never);
     vi.mocked(checkWellArchitectedConfiguration).mockResolvedValue({ ready: false, gaps: ['binding_not_ready'] });
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [] });
@@ -81,7 +84,7 @@ describe('Well-Architected Product tab', () => {
     expect(listWellArchitectedRuns).not.toHaveBeenCalled();
     expect(listWellArchitectedResults).not.toHaveBeenCalled();
     expect(saveWellArchitectedConfiguration).not.toHaveBeenCalled();
-    expect(startWellArchitectedBinding).not.toHaveBeenCalled();
+    expect(setupWellArchitectedBinding).not.toHaveBeenCalled();
     expect(submitWellArchitectedRun).not.toHaveBeenCalled();
   });
 
@@ -165,7 +168,7 @@ describe('Well-Architected Product tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save review draft' }));
     await waitFor(() => expect(saveWellArchitectedConfiguration).toHaveBeenCalledWith('product-one', 'project-one',
       expect.objectContaining({ enabled: true, well_architected: expect.objectContaining({ pillars: ['SECURITY', 'RESILIENCE'] }) }), '"hash-one"'));
-    expect(startWellArchitectedBinding).not.toHaveBeenCalled();
+    expect(setupWellArchitectedBinding).not.toHaveBeenCalled();
     expect(submitWellArchitectedRun).not.toHaveBeenCalled();
   });
 
@@ -215,7 +218,7 @@ describe('Well-Architected Product tab', () => {
 
 describe('Well-Architected review actions', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(getWellArchitectedOptions).mockResolvedValue(options);
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(configuration as never);
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [] });
@@ -225,16 +228,19 @@ describe('Well-Architected review actions', () => {
   });
   it('keeps first-review setup available without requesting results when authorized run history is empty', async () => {
     vi.mocked(listWellArchitectedResults).mockRejectedValue({ status: 404 });
-    vi.mocked(startWellArchitectedBinding).mockResolvedValue({ value: { operation_id: 'setup-one', state: 'accepted', gaps: [], revision: 1 }, etag: '"1"' } as never);
+    vi.mocked(setupWellArchitectedBinding).mockResolvedValue({ value: { operation_id: 'setup-one', action: 'create', state: 'accepted', gaps: [], revision: 1 }, etag: '"1"' });
     render(<WellArchitectedServiceTab {...props} />);
     await openSetup();
+    expect(screen.getByRole('button', { name: 'Set up review binding' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Read retained setup receipt' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Set up review binding' })).toBeEnabled());
     expect(listWellArchitectedRuns).toHaveBeenCalledWith('product-one', 'project-one');
     expect(listWellArchitectedResults).not.toHaveBeenCalled();
-    expect(startWellArchitectedBinding).not.toHaveBeenCalled();
+    expect(setupWellArchitectedBinding).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Set up review binding' }));
-    await waitFor(() => expect(startWellArchitectedBinding).toHaveBeenCalledWith('product-one', 'project-one', 1));
-    expect(await screen.findByText(/This is not proof that a native profile is ready/)).toBeInTheDocument();
+    await waitFor(() => expect(setupWellArchitectedBinding).toHaveBeenCalledWith('product-one', 'project-one',
+      { action: 'create', configuration_revision: 1 }, expect.stringMatching(/^[A-Za-z0-9_-]{16,128}$/)));
+    expect(await screen.findByText(/An accepted operation does not establish native readiness/)).toBeInTheDocument();
   });
   it.each([403, 404])('removes setup when the run list denies access with HTTP %s', async status => {
     vi.mocked(listWellArchitectedRuns).mockRejectedValue({ status });
@@ -273,7 +279,10 @@ describe('Well-Architected review actions', () => {
     await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Preserve this draft');
     const save = screen.getByRole('button', { name: 'Save review draft' });
     const setup = screen.getByRole('button', { name: 'Set up review binding' });
-    if (!hasBinding) expect(setup).toBeEnabled();
+    if (!hasBinding) {
+      await userEvent.click(screen.getByRole('button', { name: 'Read retained setup receipt' }));
+      expect(setup).toBeEnabled();
+    }
     expect(save).toBeEnabled();
     await navigate('Runs & schedules');
     const start = screen.getByRole('button', { name: 'Start source-only review' });
@@ -303,7 +312,7 @@ describe('Well-Architected review actions', () => {
     expect(save).toBeDisabled(); expect(setup).toBeDisabled();
     await userEvent.click(save); await userEvent.click(setup);
     expect(saveWellArchitectedConfiguration).not.toHaveBeenCalled();
-    expect(startWellArchitectedBinding).not.toHaveBeenCalled();
+    expect(setupWellArchitectedBinding).not.toHaveBeenCalled();
     expect(submitWellArchitectedRun).not.toHaveBeenCalled();
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue({ ...current, value: { ...current.value, revision: 2 } } as never);
     await userEvent.click(refresh);
@@ -316,7 +325,10 @@ describe('Well-Architected review actions', () => {
       await waitFor(() => expect(check).toBeEnabled());
       await userEvent.click(check);
       await waitFor(() => expect(start).toBeEnabled());
-    } else await waitFor(() => expect(setup).toBeEnabled());
+    } else {
+      await userEvent.click(screen.getByRole('button', { name: 'Read retained setup receipt' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Set up review binding' })).toBeEnabled());
+    }
   });
 
   it('starts with a ready binding and reads scoped run and source-only result revisions', async () => {
@@ -341,7 +353,8 @@ describe('Well-Architected review actions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Check review readiness' }));
     await screen.findByText('Readiness: ready; gaps: none');
     await userEvent.click(screen.getByRole('button', { name: 'Start source-only review' }));
-    await waitFor(() => expect(submitWellArchitectedRun).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 1, [source]));
+    await waitFor(() => expect(submitWellArchitectedRun).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 1, [source],
+      expect.stringMatching(/^[A-Za-z0-9_-]{16,128}$/)));
     await navigate('Results');
     await userEvent.click(screen.getByRole('button', { name: /result-one: coverage partial/ }));
     expect(await screen.findByText(/Source-only evidence is not deployment verification/)).toBeInTheDocument();
@@ -467,7 +480,7 @@ describe('Well-Architected review actions', () => {
 
 describe('Well-Architected result history refresh', () => {
   it('clears prior results when an authorized refresh returns no runs', async () => {
-    vi.resetAllMocks();
+    vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(getWellArchitectedOptions).mockResolvedValue(options);
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(configuration as never);
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [] });
@@ -487,6 +500,7 @@ describe('Well-Architected result history refresh', () => {
     await navigate('Runs & schedules');
     await userEvent.click(screen.getByRole('button', { name: 'Refresh review status' }));
     await navigate('Setup');
+    await userEvent.click(screen.getByRole('button', { name: 'Read retained setup receipt' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Set up review binding' })).toBeEnabled());
     expect(listWellArchitectedResults).toHaveBeenCalledTimes(1);
     await navigate('Results');
@@ -500,7 +514,7 @@ describe('Well-Architected result history refresh', () => {
 describe('Well-Architected foreign-project result denial', () => {
   it('drops the displayed Product review when its result page contains a foreign project', async () => {
     const fixture = (await import('@/__tests__/fixtures/well-architected-client-parity.json')).default;
-    vi.resetAllMocks();
+    vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(getWellArchitectedOptions).mockResolvedValue(options);
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(configuration as never);
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [] });

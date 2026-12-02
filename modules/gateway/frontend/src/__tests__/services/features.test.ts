@@ -43,6 +43,10 @@ describe('features service', () => {
       expect(ALL_FEATURES_ENABLED.gitlab).toBe(false);
     });
 
+    it('keeps Product onboarding off until selected', () => {
+      expect(ALL_FEATURES_ENABLED.product_onboarding).toBe(false);
+    });
+
     it('still defaults the core modules to enabled', () => {
       // Fail-closed applies to opt-in add-ons only. If this flipped, the whole
       // dashboard would disappear on a slow load.
@@ -70,6 +74,7 @@ describe('features service', () => {
       // one, so the list cannot drift from the interface again.
       const required: Record<keyof FeatureFlags, true> = {
         product_profile: true,
+        product_onboarding: true,
         chat: true,
         knowledge: true,
         assistant_ui: true,

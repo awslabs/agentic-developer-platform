@@ -89,6 +89,36 @@ variable "gateway_role_policy_cutover_managed_attachments" {
   description = "Upgrade-only first pass: names of the retired managed policies already attached to the gateway role. The cutover helper inventories these so absent legacy attachments are never recreated."
 }
 
+variable "product_context_storage_session_role_arn" {
+  type        = string
+  default     = ""
+  description = "Optional exact Product Context session role. Adds the native storage broker grants to the existing Gateway data policy; set Context product_context_storage_manage_gateway_broker_policy=false only after this grant is live."
+
+  validation {
+    condition     = var.product_context_storage_session_role_arn == "" || can(regex("^arn:[a-z0-9-]+:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.product_context_storage_session_role_arn))
+    error_message = "Use an exact IAM role ARN without wildcards, or leave empty to retain existing policy ownership."
+  }
+}
+
+locals {
+  # Same actions/resources as Context's native gateway_broker policy. The
+  # session role trust and per-request session policy enforce Product scope.
+  gateway_product_context_storage_statements = var.product_context_storage_session_role_arn != "" ? [
+    {
+      Sid      = "ProductContextStorageSession"
+      Effect   = "Allow"
+      Action   = ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+      Resource = var.product_context_storage_session_role_arn
+    },
+    {
+      Sid      = "ProductContextStorageKeyMetadata"
+      Effect   = "Allow"
+      Action   = ["kms:DescribeKey", "kms:ListResourceTags"]
+      Resource = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:key/*"
+    }
+  ] : []
+}
+
 locals {
   gateway_role_policy_region  = data.aws_region.current.name
   gateway_role_policy_account = data.aws_caller_identity.current.account_id
@@ -100,6 +130,15 @@ locals {
   # ---------------------------------------------------------------------------
   gateway_role_identity_statements = concat(
     [
+      {
+        # Keep the existing role-identity check here to leave growth room for
+        # shared Jira's managed-secret lifecycle in the agents document.
+        Sid       = "ProductEvaluatorRoleIdentity"
+        Effect    = "Allow"
+        Action    = ["iam:GetRole"]
+        Resource  = "arn:aws:iam::${local.gateway_role_policy_account}:role/adp-*-instance"
+        Condition = { StringEquals = { "iam:ResourceTag/adp:managed-by" = "evaluator-setup" } }
+      },
       {
         # Read: onboarding identity lookup, admin group/user listing.
         # Write (AdminUpdateUserAttributes): onboarding approval syncs the
@@ -401,11 +440,14 @@ locals {
       {
         # Issue #1797: Phase 1 inline ingestion dispatch. The gateway publishes
         # to the agent-context ingestion queue when a user registers or
-        # reindexes a knowledge asset.
+        # reindexes a knowledge asset, and acknowledges completed ingestion.
+        # Keep acknowledgement here to avoid consuming another role attachment
+        # or exceeding the shared role's aggregate inline-policy limit.
         Sid    = "IngestionSQSPublish"
         Effect = "Allow"
         Action = [
           "sqs:SendMessage",
+          "sqs:DeleteMessage",
           "sqs:GetQueueUrl"
         ]
         Resource = var.agent_context_ingestion_queue_arn != "" ? var.agent_context_ingestion_queue_arn : "arn:${data.aws_partition.current.partition}:sqs:${var.aws_region}:${local.gateway_role_policy_account}:${local.cluster_name}-context-ingestion"
@@ -422,6 +464,7 @@ locals {
     local.gateway_oauth_app_replacement_statements,
     local.gateway_atlassian_mcp_secret_statements,
     local.gateway_jira_system_workload_statements,
+    local.gateway_product_context_storage_statements,
   )
 
   # ---------------------------------------------------------------------------
@@ -431,15 +474,6 @@ locals {
     # Split the new workload/provider grants across existing data and agents
     # documents so all three policies retain their required growth room.
     local.gateway_jira_system_provider_statements,
-    [
-      {
-        Sid       = "ProductEvaluatorRoleIdentity"
-        Effect    = "Allow"
-        Action    = ["iam:GetRole"]
-        Resource  = "arn:aws:iam::${local.gateway_role_policy_account}:role/adp-*-instance"
-        Condition = { StringEquals = { "iam:ResourceTag/adp:managed-by" = "evaluator-setup" } }
-      },
-    ],
     var.environment == "dev" ? [{
       Sid      = "ProductLegacyEvaluatorRoleIdentity"
       Effect   = "Allow"
@@ -565,6 +599,10 @@ resource "aws_iam_policy" "gateway_role" {
   })
 
   lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = each.value })) <= 6144
+      error_message = "The consolidated gateway-role policy exceeds IAM's 6,144-character managed policy limit."
+    }
     precondition {
       condition     = length(distinct([for statement in each.value : statement.Sid])) == length(each.value)
       error_message = "Every statement in a consolidated gateway-role policy needs a unique Sid."

@@ -15,7 +15,7 @@ from app.services import eks_auth, proxy
 from tests.conftest import async_session_test
 from tests.test_auth import _mint, _seed_workspace
 
-pytest_plugins = ("tests.test_auth",)
+from tests.test_auth import enforcing as enforcing, rsa_keys as rsa_keys
 
 
 @pytest.fixture

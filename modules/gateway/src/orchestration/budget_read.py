@@ -28,6 +28,8 @@ from .policy_admission import load_in_force_policy
 class BudgetBalance(BaseModel):
     limit_usd: Decimal | None = None
     spent_usd: Decimal | None = None
+    # Owner-approved estimates are distinct from measured usage.
+    estimated_spend_usd: Decimal = Decimal(0)
     reserved_usd: Decimal | None = None
     remaining_usd: Decimal | None = None
     # Components of reserved_usd, never additional charges. Unknown on old/run
@@ -99,8 +101,9 @@ async def context(db, flow):
     return policy, posture, run_limit
 
 
-async def balance(db, *, org_id, limit, spent, target, store, incomplete=False, recovery_hold_ids=None):
-    result = BudgetBalance(limit_usd=limit, spent_usd=spent)
+async def balance(db, *, org_id, limit, spent, target, store, incomplete=False, recovery_hold_ids=None, writeoff_estimates=None):
+    writeoff_estimates = writeoff_estimates or {}
+    result = BudgetBalance(limit_usd=limit, spent_usd=spent, estimated_spend_usd=sum(writeoff_estimates.values(), Decimal(0)))
     if target is None or not store.enabled or incomplete:
         return result
     snapshot = await store.snapshot(target, existing_scope=target.entity_type == "run", include_requests=True)
@@ -120,7 +123,7 @@ async def balance(db, *, org_id, limit, spent, target, store, incomplete=False, 
             .group_by(UsageLog.request_id)
         )
         recorded.update(rows.all())
-    held = {key: max(Decimal(0), amounts[key] - recorded.get(key, Decimal(0))) for key in requests}
+    held = {key: max(Decimal(0), amounts[key] - recorded.get(key, Decimal(0)) - writeoff_estimates.get(key, Decimal(0))) for key in requests}
     result.reserved_usd = sum(held.values(), Decimal(0))
     if recovery_hold_ids is not None:
         result.recovery_hold_usd = sum((held[key] for key in held if key in recovery_hold_ids), Decimal(0))
@@ -130,7 +133,7 @@ async def balance(db, *, org_id, limit, spent, target, store, incomplete=False, 
     if result.spent_usd is not None and limit is not None:
         # Preserve all recorded history even if an old counter has expired.
         # This is a display balance, never an admission decision.
-        exposure = max(snapshot.total_usd, result.spent_usd + result.reserved_usd)
+        exposure = max(snapshot.total_usd, result.spent_usd + result.estimated_spend_usd + result.reserved_usd)
         result.remaining_usd = max(Decimal(0), limit - exposure)
     return result
 
@@ -206,6 +209,8 @@ async def read_proposed_budget(db, flow):
 
 
 async def read_flow_budget(db, flow):
+    from .budget_writeoff import flow_writeoff_estimates
+
     policy, posture, run_limit = await context(db, flow)
     proposed = await read_proposed_budget(db, flow) if policy is None else None
     spent = await db.scalar(
@@ -226,6 +231,7 @@ async def read_flow_budget(db, flow):
             store=get_flow_reservations(),
             incomplete=posture.accounting_incomplete,
             recovery_hold_ids=await recovery_hold_ids(db, flow),
+            writeoff_estimates=await flow_writeoff_estimates(db, flow),
         ),
         run_limit_usd=run_limit,
         concurrency=policy.limits.max_concurrent_actions if policy else None,
@@ -237,6 +243,8 @@ async def read_flow_budget(db, flow):
 
 
 async def read_node_budget(db, flow, node):
+    from .budget_writeoff import flow_writeoff_estimates
+
     policy, posture, run_limit = await context(db, flow)
     rows = (
         await db.execute(
@@ -264,6 +272,7 @@ async def read_node_budget(db, flow, node):
                     target=ReservationTarget(flow.org_id, "run", run_id, "run", "lifetime", Decimal(0)) if policy else None,
                     store=budget_enforcement_service._get_reservations(),
                     incomplete=posture.accounting_incomplete,
+                    writeoff_estimates=await flow_writeoff_estimates(db, flow, run_id=run_id),
                 ),
             )
         )

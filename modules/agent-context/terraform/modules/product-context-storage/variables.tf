@@ -39,3 +39,9 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "manage_gateway_broker_policy" {
+  type        = bool
+  default     = true
+  description = "Own the native Gateway broker inline policy. Disable only after the Gateway stack owns equivalent grants in its existing data policy."
+}

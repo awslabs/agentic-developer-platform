@@ -295,15 +295,8 @@
         "messages": {
           "type": "array",
           "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["role", "content"],
-            "properties": {
-              "role": { "enum": ["user", "assistant"] },
-              "content": { "type": "string", "minLength": 1 }
-            }
-          }
+          "maxItems": 32,
+          "items": { "$ref": "process-protocol.schema.json#/$defs/text_conversation_message" }
         },
         "max_tokens": { "type": "integer", "minimum": 1, "maximum": 10000 },
         "system": { "type": "string", "maxLength": 16000 }
@@ -432,6 +425,7 @@
     "artifact_request": {
       "description": "Existing upload body or closed read operation. Read requires live run authority and an immutable input artifact bound to that task and approved scope. Caller cannot supply storage location or owner.",
       "oneOf": [
+        { "$ref": "task-board.schema.json#/$defs/artifact_tool_request" },
         {
           "type": "object",
           "additionalProperties": false,
@@ -536,6 +530,7 @@
     "artifact_response": {
       "description": "Upload reference or bounded input bytes. Read responses echo the authorized run/artifact binding. Implementations must decode base64, verify decoded byte length and SHA-256, and enforce the task aggregate input limit; never return URLs or credentials.",
       "oneOf": [
+        { "$ref": "task-board.schema.json#/$defs/artifact_tool_response" },
         {
           "$ref": "internal-adapters.schema.json#/$defs/artifact_output_response"
         },

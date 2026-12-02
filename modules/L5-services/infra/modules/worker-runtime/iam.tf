@@ -113,7 +113,7 @@ resource "aws_iam_role_policy" "repair" {
           "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/${consumer}/${local.contribution_suffix}",
           "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/${consumer}/${local.contribution_suffix}/*/invalidate",
           "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/GET/internal/v1/${consumer}/${local.contribution_suffix}/*"
-          ]]), contains(["well_architected", "transform", "security"], var.service_id) ? [
+          ]]), contains(["well_architected", "transform", "finops", "security"], var.service_id) ? [
           "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/l5/${replace(var.service_id, "_", "-")}/schedule-admissions"
         ] : [])
       }

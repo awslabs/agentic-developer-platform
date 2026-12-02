@@ -7,7 +7,7 @@ merge_ready. Worker exit, prose and a provider's merged bit cannot accept delive
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -30,6 +30,7 @@ from .pr_bindings import active_binding_for_node, binding_scope_matches
 from .state import NodeState
 
 DISPATCH_KIND = "review_cycle_dispatch"
+DELIVERY_REQUEST_KIND = "review_delivery_request"
 PHASES = (
     ExecutionPhase.ADMITTED,
     ExecutionPhase.PREPARING,
@@ -93,7 +94,13 @@ def block(reason: str, code: BlockCode = BlockCode.DEPENDENCY_UNSATISFIED) -> Bl
             "The PR is merged but a required repository check on the merged head failed or is missing. "
             "Repair or rerun the checks on that head; the engine re-verifies and records delivery once they pass."
         ),
-    }.get(reason, f"Resolve review cycle condition: {reason}")
+        # #9691: the one condition owners hit most. The node's unblock options name the two
+        # actions (re-review the current head, or bind the reviewed head) with exact commands.
+        "continuation_attempts_exhausted": (
+            "The review and repair cycle used up its allowed attempts without a verified review of the current "
+            "pull request head. Re-review the current head or bind the reviewed head; see the node's unblock options."
+        ),
+    }.get(reason, f"The engine stopped on '{reason}'. The node's unblock options list what you can do; if none applies, report the code.")
     return BlockRecord(
         code=code,
         owner="engine" if reason in {"worker_dispatch_unpublished", "worker_start_pending"} else "orchestration-owner",
@@ -236,7 +243,7 @@ class ReviewCycleHandler:
                         .where(
                             OrchestrationAction.org_id == node.org_id,
                             OrchestrationAction.execution_id == context.execution.id,
-                            OrchestrationAction.kind.in_([DISPATCH_KIND, "review_evidence", "merge_repair_request"]),
+                            OrchestrationAction.kind.in_([DISPATCH_KIND, "review_evidence", "merge_repair_request", DELIVERY_REQUEST_KIND]),
                         )
                         .order_by(OrchestrationAction.created_at, OrchestrationAction.id)
                         .limit(MAX_HISTORY + 1)
@@ -254,9 +261,27 @@ class ReviewCycleHandler:
             # dispatch. No cached decision licenses a new worker.
             if pending is not None:
                 return await services.observe_dispatch(context, pending)
-            if dispatches:
+            from .review_cycle_dispatch import continuation_run_id
+
+            # The merge controller verified an eligible, unmerged PR after this
+            # reviewer finished. Its completed review must not bounce us straight
+            # back to merge_ready. A successor assignment consumes this request
+            # by changing the latest reviewer run; history and limits remain intact.
+            delivery_retry = bool(dispatches) and any(
+                row.kind == DELIVERY_REQUEST_KIND
+                and row.status == "succeeded"
+                and row.created_at > dispatches[-1].created_at
+                and row.detail
+                == {
+                    "binding_id": binding.id,
+                    "binding_revision": binding.revision,
+                    "head_sha": binding.head_sha,
+                    "reviewer_run_id": continuation_run_id(dispatches[-1].operation_key),
+                }
+                for row in rows
+            )
+            if dispatches and not delivery_retry and dispatches[-1].detail.get("binding_id") == binding.id:
                 from .review_assignment import reviewer_owns_delivery
-                from .review_cycle_dispatch import continuation_run_id
 
                 if await reviewer_owns_delivery(
                     session, org_id=node.org_id, node_id=node.id, run_id=continuation_run_id(dispatches[-1].operation_key)
@@ -324,10 +349,11 @@ class ReviewCycleHandler:
                 "sequence": len(dispatch_history) + 1,
             }
             latest = dispatches[-1] if dispatches else None
+            replacement = latest is not None and latest.detail.get("binding_id") != binding.id
             repairs = [row for row in rows if row.kind == "merge_repair_request" and row.status == "succeeded"]
             repair_request = repairs[-1] if repairs else None
             owned_repair = None
-            if latest is not None and facts.get("review_retry_of"):
+            if latest is not None and not replacement and not delivery_retry and facts.get("review_retry_of"):
                 from .review_assignment import reviewer_owns_delivery
 
                 if await reviewer_owns_delivery(session, org_id=node.org_id, node_id=node.id, run_id=facts["active_run_id"]):
@@ -356,7 +382,13 @@ class ReviewCycleHandler:
                                 owned_repair = (repair_findings, evidence.artifact_ref)
                                 break
                             raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
-            if owned_repair is not None:
+            if replacement:
+                # Even an identical commit in a replacement PR has a different
+                # review subject. Do not reuse the superseded PR's verdict.
+                snapshot.update(next_action=Action.REVIEW.value, author_run_id=latest.detail["author_run_id"])
+            elif delivery_retry:
+                snapshot.update(next_action=Action.REVIEW.value, author_run_id=latest.detail["author_run_id"])
+            elif owned_repair is not None:
                 snapshot.update(
                     next_action=Action.REPAIR.value,
                     findings=owned_repair[0],
@@ -445,6 +477,12 @@ class ReviewCycleHandler:
                         )
             if snapshot["next_action"] == Action.REPAIR.value:
                 snapshot["remaining_attempts"] = facts.get("remaining_repair_attempts", facts["remaining_attempts"])
+            if snapshot["remaining_attempts"] <= 0:
+                # #9694: the block that follows must say what the attempts did, not just that they ran out.
+                from .review_history import review_history
+
+                history = review_history(rows)
+                snapshot["history_summary"] = history.summary if history else None
             await services.recheck(session, context, node, binding, facts)
             readiness = getattr(services, "dispatch_readiness", None)
             if readiness is not None:
@@ -536,7 +574,11 @@ class ReviewCycleHandler:
                     progress_note=f"Reviewer startup failed at {cause}; retry scheduled after backoff.",
                 )
         if snapshot["remaining_attempts"] <= 0:
-            return HandlerDecision(DecisionKind.BLOCK, block=block("continuation_attempts_exhausted", BlockCode.ATTEMPTS_EXHAUSTED))
+            exhausted = block("continuation_attempts_exhausted", BlockCode.ATTEMPTS_EXHAUSTED)
+            if summary := snapshot.get("history_summary"):
+                # #9694: the detail a reader sees is the evidence, not the reason code.
+                exhausted = replace(exhausted, detail=f"{summary} The allowed attempts are used up.")
+            return HandlerDecision(DecisionKind.BLOCK, block=exhausted)
         action = Action(snapshot.pop("next_action"))
         key = OperationIdentity.from_context(
             context, DISPATCH_KIND, action.value, str(snapshot["sequence"]), snapshot["head_sha"], snapshot["active_run_id"]

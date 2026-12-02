@@ -7,7 +7,7 @@ from src.shared.identity.product_scope import _service_product_scope
 def schedule_worker_id(actor):
     if actor.account_type != "service" or actor.auth_source != "iam" or actor.scope not in {"internal", "platform"}:
         return None
-    for service in ("well_architected", "transform", "security"):
+    for service in ("well_architected", "transform", "security", "finops"):
         worker = worker_id(service)
         if actor.agent_registry_id == worker:
             return worker

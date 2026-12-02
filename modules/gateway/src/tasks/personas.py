@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from src.agentauth.task_model_input import TASK_MODEL_INPUT_PROBE_BODY, TASK_MODEL_INPUT_REVISION
 from src.agentauth.task_responses_contract import TASK_RESPONSES_PROBE_BODY, TASK_RESPONSES_REVISION
 from src.agentauth.task_responses_tools_contract import TASK_RESPONSES_TOOLS_PROBE_BODY, TASK_RESPONSES_TOOLS_REVISION
 
@@ -72,7 +73,12 @@ TASK_PERSONAS = MappingProxyType(
         "agent-task-gpt-developer": TaskPersonaProfile(
             "codex-sdk", TASK_RESPONSES_TOOLS_REVISION, json.dumps(TASK_RESPONSES_TOOLS_PROBE_BODY, sort_keys=True, separators=(",", ":"))
         ),
+        "agent-task-gpt-l5-service-setup": TaskPersonaProfile(
+            "codex-sdk", TASK_MODEL_INPUT_REVISION, json.dumps(TASK_MODEL_INPUT_PROBE_BODY, sort_keys=True, separators=(",", ":"))
+        ),
         "agent-task-investigator": _profile("task-messages-v1", _TEXT_PROBE),
+        "agent-task-flow-supervisor": _profile("task-supervisor-sdk-messages-v2", {**_TOOL_PROBE, "tool_choice": {"type": "auto"}}),
+        "agent-task-l5-setup": _profile("task-messages-v1", _TEXT_PROBE),
         "agent-task-cyber": _profile("task-cyber-sdk-messages-v1", _TOOL_PROBE),
         "agent-task-claude-developer": _profile("task-coding-sdk-messages-v1", _TOOL_PROBE),
         "agent-task-codex-developer": _profile("task-codex-responses-compat-v1", _TOOL_PROBE),

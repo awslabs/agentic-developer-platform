@@ -2,16 +2,68 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from src.l5_wa_periodic_native import audit_snapshot
+from src.l5_wa_periodic_native import audit_snapshot, native_snapshot
 
 IDENTITY = {"account_id": "123456789012", "region": "us-east-1", "role_arn": "arn:aws:iam::123456789012:role/selected"}
 PROFILE = "arn:aws:wellarchitected:us-east-1:123456789012:agent-profile/selected"
 START = datetime(2026, 10, 31, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("aggregation", ["omitted", None, []])
+@pytest.mark.parametrize("scheduled", [False, True, None])
+def test_basic_profile_snapshot_preserves_raw_hash_and_scheduled_observation(aggregation, scheduled):
+    profile = {
+        "arn": PROFILE,
+        "executionRoleArn": "arn:aws:iam::123456789012:role/source-only",
+        "pillars": ["SECURITY"],
+        "eligibleForArchitectureGeneration": True,
+        "fieldErrors": {},
+        "deletionProtection": True,
+    }
+    if aggregation != "omitted":
+        profile["aggregationConfiguration"] = aggregation
+    if scheduled is not None:
+        profile["eligibleForScheduledGeneration"] = scheduled
+    client = SimpleNamespace(
+        get_agent_profile=Mock(return_value=profile),
+        list_agent_contexts=Mock(return_value={"items": []}),
+        list_agent_recommendation_generations=Mock(return_value={"items": []}),
+    )
+    snapshot = native_snapshot(SimpleNamespace(client=lambda *args, **kwargs: client), IDENTITY, PROFILE)
+    evidence = {
+        "arn": PROFILE,
+        "aggregation": profile.get("aggregationConfiguration"),
+        "role": profile["executionRoleArn"],
+        "pillars": ["SECURITY"],
+        "contexts": [],
+        "eligible": True,
+        "scheduled": scheduled,
+        "field_errors": {},
+    }
+    assert snapshot["profile_hash"] == sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+    assert snapshot["aggregation_configuration"] == []
+    assert snapshot["native_scheduled_eligible"] is scheduled
+    assert snapshot["architecture_eligible"] is True
+
+
+@pytest.mark.parametrize(
+    "aggregation", [{}, False, "", 0, [{}], [{"accountId": "123456789012", "regions": ["us-east-1"], "accessRoleArn": IDENTITY["role_arn"]}]]
+)
+def test_native_snapshot_rejects_malformed_or_populated_aggregation(aggregation):
+    client = SimpleNamespace(
+        get_agent_profile=Mock(return_value={"arn": PROFILE, "aggregationConfiguration": aggregation}),
+        list_agent_contexts=Mock(return_value={"items": []}),
+        list_agent_recommendation_generations=Mock(),
+    )
+    with pytest.raises(ValueError, match="source-only scope changed"):
+        native_snapshot(SimpleNamespace(client=lambda *args, **kwargs: client), IDENTITY, PROFILE)
+    client.list_agent_recommendation_generations.assert_not_called()
 
 
 def event(**change):

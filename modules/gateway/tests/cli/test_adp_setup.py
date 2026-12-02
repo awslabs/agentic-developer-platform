@@ -244,18 +244,20 @@ class TestClaudeSetup:
         assert settings["apiKeyHelper"].endswith(f"{adp_bin}/adp token")
         assert "ADP_DEPLOYMENT_ID=default" in settings["apiKeyHelper"]
         assert Path(shlex.split(settings["apiKeyHelper"])[-2]).is_absolute()
-        assert settings["apiKeyHelperTtlMs"] == 3300000
+        assert settings["apiKeyHelperTtlMs"] == 300000
+        assert settings["env"]["CLAUDE_CODE_API_KEY_HELPER_TTL_MS"] == "300000"
 
-    def test_sets_the_bedrock_env_the_setup_page_documents(self, run_adp, adp_home: Path) -> None:
+    def test_sets_the_messages_env_the_setup_page_documents(self, run_adp, adp_home: Path) -> None:
         _write_session(adp_home)
 
         assert run_adp(["claude", "setup"]).returncode == 0
 
         env = json.loads((adp_home / ".claude" / "settings.json").read_text())["env"]
-        assert env["ANTHROPIC_BEDROCK_BASE_URL"] == GATEWAY_URL
-        assert env["CLAUDE_CODE_USE_BEDROCK"] == "1"
-        assert env["CLAUDE_CODE_SKIP_BEDROCK_AUTH"] == "1"
-        assert env["AWS_REGION"] == "us-east-1"
+        assert env["ANTHROPIC_BASE_URL"] == GATEWAY_URL
+        assert env["CLAUDE_CODE_USE_BEDROCK"] == "0"
+        assert env["CLAUDE_CODE_SKIP_BEDROCK_AUTH"] == "0"
+        assert env["ANTHROPIC_AUTH_TOKEN"] == ""
+        assert env["ANTHROPIC_API_KEY"] == ""
 
     def test_merges_into_an_existing_settings_file(self, run_adp, adp_home: Path) -> None:
         """The documented worst case for this verb: a user's other Claude config
@@ -282,7 +284,7 @@ class TestClaudeSetup:
         assert settings["model"] == "global.anthropic.claude-opus-4-6-v1"
         # env is merged key-by-key, not replaced wholesale.
         assert settings["env"]["MY_OWN_VAR"] == "keep-me"
-        assert settings["env"]["ANTHROPIC_BEDROCK_BASE_URL"] == GATEWAY_URL
+        assert settings["env"]["ANTHROPIC_BASE_URL"] == GATEWAY_URL
 
     def test_keeps_a_users_own_aws_region(self, run_adp, adp_home: Path) -> None:
         """us-east-1 is a default, not an override — a user on another region
@@ -296,6 +298,40 @@ class TestClaudeSetup:
 
         settings = json.loads((claude_dir / "settings.json").read_text())
         assert settings["env"]["AWS_REGION"] == "eu-west-1"
+
+    def test_migrates_bedrock_and_static_credentials_without_changing_user_preferences(self, run_adp, adp_home: Path) -> None:
+        _write_session(adp_home)
+        path = adp_home / ".claude/settings.json"
+        path.parent.mkdir()
+        original = {
+            "model": "us.anthropic.claude-fable-5-2",
+            "permissions": {"allow": ["Read"]},
+            "hooks": {"Stop": [{"matcher": "x"}]},
+            "apiKeyHelper": "obsolete-helper",
+            "env": {
+                "CLAUDE_CODE_USE_BEDROCK": "1",
+                "ANTHROPIC_BEDROCK_BASE_URL": "https://old.example.test/api",
+                "ANTHROPIC_AUTH_TOKEN": "expired-fixture",
+                "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1",
+                "ANTHROPIC_API_KEY": "other-fixture",
+                "CLAUDE_CODE_OAUTH_TOKEN": "oauth-fixture",
+                "MY_OWN_VAR": "keep-me",
+            },
+        }
+        path.write_text(json.dumps(original))
+        result = run_adp(["claude", "setup"])
+        assert result.returncode == 0, result.stderr
+        migrated = json.loads(path.read_text())
+        for key in ("model", "permissions", "hooks"):
+            assert migrated[key] == original[key]
+        assert migrated["env"]["MY_OWN_VAR"] == "keep-me"
+        assert migrated["env"]["ANTHROPIC_BASE_URL"] == GATEWAY_URL
+        assert migrated["env"]["CLAUDE_CODE_USE_BEDROCK"] == "0"
+        assert migrated["env"]["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] == "0"
+        for key in ("ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+            assert migrated["env"][key] == ""
+        assert "fixture" not in result.stdout + result.stderr
+        assert path.stat().st_mode & 0o777 == 0o600
 
     def test_is_idempotent(self, run_adp, adp_home: Path) -> None:
         _write_session(adp_home)

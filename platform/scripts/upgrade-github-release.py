@@ -48,6 +48,26 @@ def upgrade(args):
         raise ValueError('--dev-box-only requires --update and cannot combine with another scope')
     if dev_box_only and getattr(args, 'dev_box', None) == 'off':
         raise ValueError('--dev-box-only cannot combine with --dev-box off')
+    if getattr(args, 'dev_box_config', None) and not (dev_box_only or getattr(args, 'dev_box', None) == 'on'):
+        raise ValueError('--dev-box-config requires --dev-box on or --dev-box-only')
+    gitlab_only = getattr(args, 'gitlab_only', False)
+    include_door = getattr(args, 'include_worker_door', False)
+    if include_door and (not args.update or args.gateway_only or factory_only or gitlab_only):
+        raise ValueError('--include-worker-door requires --update with full or --dev-box-only scope')
+    gitlab_plan_only = getattr(args, 'gitlab_plan_only', False)
+    if getattr(args, 'product_onboarding', None) == 'on' and getattr(args, 'product_profile', None) == 'off':
+        raise ValueError('Guided Product onboarding requires Product profiles; --product-onboarding on conflicts with --product-profile off')
+    if getattr(args, 'gitlab', None) == 'on' and getattr(args, 'product_profile', None) == 'off':
+        raise ValueError('GitLab Product homes require Product profiles; --gitlab on conflicts with --product-profile off')
+    if gitlab_only and (not args.update or args.gateway_only or factory_only or dev_box_only
+                        or getattr(args, 'gitlab', None) == 'off'):
+        raise ValueError('--gitlab-only requires --update and cannot combine with another scope or --gitlab off')
+    if gitlab_plan_only and not gitlab_only:
+        raise ValueError('--gitlab-plan-only requires --gitlab-only --update')
+    if gitlab_only and (image_profile or args.local or getattr(args, 'confirm_destructive', False)
+                        or getattr(args, 'allow_known_claude_gap', False)
+                        or any(getattr(args, key, None) is not None for key in ('chat', 'chat_exception', 'dev_box', 'product_profile', 'product_onboarding'))):
+        raise ValueError('--gitlab-only does not rebuild core images or authorize destructive plans')
     release, sha = resolve(args.release)
     identity = json.loads(run(['aws', 'sts', 'get-caller-identity', '--output', 'json']))
     print(f"Release: {args.release}\nSource: {sha}\nAccount: {identity['Account']}\n"
@@ -66,12 +86,18 @@ def upgrade(args):
         flags.append('--gateway-only')
     if factory_only:
         flags.append('--agent-factory-only')
-    for option in ('chat', 'chat_exception', 'dev_box'):
+    for option in ('chat', 'chat_exception', 'dev_box', 'dev_box_config', 'product_profile', 'product_onboarding', 'gitlab', 'gitlab_config'):
         value = getattr(args, option, None)
         if value is not None:
             flags.extend(['--' + option.replace('_', '-'), value])
     if dev_box_only:
         flags.append('--dev-box-only')
+    if include_door:
+        flags.append('--include-worker-door')
+    if gitlab_only:
+        flags.append('--gitlab-only')
+    if gitlab_plan_only:
+        flags.append('--gitlab-plan-only')
     if args.dry_run:
         if image_profile:
             print('Would verify and copy existing release images from the selected AWS profile without rebuilding.')
@@ -105,13 +131,17 @@ def upgrade(args):
     if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and not (source / 'platform/scripts/upgrade-workers.py').is_file():
         raise ValueError('This release does not support scripted worker migration')
     for flag in ('--confirm-destructive', '--allow-known-claude-gap', '--agent-factory-only',
-                 '--chat', '--chat-exception', '--dev-box', '--dev-box-only'):
+                 '--chat', '--chat-exception', '--dev-box', '--dev-box-only', '--dev-box-config', '--product-profile',
+                 '--product-onboarding', '--include-worker-door',
+                 '--gitlab', '--gitlab-only', '--gitlab-plan-only', '--gitlab-config'):
         if flag in flags and flag + ')' not in script.read_text():
             raise ValueError(f'This release does not support {flag}; select a release containing this fix')
     receipt = dict(repository=REPOSITORY, release=args.release, release_id=release['id'],
                    source_sha=sha, account_id=identity['Account'], caller_arn=identity['Arn'],
                    environment=args.env, region=args.region,
-                   scope='dev-box-only' if dev_box_only else 'agent-factory-only' if factory_only else 'gateway-only' if args.gateway_only else 'full',
+                   scope='gitlab-only' if gitlab_only else 'dev-box-only' if dev_box_only else 'agent-factory-only' if factory_only else 'gateway-only' if args.gateway_only else 'full',
+                   operation='plan' if gitlab_plan_only else 'deploy',
+                   include_worker_door=include_door,
                    mode=mode, status='running', started_at=datetime.now(timezone.utc).isoformat())
     receipt_path = directory / f'release-{mode}.json'
 
@@ -147,7 +177,7 @@ def upgrade(args):
         # Running bootstrap separately would provision the backend before those
         # checks, duplicate the stage and bypass its recovery checkpoint.
         result = subprocess.run(['bash', str(script), *flags], cwd=source, env=child_env, umask=0o022)
-        receipt['status'] = 'complete' if result.returncode == 0 else 'failed'
+        receipt['status'] = ('planned' if gitlab_plan_only else 'complete') if result.returncode == 0 else 'failed'
         receipt['exit_code'] = result.returncode
         return result.returncode if result.returncode >= 0 else 128 - result.returncode
     except BaseException as error:
@@ -168,7 +198,17 @@ def main():
     parser.add_argument('--chat', choices=('retire', 'delegated', 'keep-legacy'))
     parser.add_argument('--chat-exception', help='Qualification/exception record for delegated chat')
     parser.add_argument('--dev-box', choices=('on', 'off'))
+    parser.add_argument('--dev-box-config', type=lambda value: str(Path(value).expanduser().resolve(strict=True)),
+                        help='Private JSON Dev Box target, network, model and admission limits')
+    parser.add_argument('--product-profile', choices=('on', 'off'), help='Select Product profiles; omitted updates preserve the current setting')
+    parser.add_argument('--product-onboarding', choices=('on', 'off'), help='Select guided Product onboarding; requires profiles and preserves omitted update settings')
     parser.add_argument('--dev-box-only', action='store_true', help='Upgrade platform and the optional Dev Box module')
+    parser.add_argument('--include-worker-door', action='store_true', help='Include the installed stored-content Door in a Dev Box update; full updates discover it automatically')
+    parser.add_argument('--gitlab', choices=('on', 'off'), default=os.environ.get('ADP_GITLAB') or None, help='Optional GitLab; omitted upgrades retain installed selection')
+    parser.add_argument('--gitlab-only', action='store_true', help='Add/update GitLab on an existing gateway without redeploying core')
+    parser.add_argument('--gitlab-plan-only', action='store_true', help='Prepare private GitLab plans without applying; requires --gitlab-only')
+    parser.add_argument('--gitlab-config', type=lambda value: str(Path(value).expanduser().resolve(strict=True)),
+                        help='Private JSON GitLab sizing, DNS and backup options')
     parser.add_argument('--env', default=os.environ.get('ENVIRONMENT', 'dev'))
     parser.add_argument('--region', default=os.environ.get('AWS_REGION', 'us-east-1'))
     parser.add_argument('--confirm-destructive', action='store_true')

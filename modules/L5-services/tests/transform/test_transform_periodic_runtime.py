@@ -33,7 +33,7 @@ async def test_opt_in_revision_has_no_history_and_replay_does_not_create_work(re
         config.current_revision = 2
         session.add(ConfigurationVersion(tenant_id="tenant-a", configuration_id="config-a", revision=2,
             settings={"enabled": True, "triggers": [trigger], "source_refs": trigger["source_refs"]},
-            state="ready", gaps=[], inherited_fields=[], hash="b" * 64))
+            state="needs_input", gaps=["executor_unqualified"], inherited_fields=[], hash="b" * 64))
         await session.commit()
     enabled_at = NOW + timedelta(days=3, seconds=42)
     assert await produce_due_schedules(service, now=enabled_at) == 0

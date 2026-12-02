@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth.dependencies import get_current_user
 from src.product_onboarding.routes import fingerprint, preconditions
 from src.products.models import ConnectorCell, ConnectorCollectionGrant, ConnectorPolicyRealm, ProductOperation
-from src.products.source_routes import binding_view, connection_access, scoped_binding
+from src.products.source_routes import binding_view, collection_connection_access, native_gitlab_repository_id, scoped_binding
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
@@ -28,7 +28,7 @@ class CollectionGrantInput(BaseModel):
     binding_revision: int = Field(ge=1)
     cell_id: str = Field(min_length=1, max_length=36)
     consumer: str = Field(min_length=1, max_length=255)
-    purpose: Literal["collection"]
+    purpose: Literal["collection", "export"]
 
 
 def _aware(value: datetime) -> datetime:
@@ -61,8 +61,20 @@ async def create_collection_grant(
     realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision))
     if realm is None or realm.state != "active":
         raise HTTPException(409, detail={"code": "cell_retired"})
-    if await connection_access(db, actor, binding, lock=True) is None:
+    native_gitlab = binding.managed_gitlab_product_id is not None
+    if native_gitlab and (
+        binding.managed_gitlab_product_id != product_id
+        or binding.provider != "gitlab"
+        or binding.kind != "repository"
+        or binding.installation_id is not None
+        or binding.credential_id is not None
+        or not native_gitlab_repository_id(binding.native_id)
+    ):
+        raise HTTPException(422, detail={"code": "unsupported_collection_source"})
+    connection = await collection_connection_access(db, actor, binding, product_id, lock=True)
+    if connection is None:
         raise HTTPException(404, detail={"code": "not_found"})
+    native_scope = {"managed_home_revision": connection.revision} if native_gitlab else {}
     now = utcnow()
     if (
         binding.generation != selection.binding_generation
@@ -78,7 +90,7 @@ async def create_collection_grant(
     source_ref = {
         "tenant_id": actor.org_id,
         "project_id": project_id,
-        "source_connection_id": binding.installation_id or binding.credential_id,
+        "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
         "record_type": binding.kind,
         "record_id": binding.native_id,
         "record_revision": source_revision,
@@ -92,6 +104,7 @@ async def create_collection_grant(
             "expected_revision": expected_revision,
             "source_ref": source_ref,
             "realm_revision": realm.revision,
+            **native_scope,
         }
     )
     prior = await db.scalar(
@@ -134,7 +147,7 @@ async def create_collection_grant(
             operation="createCollectionGrant",
             key_hash=key_hash,
             request_hash=request_hash,
-            request={"selection": selection.model_dump(), "expected_revision": expected_revision},
+            request={"selection": selection.model_dump(), "expected_revision": expected_revision, **native_scope},
             receipt={"grant_id": grant.id},
             product_id=product_id,
             project_id=project_id,

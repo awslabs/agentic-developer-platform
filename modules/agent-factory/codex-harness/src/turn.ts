@@ -25,6 +25,11 @@ export interface Progress {
   tool?: "command_execution" | "file_change" | "mcp_tool_call" | "web_search";
 }
 
+/** A terminal SDK event, distinct from transport/progress failures. */
+export class SdkTurnFailed extends Error {
+  constructor() { super("Codex turn failed; inspect authorized run diagnostics"); }
+}
+
 /** Shared SDK turn consumption, independent of persona, provider and invocation.
  * The host supplies an already admitted/isolated SDK thread. Completion here is
  * model completion only; it never acknowledges a task, approves or publishes work.
@@ -70,7 +75,7 @@ export async function runSdkTurn(
           if (event.type === "error" || event.type === "turn.failed") {
             // Provider errors can contain request content or credentials. The host
             // may archive authorized diagnostics separately; telemetry gets a code.
-            throw new Error("Codex turn failed; inspect authorized run diagnostics");
+            throw new SdkTurnFailed();
           }
           if (event.type === "turn.started") await progress({ type: "turn.started" });
           if (event.type === "item.started" || event.type === "item.completed") {

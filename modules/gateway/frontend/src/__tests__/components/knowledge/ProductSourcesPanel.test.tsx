@@ -32,7 +32,7 @@ describe('Product Context sources', () => {
   it('shows the saved connection and explicitly includes a repository with daily refresh', async () => {
     const changed = vi.fn();
     renderPanel('product-a', changed);
-    expect(await screen.findByText('Connection: fixture · ADP GitHub App')).toBeInTheDocument();
+    expect(await screen.findByText('Connection: fixture')).toBeInTheDocument();
     expect(screen.getByText('Project: Delivery')).toBeInTheDocument();
     const toggle = screen.getByRole('checkbox', { name: 'Keep updated: fixture/service' });
     expect(toggle).not.toBeChecked();
@@ -50,7 +50,7 @@ describe('Product Context sources', () => {
     vi.mocked(listProductKnowledgeSources).mockResolvedValue(page([{ ...source, included: true, asset_id: 'asset-a', revision: 3,
       can_manage: true, keep_updated: true, status: 'complete', last_refreshed_at: '2026-01-01T00:00:00Z' }]));
     renderPanel();
-    await screen.findByText(/Last successful refresh:/);
+    await screen.findByText(/Last successful ingestion:/);
     await userEvent.click(screen.getByRole('checkbox', { name: 'Keep updated: fixture/service' }));
     expect(updateKnowledgeRefresh).toHaveBeenCalledWith('asset-a', false, 3);
     expect(includeProductKnowledgeSource).not.toHaveBeenCalled();
@@ -98,11 +98,33 @@ describe('Product Context sources', () => {
   it('shows a useful empty state and does not hide provider errors', async () => {
     vi.mocked(listProductKnowledgeSources).mockResolvedValue(page([]));
     renderPanel();
-    expect(await screen.findByText(/No saved GitHub repositories/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Manage GitHub connections' })).toHaveAttribute('href', '/settings/connections');
+    expect(await screen.findByText(/No saved profile sources/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Manage connections' })).toHaveAttribute('href', '/settings/connections');
     vi.mocked(listProductKnowledgeSources).mockRejectedValue({ detail: { message: 'Context database update required.' } });
     await userEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Context database update required.');
+  });
+
+  it('shows GitLab freshness without treating a failed refresh as new content', async () => {
+    vi.mocked(listProductKnowledgeSources).mockResolvedValue(page([{ ...source, provider: 'gitlab',
+      name: 'group/nested/coach', included: true, status: 'failed', profile_managed: true,
+      last_refreshed_at: '2026-01-01T00:00:00Z', last_attempt_at: '2026-01-02T00:00:00Z',
+      ingested_revision: 'abc123', error: 'GitLab connection unavailable' }]));
+    renderPanel();
+    expect(await screen.findByText(/group\/nested\/coach/)).toHaveTextContent('gitlab');
+    expect(screen.getByText(/Last successful ingestion:/)).toHaveTextContent(new Date('2026-01-01T00:00:00Z').toLocaleString());
+    expect(screen.getByText(/Last ingestion activity:/)).toHaveTextContent(new Date('2026-01-02T00:00:00Z').toLocaleString());
+    expect(screen.getByText('abc123')).toBeInTheDocument();
+    expect(screen.getByText('GitLab connection unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).toBeDisabled();
+  });
+
+  it('shows exclusions separately from ingestion history', async () => {
+    vi.mocked(listProductKnowledgeSources).mockResolvedValue(page([{ ...source, profile_policy: 'excluded',
+      profile_managed: true, included: true, status: 'complete', last_refreshed_at: '2026-01-01T00:00:00Z' }]));
+    renderPanel();
+    expect(await screen.findByText('Excluded from automatic profile ingestion')).toBeInTheDocument();
+    expect(screen.getByText(/Last successful ingestion:/)).toHaveTextContent(new Date('2026-01-01T00:00:00Z').toLocaleString());
   });
 
   it('discards a response after leaving the Product', async () => {
@@ -111,7 +133,7 @@ describe('Product Context sources', () => {
     const view = renderPanel();
     vi.mocked(listProductKnowledgeSources).mockResolvedValue(page([], 'product-b'));
     view.rerender(<MemoryRouter><ProductSourcesPanel key="product-b" productId="product-b" onChanged={vi.fn()} /></MemoryRouter>);
-    await screen.findByText(/No saved GitHub repositories/);
+    await screen.findByText(/No saved profile sources/);
     resolve(page([source]));
     await waitFor(() => expect(screen.queryByText('fixture/service')).not.toBeInTheDocument());
     expect(includeProductKnowledgeSource).not.toHaveBeenCalled();

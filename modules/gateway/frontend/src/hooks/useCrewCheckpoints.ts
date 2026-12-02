@@ -19,11 +19,12 @@ interface BackupState {
   selectedId: string | null;
 }
 
-export function useCrewCheckpoints(): BackupState {
+export function useCrewCheckpoints(enabled = true): BackupState {
   const [state, setState] = useState<BackupState>({ loading: true, unavailable: false,
     checkpoints: [], failedCapture: null, selectedId: null });
 
   useEffect(() => {
+    if (!enabled) return;
     let mounted = true;
     let requestId = 0;
     const refresh = async () => {
@@ -50,7 +51,7 @@ export function useCrewCheckpoints(): BackupState {
     void refresh();
     window.addEventListener('focus', refresh);
     return () => { mounted = false; window.removeEventListener('focus', refresh); };
-  }, []);
+  }, [enabled]);
 
   return state;
 }

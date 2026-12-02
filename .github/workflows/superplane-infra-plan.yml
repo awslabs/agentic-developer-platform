@@ -41,7 +41,13 @@ on:
     branches: [main]
     paths:
       - 'modules/domain-apps/superplane/infra/control-plane/**'
+      - 'modules/domain-apps/superplane/infra/release-builders/**'
+      - 'modules/domain-apps/superplane/infra/cluster-connectivity/**'
       - 'modules/domain-apps/superplane/infra/installer-access/**'
+      - 'modules/domain-apps/superplane/infra/management-credentials/**'
+      - 'modules/domain-apps/superplane/infra/management-hybrid/**'
+      - 'modules/domain-apps/superplane/executor/superplane_executor/hybrid_scripts/hybrid_wireguard.py'
+      - 'modules/domain-apps/superplane/installation/cluster-connectivity/k8s/registered-gpu-device-plugin.yaml'
       - 'modules/domain-apps/superplane/infra/bootstrap-registrar-cleanup/**'
       - 'modules/domain-apps/superplane/infra/bootstrap-acquisition-cleanup/**'
       - 'modules/domain-apps/superplane/infra/closed-cleanup-access/**'
@@ -110,6 +116,16 @@ jobs:
         include:
           - name: control-plane
             dir: modules/domain-apps/superplane/infra/control-plane
+          - name: release-builders
+            dir: modules/domain-apps/superplane/infra/release-builders
+          - name: cluster-connectivity
+            dir: modules/domain-apps/superplane/infra/cluster-connectivity
+          - name: execution-prerequisites
+            dir: modules/domain-apps/superplane/infra/cluster-connectivity/execution-prerequisites
+          - name: management-credentials
+            dir: modules/domain-apps/superplane/infra/management-credentials
+          - name: management-hybrid
+            dir: modules/domain-apps/superplane/infra/management-hybrid
           - name: workspaces
             dir: modules/domain-apps/superplane/infra/workspaces
           - name: domain-runtime
@@ -160,7 +176,9 @@ jobs:
 
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: '1.9.8'
+          # Reader identity preconditions use plan-time mocks so tests never
+          # attempt teardown of persistent resources protected from deletion.
+          terraform_version: ${{ (matrix.name == 'control-plane' || matrix.name == 'cluster-connectivity' || matrix.name == 'execution-prerequisites' || matrix.name == 'management-credentials' || matrix.name == 'management-hybrid') && '1.14.0' || '1.9.8' }}
           # The wrapper intercepts stdout, which the test-count guard below parses.
           terraform_wrapper: false
 
@@ -185,6 +203,33 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
           test -f tests/authority.tftest.hcl
+          terraform test -no-color
+
+      - name: Validate and test connectivity bootstrap role (no backend)
+        if: matrix.name == 'cluster-connectivity'
+        working-directory: modules/domain-apps/superplane/infra/cluster-connectivity/bootstrap-adp
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+          test -f tests/authority.tftest.hcl
+          terraform test -no-color
+
+      - name: Validate and test existing-cluster registration access (no backend)
+        if: matrix.name == 'cluster-connectivity'
+        working-directory: modules/domain-apps/superplane/infra/cluster-connectivity/access
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+          test -f tests/access.tftest.hcl
+          terraform test -no-color
+
+      - name: Validate and test native node prerequisites (no backend)
+        if: matrix.name == 'cluster-connectivity'
+        working-directory: modules/domain-apps/superplane/infra/cluster-connectivity/execution-prerequisites
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+          test -f tests/prerequisites.tftest.hcl
           terraform test -no-color
 
       - name: Run every .tftest.hcl and prove none was skipped
@@ -288,10 +333,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted deployment identity
-        uses: ./.github/actions/trusted-deployment
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          profile: superplane-infra
+          environment: dev
 
       - name: Install required CLI tools
         run: |

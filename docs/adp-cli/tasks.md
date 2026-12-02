@@ -83,6 +83,13 @@ Status prints the complete snapshot, including terminal result/error and artifac
 references. This initial command set does not upload attachments, provide input,
 or download artifacts; those remain available through the existing API/client.
 
+Tasks submitted with a [task-board artifact](../task-api/task-boards.md) include
+the current `task_board` in status snapshots. Monitoring also emits durable
+`board.item.updated` events with the item activity, status and evidence. The
+selected agent updates the board automatically. Product Security repair commands
+prepare and attach boards for new repairs; existing repair receipts keep their
+original input mode.
+
 ## Follow progress and resume
 
 ```sh

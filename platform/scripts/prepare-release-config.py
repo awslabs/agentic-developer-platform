@@ -31,6 +31,14 @@ def prepare(root, environment, region):
             raise ValueError(f'Ambiguous release configuration: {alternate.name}')
         content += f'\nenvironment = {json.dumps(environment)}\naws_region = {json.dumps(region)}\n'
         writes.append((target, content))
+    # Optional Dev Box inputs and backend bindings in source belong to dev.
+    # An explicit --dev-box-config materializes the selected target later;
+    # absent selection must never inherit stage_enabled or a foreign backend.
+    for module in ('dev-box', 'dev-box-platform', 'dev-box-backend', 'dev-box-platform-backend'):
+        target = destination / 'modules' / f'{module}.tfvars'
+        if target.with_suffix('.tfvars.json').exists():
+            raise ValueError(f'Ambiguous release configuration: {module}.tfvars.json')
+        writes.append((target, None))
     # Validate every template before replacing any inputs. Original repository
     # settings are retained outside the environment tree for troubleshooting.
     backup = root.parent / 'original-environment-config'
@@ -41,8 +49,11 @@ def prepare(root, environment, region):
             if not archived.exists():
                 archived.write_bytes(target.read_bytes())
                 archived.chmod(0o600)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
+        if content is None:
+            target.unlink(missing_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
     print('Prepared portable release configuration; target state overrides defaults during upgrades.')
 
 

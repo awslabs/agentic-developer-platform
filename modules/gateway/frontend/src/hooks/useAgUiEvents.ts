@@ -87,8 +87,13 @@ function parseAnswerEvidence(value: unknown): AnswerEvidence | null {
       return typeof item.label === 'string' && item.label.length <= 100 &&
         typeof item.url === 'string' && item.url.length <= 2048;
     }) as NonNullable<AnswerEvidence['sources']> : [];
+  const product_answer = parseProductAnswer(data.product_answer);
+  const productIncomplete = product_answer && (product_answer.coverage.status === 'partial' ||
+    product_answer.mixed_revisions.length > 0 || product_answer.truncation.truncated);
   return {
-    status: data.status as AnswerEvidence['status'],
+    status: data.product_answer !== undefined && !product_answer ? 'unavailable'
+      : productIncomplete && (data.status === 'ok' || data.status === 'empty') ? 'partial'
+        : data.status as AnswerEvidence['status'],
     from: date(data.from),
     to: date(data.to),
     timezone: typeof data.timezone === 'string' && data.timezone.length <= 64 ? data.timezone : undefined,
@@ -96,7 +101,67 @@ function parseAnswerEvidence(value: unknown): AnswerEvidence | null {
     coverage,
     sources,
     has_more: data.has_more === true,
+    ...(product_answer ? { product_answer } : {}),
   };
+}
+
+function parseProductAnswer(value: unknown): AnswerEvidence['product_answer'] | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const answer = value as Record<string, unknown>;
+  if (JSON.stringify(answer).length > 48_000 || !Array.isArray(answer.sections) || answer.sections.length !== 1) return null;
+  const section = answer.sections[0] as Record<string, unknown>;
+  const coverage = answer.coverage as Record<string, unknown> | undefined;
+  if (!section || !Array.isArray(section.claims) || section.claims.length > 50 || !coverage ||
+    !['complete', 'partial'].includes(coverage.status as string)) return null;
+  const shortList = (items: unknown): items is string[] => Array.isArray(items) && items.length <= 50 &&
+    items.every(item => typeof item === 'string' && item.length <= 128);
+  const missing_sources = coverage.missing_sources ?? [];
+  const unavailable_services = coverage.unavailable_services ?? [];
+  if (!shortList(missing_sources) || !shortList(unavailable_services)) return null;
+  const mixed = answer.mixed_revisions ?? [];
+  if (!Array.isArray(mixed) || mixed.length > 50 || !mixed.every(item => item && typeof item.source_id === 'string' &&
+    item.source_id.length <= 128 && shortList(item.revisions))) return null;
+  const truncation = answer.truncation as Record<string, unknown> | undefined;
+  if (truncation && typeof truncation.truncated !== 'boolean') return null;
+  const view = answer.architecture_view as Record<string, unknown> | null | undefined;
+  if (view != null && (typeof view !== 'object' || Array.isArray(view) ||
+    Object.keys(view).some(key => !['product_id', 'source_ids'].includes(key)) ||
+    (view.source_ids !== undefined && !shortList(view.source_ids)) || typeof view.product_id !== 'string' ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(view.product_id))) return null;
+  const claims = [] as NonNullable<AnswerEvidence['product_answer']>['sections'][number]['claims'];
+  for (const raw of section.claims) {
+    const claim = raw as Record<string, unknown>;
+    if (!claim || typeof claim.text !== 'string' || claim.text.length > 16_000 ||
+      typeof claim.citation_id !== 'string' || !/^[a-f0-9]{64}$/.test(claim.citation_id) ||
+      !['source_id', 'kind', 'native_revision', 'analyzed_revision'].every(field => typeof claim[field] === 'string' &&
+        (claim[field] as string).length <= 128) || !Array.isArray(claim.evidence) || !claim.evidence.length || claim.evidence.length > 50) return null;
+    const evidence = claim.evidence.map((rawRef: unknown) => {
+      const ref = rawRef as Record<string, unknown>;
+      if (!ref || typeof ref !== 'object') return null;
+      const label = typeof ref.ref === 'string' ? ref.ref : typeof ref.version_id === 'string' ? `Version ${ref.version_id}` : null;
+      if (!label || label.length > 2048) return null;
+      return { label, ...(typeof ref.url === 'string' && ref.url.length <= 2048 ? { url: ref.url } : {}) };
+    });
+    if (evidence.some(ref => !ref)) return null;
+    const corrections = claim.corrections;
+    if (corrections !== undefined && (!Array.isArray(corrections) || corrections.length > 20 ||
+      !corrections.every(entry => entry && Number.isSafeInteger(entry.revision) &&
+        typeof entry.conflicting_inference === 'boolean' && entry.effective !== undefined &&
+        JSON.stringify(entry.effective).length <= 4096))) return null;
+    claims.push({
+      text: claim.text, citation_id: claim.citation_id as string, source_id: claim.source_id as string,
+      kind: claim.kind as string, native_revision: claim.native_revision as string,
+      analyzed_revision: claim.analyzed_revision as string,
+      evidence: evidence as Array<{ label: string; url?: string }>,
+      ...(Array.isArray(corrections) ? { corrections: corrections.map(entry => ({
+        revision: entry.revision, summary: typeof entry.effective === 'string' ? entry.effective : JSON.stringify(entry.effective),
+        conflicting_inference: entry.conflicting_inference,
+      })) } : {}),
+    });
+  }
+  return { ...(view ? { architecture_view: { product_id: view.product_id as string, ...(view.source_ids ? { source_ids: view.source_ids as string[] } : {}) } } : {}), sections: [{ claims }], coverage: {
+    status: coverage.status as 'complete' | 'partial', missing_sources, unavailable_services,
+  }, mixed_revisions: mixed, truncation: { truncated: truncation?.truncated === true } };
 }
 
 /** ES2023 findLastIndex polyfill. */

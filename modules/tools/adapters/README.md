@@ -379,3 +379,25 @@ Identity can dispatch; never remove the client guard to work around it.
 `uv run --frozen --group dev pytest -q tests/test_identity.py tests/test_identity_dispatch_context.py` checks the reader and dispatch context
 without cloud access; only operations can run the protected image qualification,
 and the coordinator owns correlated w04 evaluation after the enabling merge.
+## Jira write recovery wiring
+
+Before preparing a write-enabled observation profile, set
+`observation_runtime.reconciliation` in the existing adapter foundation inputs
+to the tools cleanup role ARN and its signing key ARN. Plan and apply against
+the original backend. This adds an exact readback path to the existing private
+observation API, an invocation policy for that cleanup role, and a KMS grant
+allowing core to verify its signatures. Core and cleanup are explicitly denied
+each other's private routes. Existing key policies and role trust are retained.
+
+Use the resulting `observation_runtime.reconciliation` output for the profile's
+`reconciler_role_arn`, `reconciler_key_arn` and `reconcile_url`. Write preparation
+requires all three; handoff checks them against the retained foundation outputs
+before changing connector routes. The fenced release publishes the same bindings
+to the runtime ConfigMap. The normal tools façade deployment makes its cleanup
+CronJob consume that readback URL, including after subsequent deployments and
+rollback. There is no Jira readback route on the core gateway URL.
+
+Keep the existing cleanup outcome-report permission reconciled from tools
+bootstrap. Verify actual runtime readback and outcome reporting after deployment.
+An uncertain provider write remains uncertain; recovery never replays it or
+claims success just because an issue can be read.

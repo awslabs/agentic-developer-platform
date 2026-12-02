@@ -41,3 +41,18 @@ The same import is available through the onboarding guidance API with
 `mode: "financial"`. CLI users can connect a document binding whose native ID is
 `<repository-id>:<relative-path>`, then use `adp onboard guide --mode financial`.
 Use the same idempotency key when retrying an uncertain request.
+
+To independently check whether a confirmation committed, read
+`GET /v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}/receipts`.
+Current Product access and ownership of that session are required. Each item
+contains the committed operation ID, step, action, confirmed paths, profile
+revision, and an idempotency fingerprint. It does not include saved values,
+source content, or the raw retry key, and reading it does not replay a mutation.
+
+The fingerprint algorithm is `sha256-json-key-v1`: SHA-256 of the UTF-8 JSON
+`{"key":"<original-idempotency-key>"}` with no whitespace. This lets a client
+correlate an executed request with a committed receipt. Use `limit` (1–100,
+default 50) and the returned `next_cursor` to read subsequent pages in ascending
+operation-ID order. Read all pages after writes have settled when checking an
+exact confirmation count; the pages are not a transaction snapshot. Historical
+receipt visibility does not extend the mutation's retry lifetime.

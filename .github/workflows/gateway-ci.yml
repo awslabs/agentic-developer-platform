@@ -29,11 +29,14 @@ on:
       - 'platform/scripts/adversarial-test-assert.py'
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
+      - 'modules/gateway/scripts/publish-aws-role-templates.sh'
+      - 'modules/domain-apps/superplane/infra/cluster-connectivity/aws_role_superplane_v1.yaml'
       - 'modules/L5-services/src/**'
       - 'modules/L5-services/tests/**'
       - 'modules/L5-services/infra/**'
       - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/setup.py'
       - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
@@ -49,6 +52,7 @@ on:
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/stage-common-wheel.sh'
+      - 'modules/gateway/scripts/l5-archive-config.py'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -77,6 +81,7 @@ on:
       - 'modules/gateway/tests/**'
       - 'tests/e2e/new_ui/product_fixture_provider.py'
       - 'tests/unit/test_product_browser_provider.py'
+      - 'tests/unit/test_product_membership_recovery.py'
       # Issue #4145: tests/cli/ exercises the shell helpers in cli/, but a CLI-only
       # edit used to trigger no workflow at all — so bg-cognito-auth.sh changes
       # shipped untested. Keep cli/ in lockstep with the suite that covers it.
@@ -112,6 +117,7 @@ on:
       - 'modules/gateway/frontend/vitest.config.ts'
       - 'modules/gateway/frontend/tsconfig*.json'
       - 'libs/python/adp-common/**'
+      - 'libs/python/adp-provider-metadata/**'
       # Shared cross-module contract fixtures (#4029). tests/internal/
       # test_provenance_contract.py validates these against the gateway's
       # request schema, so a fixture edit must re-run gateway tests.
@@ -143,6 +149,7 @@ on:
       # broken validator ships unnoticed (the same gap #4145 fixed for cli/).
       - '.github/scripts/validate_loop_proposal.py'
       - 'modules/agent-factory/skills/_shared/**'
+      - 'modules/agent-factory/skills/adp-flow/**'
       - 'modules/agent-factory/skills/aidlc-emit-issues/SKILL.md'
       - 'aidlc/spaces/issue-4120/construction/loop-proposal/**'
       - '.github/workflows/gateway-ci.yml'
@@ -175,15 +182,20 @@ on:
       - 'contracts/**'
       - 'tests/e2e/new_ui/product_fixture_provider.py'
       - 'tests/unit/test_product_browser_provider.py'
+      - 'tests/unit/test_product_membership_recovery.py'
       - 'platform/scripts/adversarial-test-assert.py'
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
+      - 'modules/gateway/scripts/publish-aws-role-templates.sh'
+      - 'modules/domain-apps/superplane/infra/cluster-connectivity/aws_role_superplane_v1.yaml'
       - 'modules/L5-services/src/**'
       - 'libs/python/adp-common/**'
+      - 'libs/python/adp-provider-metadata/**'
       - 'modules/L5-services/tests/**'
       - 'modules/L5-services/infra/**'
       - 'modules/L5-services/scripts/**'
       - 'modules/L5-services/pyproject.toml'
+      - 'modules/L5-services/setup.py'
       - 'modules/L5-services/requirements-security.lock'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
@@ -199,6 +211,7 @@ on:
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
       - 'modules/gateway/scripts/stage-common-wheel.sh'
+      - 'modules/gateway/scripts/l5-archive-config.py'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -209,6 +222,7 @@ on:
       - 'modules/gateway/scripts/sync_personas.py'
       - 'modules/agent-factory/webhook-ingress/lambda/common/personas.py'
       - 'modules/agent-factory/skills/_shared/**'
+      - 'modules/agent-factory/skills/adp-flow/**'
       - 'modules/agent-factory/skills/aidlc-emit-issues/SKILL.md'
       - 'modules/agent-factory/agent/package.json'
       - 'modules/agent-factory/agent/package-lock.json'
@@ -281,11 +295,28 @@ jobs:
       - name: Verify pytest resource selection
         run: python -m pytest .github/scripts/tests/test_pytest_resources.py -q -o addopts=
 
+      - name: Verify GitHub and GitLab flow authoring skills
+        run: python -m pytest modules/agent-factory/skills/adp-flow/tests -q -o addopts=
+
       - name: Run Ruff
         working-directory: modules/gateway
         run: |
           ruff check src/ tests/ pricing_policy/ deployment_evidence/
           ruff format --check src/ tests/ pricing_policy/ deployment_evidence/
+
+      - name: Check catalog implementation scenarios offline
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+          PYTHONPATH: .:modules/gateway
+          BG_TOKEN_SECRET_KEY: test-secret-key-do-not-use-in-production
+          JWT_SECRET_KEY: test-secret-key-do-not-use-in-production
+        run: |
+          python -m pytest -q -o asyncio_mode=auto \
+            -p tests.e2e.product_onboarding.catalog_gateway_fixtures \
+            tests/e2e/product_onboarding/test_i18.py \
+            tests/e2e/product_onboarding/test_i19.py \
+            tests/e2e/product_onboarding/test_i20.py \
+            modules/insights/tests/gateway_registry_contracts.py
 
       - name: Check Product browser fixture integration offline
         env:
@@ -293,7 +324,58 @@ jobs:
           PYTHONPATH: .:modules/gateway:.github/scripts
         run: |
           pip install pytest-socket
-          python -m pytest tests/unit/test_product_browser_provider.py -q --timeout=60 --disable-socket --allow-unix-socket
+          python -m pytest \
+            tests/unit/test_product_browser_provider.py \
+            tests/unit/test_product_membership_recovery.py \
+            tests/unit/test_product_browser_recovery.py \
+            tests/e2e/product_onboarding/test_product_completion_inventory.py \
+            tests/e2e/product_onboarding/test_product_completion_runner.py \
+            tests/e2e/product_onboarding/test_product_completion_attempt.py \
+            tests/e2e/product_onboarding/test_product_catalog_standalone.py \
+            tests/e2e/product_onboarding/test_product_catalog_actor.py \
+            tests/e2e/product_onboarding/test_product_catalog_owner.py \
+            tests/e2e/product_onboarding/test_product_catalog_journal.py \
+            tests/e2e/product_onboarding/test_product_catalog_setup_cleanup.py \
+            tests/e2e/product_onboarding/test_product_catalog_collision_cleanup.py \
+            tests/e2e/product_onboarding/test_product_catalog_browser.py \
+            tests/e2e/product_onboarding/test_product_catalog_fixture.py \
+            tests/e2e/product_onboarding/test_product_catalog_history.py \
+            tests/e2e/product_onboarding/test_product_catalog_recovery_scenario.py \
+            tests/e2e/product_onboarding/test_product_catalog_native.py \
+            tests/e2e/product_onboarding/test_product_catalog_provision.py \
+            tests/e2e/product_onboarding/test_product_catalog_history_provision.py \
+            tests/e2e/product_onboarding/test_product_catalog_runtime.py \
+            tests/e2e/product_onboarding/test_product_catalog_live_membership.py \
+            tests/e2e/product_onboarding/test_product_catalog_live_history.py \
+            tests/e2e/product_onboarding/test_product_operation_observer.py \
+            tests/e2e/product_onboarding/test_product_v06_connection.py \
+            tests/e2e/product_onboarding/test_product_v06_live.py \
+            tests/e2e/product_onboarding/test_product_v09.py \
+            tests/e2e/product_onboarding/test_product_v09_fixture.py \
+            tests/e2e/product_onboarding/test_product_v09_observe.py \
+            tests/e2e/product_onboarding/test_execution_budget_observer.py \
+            tests/e2e/cli_uplift/test_product_financials.py \
+            tests/e2e/cli_uplift/test_product_onboarding_full.py \
+            tests/e2e/product_onboarding/test_v10_peer_selector.py \
+            tests/e2e/product_onboarding/test_product_v10_peer_fixture.py \
+            tests/e2e/product_onboarding/test_product_v10_attempts.py \
+            tests/e2e/product_onboarding/test_product_v10_rollback.py \
+            tests/e2e/product_onboarding/test_product_v10_recover.py \
+            tests/e2e/product_onboarding/test_product_v10_release.py \
+            tests/e2e/product_onboarding/test_product_v10_live.py \
+            tests/e2e/product_onboarding/test_product_rollback_artifacts.py \
+            tests/e2e/product_onboarding/test_product_recovery_observation.py \
+            tests/e2e/product_onboarding/test_product_recovery_handoff.py \
+            tests/e2e/product_onboarding/test_product_hold_entrypoint.py \
+            tests/e2e/product_onboarding/test_v08_handoff_selector.py \
+            tests/e2e/product_onboarding/test_v08_connection_provider.py \
+            tests/e2e/product_onboarding/test_product_v08_repository.py \
+            tests/e2e/product_onboarding/test_product_v08_callbacks.py \
+            tests/e2e/product_onboarding/test_product_v08_github.py \
+            tests/e2e/product_onboarding/test_product_v08_adoption.py \
+            tests/e2e/product_onboarding/test_v08_cleanup_selector.py \
+            tests/e2e/cli_uplift/test_product_handoffs.py \
+            -q --timeout=60 --disable-socket --allow-unix-socket
 
       # Issue #5420 (PMM-03): the gateway serves the persona catalogue from a
       # generated staged copy (src/admin/persona_models/_personas.py) of the
@@ -499,7 +581,7 @@ jobs:
         run: npm ci --include=dev --ignore-scripts
       - name: Exercise chat ports through the gateway and storage emulators
         working-directory: modules/gateway
-        run: pytest tests/agentauth/ -q -m chat_ports --timeout=60 --junitxml=chat-port-results.xml
+        run: pytest tests/agentauth/ tests/knowledge/test_product_answer_clients.py -q -m chat_ports --timeout=60 --junitxml=chat-port-results.xml
       - name: Upload test evidence
         if: always()
         uses: ./.github/actions/upload-ci-evidence-s3
@@ -530,6 +612,9 @@ jobs:
       - name: Assert Atlassian Connections journeys against isolated API fixtures
         working-directory: modules/gateway/frontend
         run: npx playwright test --config tests/e2e/connections.config.ts
+      - name: Assert app appearance is independent of OS color scheme
+        working-directory: modules/gateway/frontend
+        run: npm run test:appearance
 
   frontend-test:
     name: Frontend Unit Tests

@@ -22,7 +22,9 @@ async function publish(result: EngineReviewResult, envelope: CodexEngineReviewEn
 }
 
 export async function deliverEngineReview(
-  github: Pick<GitHubClient, "getPullRequest" | "getBranch" | "merge" | "queueEntry" | "enqueue"> & Partial<Pick<GitHubClient, "markReady">>,
+  github: Pick<GitHubClient, "getPullRequest" | "getBranch" | "merge" | "queueEntry" | "enqueue"> & Partial<Pick<GitHubClient, "markReady">> & {
+    mergeReviewed?: (number: number, sha: string, method: 'squash' | 'merge' | 'rebase', base: string) => Promise<string>;
+  },
   result: EngineReviewResult, envelope: CodexEngineReviewEnvelope,
   publication = publish, checks: (head: string, forMerge: boolean) => Promise<ReviewerChecks> = observeReviewerChecks,
 ): Promise<ReviewerMerge> {
@@ -68,6 +70,7 @@ export async function deliverEngineReview(
   if (observed.base_sha !== result.reviewed_base_sha) {
     return { state: "pending", reason: "Revalidate the current base before delivery" };
   }
+  if (!/^[a-f0-9]{64}$/.test(observed.ci_receipt ?? "")) return { state: "pending", reason: "Waiting for Gateway pre-merge CI receipt" };
   if (observed.state === "pending" || observed.merge_state === "waiting") return { state: "pending" };
   if (observed.merge_state !== "eligible" || !observed.merge_method || !observed.pr_node_id) {
     return { state: "blocked", reason: (observed.merge_reasons ?? ["Merge authorization unavailable"]).join(", ") };
@@ -83,12 +86,13 @@ export async function deliverEngineReview(
         await github.enqueue(observed.pr_node_id, result.sha, operation);
       }
     } else {
-      await github.merge(number, result.sha, observed.merge_method);
+      if (github.mergeReviewed) await github.mergeReviewed(number, result.sha, observed.merge_method, result.reviewed_base_sha!);
+      else await github.merge(number, result.sha, observed.merge_method);
     }
   } catch (error) {
     const after = await github.getPullRequest(number);
     if (after.head.sha === result.sha && after.merged) return { state: "merged" };
-    if (error instanceof GitHubRequestError && [401, 403, 404, 422].includes(error.status)) {
+    if (error instanceof GitHubRequestError && !error.retryable && [401, 403, 404, 422].includes(error.status)) {
       return { state: "blocked", reason: `GitHub refused merge (${error.status})` };
     }
     // A conflict may be a new base or check result. Reobserve before deciding

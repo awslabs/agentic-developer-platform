@@ -6,6 +6,12 @@ export function ProviderIcon({ provider, className = 'h-5 w-5 shrink-0' }: {
   className?: string;
 }) {
   switch (provider.toLowerCase()) {
+    case 'gitlab':
+      return <svg viewBox="0 0 24 24" className={className} aria-hidden="true" focusable="false">
+        <path fill="#e24329" d="m12 22-4.4-13h8.8L12 22Z" />
+        <path fill="#fc6d26" d="M12 22 2 14.7 7.6 9 12 22Zm0 0 10-7.3L16.4 9 12 22Z" />
+        <path fill="#fca326" d="M2 14.7.8 11.1 3.5 2l4.1 7L2 14.7Zm20 0 1.2-3.6L20.5 2l-4.1 7 5.6 5.7Z" />
+      </svg>;
     case 'jira':
       return <svg viewBox="0 0 24 24" fill="currentColor" className={`${className} text-blue-600`} aria-hidden="true" focusable="false">
         <path fillRule="evenodd" d="M12 1 23 12 12 23 1 12 12 1Zm0 6-5 5 5 5 5-5-5-5Z" clipRule="evenodd" />

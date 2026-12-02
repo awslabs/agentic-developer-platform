@@ -51,7 +51,7 @@ class LifecycleRecovery(ScopedRecovery):
                 == "prepare-partial-apply"
                 and operation.request.action == "provision"
             ):
-                from .partial_apply_request import registration_values
+                from .partial_apply_recovery_registration import registration_values
 
                 async with (
                     self.context.connect() as connection,
@@ -102,6 +102,12 @@ class LifecycleRecovery(ScopedRecovery):
                     else False
                 )
             if not proposed:
+                if step.step_id == "prepare-partial-apply":
+                    from .recovery_preparation import InterruptedPreparationRecovery
+
+                    self.proposals = InterruptedPreparationRecovery(self.context)
+                    self.observe_claim = self.proposals.observe
+                    return frozenset({self.operation_id})
                 if step.step_id not in PARTIAL_PHASES:
                     raise OperationRefused(
                         "lifecycle provider phase requires fresh recovery observations; reservation retained"

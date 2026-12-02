@@ -38,6 +38,9 @@ class CreateDeploymentRequest(BaseModel):
 
     operation_id: uuid.UUID = Field(default_factory=uuid.uuid4)
     profile_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,62}$")
+    planning: dict[str, Any] | None = None
+    execution_mode: Literal["issue-agent"] | None = None
+    product_run_id: str | None = Field(default=None, min_length=1, max_length=255)
     approval_id: uuid.UUID | None = None
     plan_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     name: str = Field(
@@ -46,9 +49,13 @@ class CreateDeploymentRequest(BaseModel):
     model_name: str = Field(
         ..., min_length=1, max_length=500, description="HuggingFace model name"
     )
-    expected_namespace: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    expected_namespace: str | None = Field(
+        default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,62}$"
+    )
     precision: str = Field(default="fp16", pattern="^(fp16|bf16|fp8|awq|int8)$")
-    serving_framework: str = Field(default="vllm", pattern="^(vllm|sglang)$")
+    serving_framework: str = Field(
+        default="vllm", pattern="^(vllm|sglang|strands-decider)$"
+    )
     replicas: int = Field(default=1, ge=1, le=32)
     gpu_per_replica: int = Field(default=1, ge=1, le=8)
     tensor_parallel_size: int = Field(default=1, ge=1, le=8)
@@ -98,6 +105,9 @@ class CreateBatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation_id: uuid.UUID
     profile_id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,62}$")
+    planning: dict[str, Any] | None = None
+    execution_mode: Literal["issue-agent"] | None = None
+    product_run_id: str | None = Field(default=None, min_length=1, max_length=255)
     approval_id: uuid.UUID | None = None
     plan_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,50}$")

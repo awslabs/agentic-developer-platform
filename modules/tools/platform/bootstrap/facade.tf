@@ -1,6 +1,6 @@
 # Façade release surface (#7513): the IRSA role the façade pods run as, the
 # assertion signing key they use, and the CodeBuild project that publishes the
-# façade image. All three are opt-in through `eks_cluster_name` / `state_bucket`
+# façade image. They are opt-in through `eks_oidc_provider_arn` / `state_bucket`
 # so the gateway-only plan and tests keep their shape.
 
 variable "eks_oidc_provider_arn" {
@@ -23,6 +23,12 @@ variable "state_bucket" {
   }
 }
 
+variable "create_facade_role" {
+  description = "Create the facade role in this bootstrap state. Set false only when the original platform state already owns the exact role; no role import or trust update is performed."
+  type        = bool
+  default     = true
+}
+
 locals {
   facade_enabled      = var.eks_oidc_provider_arn != ""
   facade_build        = var.state_bucket != ""
@@ -30,12 +36,7 @@ locals {
   facade_build_name   = "adp-tools-${var.environment}-facade-build"
   facade_issuer       = local.facade_enabled ? split("oidc-provider/", var.eks_oidc_provider_arn)[1] : ""
   assertion_key_count = (local.facade_enabled || var.interceptor_lambda_arn != "" || var.enable_interceptor || var.credential_target_url != "") ? 1 : 0
-}
-
-resource "aws_iam_role" "facade" {
-  count = local.facade_enabled ? 1 : 0
-  name  = local.facade_role_name
-  assume_role_policy = jsonencode({
+  facade_trust_policy = {
     Version = "2012-10-17"
     Statement = [{
       Effect    = "Allow"
@@ -46,7 +47,14 @@ resource "aws_iam_role" "facade" {
         "${local.facade_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade"
       } }
     }]
-  })
+  }
+  facade_role_id = local.facade_enabled ? (var.create_facade_role ? aws_iam_role.facade[0].id : data.aws_iam_role.facade[0].id) : ""
+}
+
+resource "aws_iam_role" "facade" {
+  count              = local.facade_enabled && var.create_facade_role ? 1 : 0
+  name               = local.facade_role_name
+  assume_role_policy = jsonencode(local.facade_trust_policy)
   lifecycle {
     precondition {
       condition     = var.tools_facade_role_arn == "arn:aws:iam::${var.aws_account_id}:role/${local.facade_role_name}"
@@ -55,19 +63,35 @@ resource "aws_iam_role" "facade" {
   }
 }
 
+data "aws_iam_role" "facade" {
+  count = local.facade_enabled && !var.create_facade_role ? 1 : 0
+  name  = local.facade_role_name
+  lifecycle {
+    postcondition {
+      condition = (
+        self.arn == var.tools_facade_role_arn &&
+        try(jsondecode(self.assume_role_policy), {}) == local.facade_trust_policy
+      )
+      error_message = "The retained facade role must have the exact target-account ARN and cluster/service-account trust. Keep its original state ownership; bootstrap does not repair or replace its trust."
+    }
+  }
+}
+
 resource "aws_iam_role_policy" "facade" {
   count = local.facade_enabled ? 1 : 0
   name  = "adp-tools-facade-runtime"
-  role  = aws_iam_role.facade[0].id
+  role  = local.facade_role_id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat(var.gateway_arn == "" ? [] : [
       { Sid = "InvokeToolsGateway", Effect = "Allow", Action = "bedrock-agentcore:InvokeGateway", Resource = var.gateway_arn },
+      ], [
       # The façade authorises every human tool call through the ADP gateway's
       # internal plane (API Gateway, IAM auth). Without this grant every call is
       # refused before the gateway sees it.
       { Sid = "InvokeGatewayToolsAuthorize", Effect = "Allow", Action = "execute-api:Invoke", Resource = [
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize",
+        "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/outcome",
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-dispatch",
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-list",
         "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/l5-call",
@@ -77,7 +101,7 @@ resource "aws_iam_role_policy" "facade" {
         "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan",
         "dynamodb:ConditionCheckItem", "dynamodb:TransactWriteItems", "dynamodb:TransactGetItems",
       ], Resource = [aws_dynamodb_table.executions.arn, "${aws_dynamodb_table.executions.arn}/index/*"] },
-    ]
+    ])
   })
 }
 
@@ -166,7 +190,7 @@ resource "aws_codebuild_project" "facade_build" {
 
 output "facade_role_arn" {
   description = "IRSA role of the tools façade pods; empty until the façade identity is enabled."
-  value       = local.facade_enabled ? aws_iam_role.facade[0].arn : ""
+  value       = local.facade_enabled ? (var.create_facade_role ? aws_iam_role.facade[0].arn : data.aws_iam_role.facade[0].arn) : ""
 }
 
 output "facade_build_project_name" {

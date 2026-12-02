@@ -11,7 +11,9 @@ import pytest
 from account_factory.modes import OwnershipMode
 from workspace_provisioning import runtime
 from workspace_provisioning.artifacts import (
+    canonical,
     continuation_parameters,
+    digest,
     initial_execution_steps,
 )
 from workspace_provisioning.runtime_config import LifecycleRefused
@@ -150,6 +152,72 @@ def test_historical_recovery_does_not_extend_execution_proposal_expiry(monkeypat
     row["created_at"] -= timedelta(hours=2)
     operation, context, _, _ = setup(monkeypatch, row)
     with pytest.raises(LifecycleRefused, match="expired"):
+        asyncio.run(runtime.validate_phase(operation, context))
+    assert (
+        asyncio.run(runtime.validate_phase(operation, context, require_fresh=False))[3]
+        == row
+    )
+
+
+def test_historical_budget_validation_does_not_enable_execution(monkeypatch):
+    from harness_jobs.execution_rpc import ExecutionGrant
+    from harness_jobs.identity import REQUIRED_PERMISSION, ResolvedPrincipal
+    from harness_jobs.leases import ExecutionLease
+    from harness_jobs.recovery_grant import RecoveryGrant
+    from workspace_provisioning import planning_budget
+
+    row = artifact()
+    amendment = {
+        "source_operation_id": row["source_operation_id"],
+        "source_plan_digest": row["source_payload_digest"],
+        "previous_daily_micros": 3000000,
+        "daily_micros": 5000000,
+        "next_lifecycle_inputs": canonical(
+            {"isolation_mode": "namespace", "budget_max_daily_usd": "5"}
+        ),
+        "next_plan_revision": "c" * 64,
+    }
+    row["artifact_metadata_json"] = canonical(
+        {"next_phase": "apply-infrastructure", "daily_budget_amendment": amendment}
+    )
+    row["artifact_id"] = digest(
+        {k: v for k, v in row.items() if k not in {"artifact_id", "created_at"}}
+    )
+    operation, context, _, _ = setup(monkeypatch, row)
+    now = row["created_at"]
+    lease = ExecutionLease(
+        operation_id="apply-operation",
+        org_id=row["org_id"],
+        workspace_id=row["workspace_id"],
+        holder="worker",
+        fence_token=1,
+        attempt_id="attempt",
+        acquired_at=now,
+        expires_at=now + timedelta(minutes=1),
+        runtime_deadline=now + timedelta(minutes=1),
+        attempts=1,
+    )
+    principal = ResolvedPrincipal(
+        row["org_id"],
+        row["workspace_id"],
+        "worker",
+        frozenset({REQUIRED_PERMISSION, "workspace:recover"}),
+    )
+    operation.grant = ExecutionGrant(principal, lease)
+
+    async def expired_confirmation(*args, require_fresh=True, **kwargs):
+        if require_fresh:
+            raise LifecycleRefused("consumed planning budget confirmation expired")
+        return amendment
+
+    monkeypatch.setattr(planning_budget, "approved_budget", expired_confirmation)
+    with pytest.raises(LifecycleRefused, match="confirmation expired"):
+        asyncio.run(runtime.validate_phase(operation, context))
+    # Historical proposal reads in paid after-step inventory are not recovery.
+    with pytest.raises(LifecycleRefused, match="confirmation expired"):
+        asyncio.run(runtime.validate_phase(operation, context, require_fresh=False))
+    operation.grant = RecoveryGrant(principal, lease)
+    with pytest.raises(LifecycleRefused, match="confirmation expired"):
         asyncio.run(runtime.validate_phase(operation, context))
     assert (
         asyncio.run(runtime.validate_phase(operation, context, require_fresh=False))[3]

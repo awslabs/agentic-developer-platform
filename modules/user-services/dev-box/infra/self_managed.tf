@@ -83,15 +83,17 @@ variable "max_disk_gb" {
   default     = 0
 }
 variable "max_live_boxes" {
-  type    = number
-  default = 2
+  description = "Organization and deployment capacity for live boxes and released boxes with retained resources. This limit does not precreate instances; max_running_boxes controls concurrent running capacity."
+  type        = number
+  default     = 100
 }
 variable "max_running_boxes" {
-  type    = number
-  default = 1
+  description = "Organization and deployment concurrent running-box ceiling. Storage, running-hours and infrastructure budget limits are enforced independently."
+  type        = number
+  default     = 100
 }
 variable "max_storage_gb" {
-  description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * 2 (a retained disk per box)."
+  description = "Organization and deployment storage ceiling in GB; defaults to max_live_boxes * max_disk_gb * (1 + snapshot_retention_count): each live-box slot budgets its own workspace disk plus a full nightly DLM chain (controller/cleanup.py's reaper caps a released box's chain far below this once its source volume is verified deleted, so this is the live-box worst case, not the released one)."
   type        = number
   default     = 0
 }
@@ -109,8 +111,18 @@ variable "budget_usd" {
   }
 }
 variable "max_lease_minutes" {
-  type    = number
-  default = 600
+  description = "Paid runtime window; a hard limit in fixed mode, renewed after capacity checks in inactivity mode."
+  type        = number
+  default     = 600
+}
+variable "lease_mode" {
+  description = "fixed stops at the admitted lease; inactivity renews bounded paid windows until idle shutdown."
+  type        = string
+  default     = "fixed"
+  validation {
+    condition     = contains(["fixed", "inactivity"], var.lease_mode)
+    error_message = "lease_mode must be fixed or inactivity."
+  }
 }
 variable "idle_stop_minutes" {
   description = "Idle shutdown in minutes; 0 disables idle stop."
@@ -191,7 +203,16 @@ locals {
   instance_hour_rates          = { for size in local.fallback_sizes : size => lookup(var.instance_hour_rates_usd, size, var.instance_hour_rate_usd) }
   private_subnets              = [for id in local.launch_subnet_ids : { subnet_id = id, availability_zone = data.aws_subnet.launch[id].availability_zone }]
   max_disk_gb                  = var.max_disk_gb > 0 ? var.max_disk_gb : var.workspace_disk_gb
-  max_storage_gb               = var.max_storage_gb > 0 ? var.max_storage_gb : var.max_live_boxes * local.max_disk_gb * 2
+  # The unbounded-storage ratchet: "a retained disk per box" (the old `* 2`) budgeted nothing for
+  # the nightly DLM chain (main.tf's `snapshot_retention_count`, default 7), which EC2 accrues on
+  # every live box's volume regardless of release -- capacity.py's extra_disk term counts every
+  # snapshot resource, not only released ones. Each live-box slot is now sized for its own disk
+  # plus a full nightly chain; a released box's chain converges far below this once
+  # controller/cleanup.py's reaper (SNAPSHOT_REAP_KEEP, run every controller tick) deletes it down
+  # to its two newest recovery points, so this formula -- not a bigger constant -- is what keeps
+  # the ceiling meaningful. Raising the ceiling alone, without the reaper, would only delay the
+  # same exhaustion: the chain still grows one more snapshot every night, forever.
+  max_storage_gb = var.max_storage_gb > 0 ? var.max_storage_gb : var.max_live_boxes * local.max_disk_gb * (1 + var.snapshot_retention_count)
   policy_spec = {
     org_id                    = var.policy_org_id
     deployment_id             = var.deployment_id
@@ -204,6 +225,7 @@ locals {
     max_running_hours         = var.max_running_hours
     budget_usd                = var.budget_usd
     max_lease_minutes         = var.max_lease_minutes
+    lease_mode                = var.lease_mode
     idle_stop_minutes         = var.idle_stop_minutes > 0 ? var.idle_stop_minutes : null
     instance_hour_rate_usd    = var.instance_hour_rate_usd
     disk_gb_hour_rate_usd     = var.disk_gb_hour_rate_usd
@@ -360,6 +382,7 @@ resource "aws_iam_role_policy" "controller_runtime" {
 resource "aws_ssm_parameter" "stage" {
   for_each = {
     "deployment-id"                = var.deployment_id
+    "lease-mode"                   = var.lease_mode
     "max-deployment-live-boxes"    = tostring(var.max_live_boxes)
     "max-deployment-running-boxes" = tostring(var.max_running_boxes)
     "max-deployment-storage-gb"    = tostring(local.max_storage_gb)
@@ -380,8 +403,11 @@ resource "aws_ssm_parameter" "stage" {
     "workspace-disk-gb"            = tostring(var.workspace_disk_gb)
     "template-revision"            = var.template_revision
     "source-revision"              = var.source_revision
-    "crew-model-id"                = var.crew_model_id != "" ? var.crew_model_id : " "
-    "ssh-grant-role-arn"           = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn
+    # The image bootstrap may publish this before the foundation exists.
+    # deploy-dev-box.sh adopts that verified pin into this exact address before
+    # planning; Terraform owns later model changes and the normal stage tags.
+    "crew-model-id"      = var.crew_model_id != "" ? var.crew_model_id : " "
+    "ssh-grant-role-arn" = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn
     # Crew bootstrap mode (#8055): read by both gateway renderers into
     # BG_DEV_BOX_CREW_BOOTSTRAP and by deploy-dev-box.sh as the default for its next run.
     # The bundle digest and profile revision it consumes are script-owned keys the

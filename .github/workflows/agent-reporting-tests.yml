@@ -8,6 +8,7 @@ on:
       - 'modules/domain-apps/*/ci/**'
       - 'modules/agent-factory/agent/**'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'libs/python/adp-common/src/adp_platform_common/worker_failure.py'
       - 'modules/agent-factory/rules/**'
       - 'modules/agent-factory/skills/codex-bridge/**'
       - 'modules/agent-factory/skills/aidlc-emit-issues/**'
@@ -67,6 +68,7 @@ jobs:
           npm test -- --runInBand --runTestsByPath
           src/codex-developer-reporting.test.ts
           src/reporting-text.test.ts
+          src/superplane-foreground.test.ts
           src/components/checkRunStreamer.test.ts
           src/components/checkRunStreamer.token-rotation.test.ts
           src/github-comments.test.ts
@@ -96,6 +98,7 @@ jobs:
     timeout-minutes: 15
     env:
       AWS_EC2_METADATA_DISABLED: 'true'
+      PYTHONPATH: libs/python/adp-common/src
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -126,6 +129,7 @@ jobs:
           modules/agent-factory/agent-worker-image/tests/test_entrypoint.py
           modules/agent-factory/agent-worker-image/tests/test_retryable_exit_no_ack.py
           modules/agent-factory/agent-worker-image/tests/test_codex_failure.py
+          modules/agent-factory/agent-worker-image/tests/test_gitlab_failure_report.py
           modules/agent-factory/agent-worker-image/tests/test_budget_stop_status.py
       # PMM-07: drives a signed webhook delivery through the real github handler,
       # intent parser, resolvers and envelope builder into the real worker

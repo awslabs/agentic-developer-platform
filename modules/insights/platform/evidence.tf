@@ -62,7 +62,7 @@ resource "aws_s3_bucket_policy" "evidence" {
 }
 
 resource "aws_ecr_repository" "services" {
-  for_each             = toset(["emitter", "distiller"])
+  for_each             = toset(concat(["emitter", "distiller"], var.enable_worker_repository ? ["worker"] : [], var.enable_collector_repository ? ["collector"] : []))
   name                 = "${local.prefix}-${each.key}"
   image_tag_mutability = "IMMUTABLE"
   image_scanning_configuration { scan_on_push = true }
@@ -71,6 +71,7 @@ resource "aws_ecr_repository" "services" {
 output "evidence_bucket" { value = aws_s3_bucket.evidence.id }
 output "emitter_image" { value = var.emitter_image }
 output "distiller_image" { value = var.distiller_image }
+output "worker_image" { value = var.worker_image }
 output "ecr_repositories" { value = { for name, repository in aws_ecr_repository.services : name => repository.repository_url } }
 
 output "release_configuration" {
@@ -78,6 +79,7 @@ output "release_configuration" {
     aws_account_id   = var.aws_account_id
     emitter_image    = var.emitter_image
     distiller_image  = var.distiller_image
+    worker_image     = var.worker_image
     github_api_cidrs = var.github_api_cidrs
   }
 }

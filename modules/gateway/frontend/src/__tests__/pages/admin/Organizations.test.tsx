@@ -22,6 +22,17 @@ vi.mock('@/components/org/ServiceIdentityList', () => ({
   ServiceIdentityList: ({ orgId }: { orgId: string }) => <div data-testid="service-identities" data-org-id={orgId}>Service accounts</div>,
 }));
 
+// Issue #10301: the Dev Box tab's own load/save behaviour is covered by
+// DevBoxPolicyPanel's own component — this file only needs to assert that the tab is
+// gated on canViewBudgets() and passes the org through.
+vi.mock('@/components/devbox/DevBoxPolicyPanel', () => ({
+  DevBoxPolicyPanel: ({ orgId, canManage }: { orgId: string; canManage: boolean }) => (
+    <div data-testid="dev-box-policy-panel" data-org-id={orgId} data-can-manage={canManage}>
+      Dev Box policy
+    </div>
+  ),
+}));
+
 vi.mock('@/services/admin', () => ({
   getOrganizations: vi.fn(),
   createOrganizationCanonical: vi.fn(),
@@ -120,6 +131,8 @@ function permissions(overrides: Record<string, unknown> = {}) {
     canViewOrganizations: () => true,
     canUpdateOrganizations: () => true,
     canCreateOrganizations: () => true,
+    canViewBudgets: () => true,
+    canUpdateBudgets: () => true,
     isPlatformAdmin: () => true,
     ...overrides,
   };
@@ -662,6 +675,30 @@ describe('Organizations admin panel', () => {
 
       expect(screen.queryByRole('button', { name: 'Add Department' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Add Team' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Dev Box tab (#10301)', () => {
+    it('is gated on canViewBudgets, same as the server route', async () => {
+      const user = userEvent.setup();
+      mockPermissions.mockReturnValue(permissions({ canViewBudgets: () => false }));
+      renderPanel();
+      await openSophos(user);
+
+      expect(screen.queryByRole('tab', { name: 'Dev Box' })).not.toBeInTheDocument();
+    });
+
+    it('renders the policy panel for the selected org, write-gated on canUpdateBudgets', async () => {
+      const user = userEvent.setup();
+      mockPermissions.mockReturnValue(permissions({ canUpdateBudgets: () => false }));
+      renderPanel();
+      await openSophos(user);
+
+      await user.click(screen.getByRole('tab', { name: 'Dev Box' }));
+
+      const panel = screen.getByTestId('dev-box-policy-panel');
+      expect(panel).toHaveAttribute('data-org-id', 'sophos');
+      expect(panel).toHaveAttribute('data-can-manage', 'false');
     });
   });
 

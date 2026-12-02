@@ -205,6 +205,7 @@ class CredentialResolver:
         stmt = select(UserCredential).where(
             UserCredential.org_id == org_id,
             UserCredential.service == service,
+            UserCredential.deletion_completed_at.is_(None),
             ~func.lower(UserCredential.id).like("spda1:%"),
         )
 
@@ -222,6 +223,7 @@ class CredentialResolver:
                 UserCredential.user_id.is_(None),
                 UserCredential.team_id.is_(None),
                 UserCredential.domain_app_id.is_(None),
+                UserCredential.product_id.is_(None),
             )
 
         # When multiple rows match, pick most-recently-verified (verified rows

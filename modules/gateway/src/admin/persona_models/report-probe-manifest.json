@@ -6,27 +6,37 @@
     "agent-codex-architect": {
       "openai.gpt-6-astra": "513521e4be5b243a9e97977f7018aa58a07cb91b5622b98b9974475e003075d4",
       "openai.gpt-6-sol": "2cdf1ad41077ecddf3d4c97d5d27240b75e6a1b7c2fea2650f1873f1a2bbec2e",
-      "openai.gpt-6-luna": "ab2f7574d4b157c4cdde187414f598edc24a6202225639749f7eeb1899e2ef0e"
+      "openai.gpt-6-luna": "ab2f7574d4b157c4cdde187414f598edc24a6202225639749f7eeb1899e2ef0e",
+      "openai.gpt-6.1-sol": "155815e90ab6ed88f77d4518651ca5260c33114694b0c588ab35edd056223a07",
+      "openai.gpt-6.1-terra": "931284c8bd29e93a9e2ebd09a0495ec4679749834e32664d1f500efb96b4a2be"
     },
     "agent-codex-product": {
       "openai.gpt-6-astra": "695b30ff513655d1cd5597ba020356dc687657592105cb1b44e0bb8d2f7879bf",
       "openai.gpt-6-sol": "6f0b518bcc1f246717e7dadb54f05182adbbd9b1e35dc932d27601665dbccb3e",
-      "openai.gpt-6-luna": "6e2259f257ad81086fcda547396cda56e443168e63fd13c1ee725880e1744a5c"
+      "openai.gpt-6-luna": "6e2259f257ad81086fcda547396cda56e443168e63fd13c1ee725880e1744a5c",
+      "openai.gpt-6.1-sol": "ef3d697a71d2e0823423c043d6eaa6347e71a169e5db40ef5fb60a298293e7d9",
+      "openai.gpt-6.1-terra": "008fcfc6646f67edac5dd983f8bd08b557d1c10e9ae6c8cb5befb1e43d33c69c"
     },
     "agent-codex-pm": {
-      "openai.gpt-6-astra": "bc8a20e8f4f2cbd9ee7a2b8feb054cb42ae03c2c1f3e993fe78c1e8c5b008ea9",
-      "openai.gpt-6-sol": "6505ad346e92fefce7ca22d5395dfdf5cde2ddae249215973ae672542931b72b",
-      "openai.gpt-6-luna": "74e370c7ced264089af04c81a1f150271c17995729be3bcf23594c9d1afd3aaf"
+      "openai.gpt-6-astra": "0844ee44a861e97db9678878e07eecc0ea5fb30550f35863f28fcf656c403163",
+      "openai.gpt-6-sol": "30cdf228e585ef7bf63aabe0f8d0517a9d9e63c1cbb542a457ba7b84fe049ad4",
+      "openai.gpt-6-luna": "a62df5018dcda72d35e1b4f4a99ac71d86d08f6f43a21d033b37349de3dc72b5",
+      "openai.gpt-6.1-sol": "f1a42d668c2e049eca165a6636a7b0cdee82e671b3d2aae81489bfc4422ecc27",
+      "openai.gpt-6.1-terra": "2c75bedf97d06543c364252bb7f2e854566a191249de61659e49aa662ff3087a"
     },
     "agent-codex-intent-refinement": {
       "openai.gpt-6-astra": "dfc32c8f0231d94d24d85998771d1bcba69d28f9a48f137168166813f8614bee",
       "openai.gpt-6-sol": "37ebc9dbe568be98e491b68d69e0fc8ff134e6f56a17b0047000b9e558d899bf",
-      "openai.gpt-6-luna": "c417f1692639f12aed0d8d69adb671c4a0ccfebd0dbd2db5dde0b89ed570bee6"
+      "openai.gpt-6-luna": "c417f1692639f12aed0d8d69adb671c4a0ccfebd0dbd2db5dde0b89ed570bee6",
+      "openai.gpt-6.1-sol": "606e45487215c97161f9c8e022ed21b9f71800aab37174c59095eb1495c9e9f8",
+      "openai.gpt-6.1-terra": "c79b73693c2a30c1cb6587b45b3682d3682c6b6c03e80ae02acdda30eaf3cc29"
     },
     "agent-codex-operations": {
-      "openai.gpt-6-astra": "54c7b365eba3a648147686054b2dba9a0774cf7f1d8bbc09cd077c7c0ca681ae",
-      "openai.gpt-6-sol": "f49c6fb4cbf45a01db4a7105bb211f439aa312ef44c968f73784dab841b8fa9d",
-      "openai.gpt-6-luna": "98889c920ff347b42442f0bff36e92053c3e2c40c4fbe11c1b195219e7493fb6"
+      "openai.gpt-6-astra": "c91e6062142b0f1e69ab5e84da69640df598b8c153b3147e8a5b36434b45a03b",
+      "openai.gpt-6-sol": "94fcd26dd4b01a58a0f9fc2f4f529e980ccb04624ac9c7197c522a8c5181fd40",
+      "openai.gpt-6-luna": "b7d6118105cb920dfd017784b1c3426f30b9fe11d23d8385abf76265eac2fbc5",
+      "openai.gpt-6.1-sol": "b944dfaad774e2de0893a52ae8b633ab14cd7d2244078056098af0a154391c22",
+      "openai.gpt-6.1-terra": "d1789852296fa7afed88a9d2199697674be57fd113128d690377df59be591b44"
     }
   }
 }

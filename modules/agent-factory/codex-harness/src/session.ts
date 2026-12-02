@@ -8,9 +8,10 @@ import { join } from "node:path";
 import { planVerifiedRun, type InvocationSource, type VerifiedRunPolicy, type RepositoryBinding } from "./admission.js";
 import { verifySnapshot, type snapshotPersona, type Capability } from "./persona.js";
 import { startTextResponsesProxy, type TextResponsesHost } from "./responses-proxy.js";
-import { runSdkTurn, type Progress } from "./turn.js";
+import { runSdkTurn, SdkTurnFailed, type Progress } from "./turn.js";
 import { startToolServer, type HostTool, type ToolHost } from "./tool-server.js";
 import { ToolReceipts } from "./tool-receipts.js";
+import { sessionToolTimeoutMs } from "./task-timeouts.js";
 
 export interface SessionHost {
   /** Check the live grant/generation before dispatch and before returning output.
@@ -47,6 +48,8 @@ export interface AdmittedSession {
   maxResponseBytes?: number;
   /** Host transport ceiling; Task IPC retains its 63 KiB payload default. */
   maxRequestBytes?: number;
+  /** Frozen v4 host transport, never inferred from task text. */
+  modelInputTransport?: { version: 1; max_request_bytes: 1048576; chunk_bytes: 32768 };
   signal: AbortSignal;
 }
 
@@ -64,9 +67,12 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
   const { runId, prompt, maxOutputTokens, maxResponseBytes, signal: callerSignal } = input;
   // Only Task API uses the bounded IPC frame. Direct HTTP hosts need no
   // additional prompt/history byte ceiling in front of the model provider.
-  const maxRequestBytes = input.maxRequestBytes ?? (input.source.kind === "task-api" ? 63 * 1024 : undefined);
+  const transport = input.modelInputTransport;
+  if (transport && (input.source.kind !== "task-api" || transport.version !== 1 || transport.max_request_bytes !== 1048576 || transport.chunk_bytes !== 32768)) throw new Error("Invalid host input transport");
+  const hostCeiling = transport?.max_request_bytes ?? 63 * 1024;
+  const maxRequestBytes = input.maxRequestBytes ?? (input.source.kind === "task-api" ? hostCeiling : undefined);
   if (maxRequestBytes !== undefined && (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes < 1024
-    || (input.source.kind === "task-api" && maxRequestBytes > 63 * 1024))) throw new Error("Invalid host request bound");
+    || (input.source.kind === "task-api" && maxRequestBytes > hostCeiling))) throw new Error("Invalid host request bound");
   const snapshot = verifySnapshot(input.snapshot);
   const policy = structuredClone(input.policy);
   const source = structuredClone(input.source);
@@ -84,7 +90,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       || JSON.parse(snapshot.definition).completionPolicy !== "report" || !repository)))
     throw new Error("Invalid host planning capabilities");
   const plan = planVerifiedRun(snapshot, policy, source, repository,
-    [...(broker?.repositoryCapabilities ?? []), ...planningCapabilities], Date.now());
+    [...(broker?.repositoryCapabilities ?? []), ...planningCapabilities], Date.now(), transport !== undefined);
   if ((plan.persona.completionPolicy !== "report" && (!broker || !verifyCompletion))
     || plan.capabilities.some(value => value !== "artifacts.publish" && !planningCapabilities.includes(value as "story.create" | "agents.delegate") && !broker?.definitions.some(tool => tool.capability === value))) {
     throw new Error("Session requires the executable capability broker");
@@ -113,6 +119,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
   const receipts = broker ? new ToolReceipts(broker.definitions, broker.maxCalls, Math.min(maxResponseBytes ?? 32768, 32768)) : undefined;
   callerSignal.throwIfAborted();
   const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(plan.limits.maxDurationMs)]);
+  const toolTimeoutMs = sessionToolTimeoutMs(source.kind, plan.limits.maxDurationMs);
   await host.assertCurrent(signal);
   signal.throwIfAborted();
   const root = await mkdtemp(join(tmpdir(), "adp-codex-session-"));
@@ -129,8 +136,8 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       execute: (name, args, active) => receipts.execute({ assertCurrent: signal => host.assertCurrent(signal),
         execute: (...args) => broker.execute(...args) }, name, args, active),
     }, { capabilities: plan.capabilities, maxCalls: broker.maxCalls, maxRequestBytes: 63 * 1024,
-      maxResultBytes: maxResponseBytes ?? 65536, timeoutMs: Math.min(plan.limits.maxDurationMs, 120000), signal,
-      maxClientContinuations: host.takeSteering && source.kind !== "task-api" ? null : host.takeSteering ? plan.limits.maxTurns - 1 : 2 });
+      maxResultBytes: maxResponseBytes ?? 65536, timeoutMs: toolTimeoutMs, signal,
+      maxClientContinuations: host.takeSteering && source.kind !== "task-api" ? null : host.takeSteering ? plan.limits.maxTurns - 1 : source.kind === "task-api" ? 4 : 2 });
     // Task API retains explicit task-grant budgets. Direct persona runs do not
     // inherit the legacy hard-coded model/tool call ceilings.
     const maxOperations = source.kind === "task-api" ? plan.limits.maxTurns : undefined;
@@ -149,6 +156,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       maxOutputTokens: maxOutputTokens,
       // Reserve wrapper space within the existing 64 KiB Task IPC contract.
       maxRequestBytes, maxResponseBytes: maxResponseBytes,
+      ...(transport ? { modelInputTransportVersion: 1 as const } : {}),
       maxOperations, timeoutMs: source.kind === "task-api" ? Math.min(plan.limits.maxDurationMs, 120000) : plan.limits.maxDurationMs,
     });
     // Shared ADP personas already contain the maintained workflow and tool
@@ -164,11 +172,15 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
       config: { ...plan.sdkConfig, developer_instructions: instructions,
         ...(plan.persona.sharedRules ? { model_instructions_file: baseInstructions } : {}),
         ...(tools && broker ? { mcp_servers: { adp: { url: tools.url, bearer_token_env_var: "ADP_TOOL_SESSION_TOKEN",
-          required: true, enabled_tools: broker.definitions.map(tool => tool.name), startup_timeout_sec: 10,
+          required: true, enabled_tools: broker.definitions.map(tool => tool.name),
+          // Initialization and tools/list each recheck live gateway authority.
+          // The SDK's short startup default can expire before an allowed read
+          // returns. Startup retains its own bounded authority-read allowance.
+          startup_timeout_sec: Math.min(120, Math.ceil(plan.limits.maxDurationMs / 1000)),
           // Gateway admission and per-effect checks own approval for these exact
           // host tools. Do not falsely mark write tools as read-only to run headlessly.
           tools: Object.fromEntries(broker.definitions.map(tool => [tool.name, { approval_mode: "approve" }])),
-          tool_timeout_sec: Math.min(120, Math.ceil(plan.limits.maxDurationMs / 1000)) } } } : {}) },
+          tool_timeout_sec: Math.ceil(toolTimeoutMs / 1000) } } } : {}) },
       baseUrl: proxy.baseUrl, apiKey: proxy.token,
       // An allowlist, not a copy of process.env. In particular inherited
       // BG_CONFIG_DIR, tokens, AWS roles, CODEX_HOME and HOME do not propagate.
@@ -191,12 +203,30 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
     let nextPrompt = prompt;
     let previousUsage: Awaited<ReturnType<typeof runSdkTurn>>["usage"] | undefined;
     let repairs = 0;
+    let tokenLimitRecoveries = 0;
     for (let continuation = 0; ; continuation++) {
       await host.assertCurrent(signal);
       signal.throwIfAborted();
       if (maxOperations !== undefined && modelOperations >= maxOperations) throw new Error("Persona completion exhausted model budget");
       if (continuation > 0) tools?.advanceClient();
-      const evidence = await runSdkTurn(thread, nextPrompt, { ...turnContext, previousUsage }, event => host.progress(event));
+      let evidence: Awaited<ReturnType<typeof runSdkTurn>>;
+      try {
+        evidence = await runSdkTurn(thread, nextPrompt, { ...turnContext, previousUsage }, event => host.progress(event));
+      } catch (error) {
+        // A confirmed, metered token-limit response contains no executable
+        // output. Continue this same thread/workspace with a smaller new edit;
+        // unknown operations, cancellation and other failures never retry.
+        if (!(error instanceof SdkTurnFailed) || source.kind !== "task-api" || signal.aborted || tools?.failure || proxy.failure
+          || !proxy.takeTokenLimit() || tokenLimitRecoveries++ >= 2) throw error;
+        nextPrompt = "The previous model response reached its output-token limit. Its partial output and tool calls were discarded; "
+          + "none of those partial calls executed. Continue the same task and existing workspace. Split code changes into smaller tool calls "
+          + "of at most 6000 characters each. If the admitted repository.write schema offers old_text, use it for exact fragment replacements "
+          + "instead of rewriting large files. Use separate short calls to validate changes. Keep all original requirements and limits.";
+        continue;
+      }
+      // An SDK report cannot settle an uncertain host operation, even when the
+      // SDK returns normally after an MCP transport refusal.
+      if (tools?.failure) throw tools.failure;
       previousUsage = evidence.usage;
       if (host.takeSteering) {
         await host.assertCurrent(signal);
@@ -222,7 +252,18 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
         + "Keep the original report schema and cite the confirmed tool artifacts.";
     }
   } catch (error) {
-    throw proxy?.failure ?? error;
+    if (!tools?.failure && !proxy?.failure && error instanceof Error
+      && error.message.startsWith("Codex Exec exited with ")
+      && error.message.includes("required MCP servers failed to initialize: adp:")) {
+      // SDK stderr begins with incidental warnings and can contain private
+      // content. Surface a fixed diagnosis instead of truncating that prefix.
+      throw new Error(error.message.includes("timed out")
+        ? "ADP tool startup timed out while checking live authority; SDK session did not start"
+        : "Required ADP tool server failed to initialize; SDK session did not start");
+    }
+    // A refused MCP result may cause a later SDK history-validation failure.
+    // Preserve the original tool uncertainty instead of blaming model input.
+    throw tools?.failure ?? proxy?.failure ?? error;
   } finally {
     try { await proxy?.close(); }
     finally {

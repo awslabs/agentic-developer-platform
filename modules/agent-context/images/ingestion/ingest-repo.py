@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -239,7 +240,7 @@ def _sanitize_git_output(text: str) -> str:
     return text
 
 
-def git_clone(repo_url: str, dest: str) -> bool:
+def git_clone(repo_url: str, dest: str, *, revision: str | None = None) -> bool:
     """Clone a repo using GIT_ASKPASS for auth. Returns True on success."""
     Path(dest).parent.mkdir(parents=True, exist_ok=True)
 
@@ -249,6 +250,8 @@ def git_clone(repo_url: str, dest: str) -> bool:
     env["GIT_TERMINAL_PROMPT"] = "0"
 
     try:
+        if revision is not None and not re.fullmatch(r"[a-fA-F0-9]{40}", revision):
+            return False
         subprocess.run(
             ["git", "clone", "--depth=1", repo_url, dest],
             check=True,
@@ -256,6 +259,15 @@ def git_clone(repo_url: str, dest: str) -> bool:
             timeout=300,
             env=env,
         )
+        if revision is not None:
+            subprocess.run(
+                ["git", "-C", dest, "fetch", "--depth=1", "origin", revision],
+                check=True, capture_output=True, timeout=300, env=env,
+            )
+            subprocess.run(
+                ["git", "-C", dest, "checkout", "--detach", "FETCH_HEAD"],
+                check=True, capture_output=True, timeout=60, env=env,
+            )
         log.info("Cloned %s -> %s", repo_url, dest)
         return True
     except subprocess.CalledProcessError as e:
@@ -539,7 +551,7 @@ def _code_index_to_markdown(code_index: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def deepwiki_generate(org_repo: str) -> str | None:
+def deepwiki_generate(org_repo: str, *, budget_seconds: float = 900) -> str | None:
     """Call DeepWiki streaming API to generate a wiki for a repo.
 
     Uses /chat/completions/stream — the correct DeepWiki endpoint.
@@ -563,7 +575,9 @@ def deepwiki_generate(org_repo: str) -> str | None:
                         "content": (
                             "Generate a comprehensive architecture wiki. "
                             "Cover: overview, architecture, key components, "
-                            "code organization, patterns, dependencies."
+                            "code organization, patterns, dependencies. "
+                            "Cite each section with relative source paths and exact line "
+                            "spans, for example [source](src/app.py#L1-L4). "
                         ),
                     }
                 ],
@@ -573,7 +587,7 @@ def deepwiki_generate(org_repo: str) -> str | None:
                 "type": "github",
             },
             allow_redirects=False,  # Never forward the installation credential on redirect.
-            timeout=900,  # Wiki generation can take 5-15 minutes
+            timeout=max(1, min(900, budget_seconds)),
             stream=False,  # Get full response (not SSE chunks)
         )
         if resp.status_code < 300:
@@ -1437,7 +1451,9 @@ def _run_embed_vectors(
     """
     from code_embedder import LiteLLMEmbeddingClient, embed_code_repo
 
-    embedding_client = LiteLLMEmbeddingClient(base_url=LLM_EMBED_BASE_URL, model=EMBED_MODEL)
+    embedding_client = LiteLLMEmbeddingClient(
+        base_url=LLM_EMBED_BASE_URL, model=EMBED_MODEL, timeout=REQUEST_TIMEOUT
+    )
     return embed_code_repo(
         clone_path,
         org_repo,
@@ -1679,7 +1695,9 @@ def ingest_repo(
         )
 
 
-def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScope) -> dict[str, Any]:
+def _ingest_registered_repo(
+    org_repo: str, clone_path: str, scope: IngestionScope
+) -> dict[str, Any]:
     """Personal/Product registrations use isolated embeddings and registry stage keys.
 
     No global repository ACL/catalog row, graph, Zoekt shard, or SBOM is created.
@@ -1691,34 +1709,112 @@ def _ingest_registered_repo(org_repo: str, clone_path: str, scope: IngestionScop
     asset_storage_prefix(scope, S3_CONTENT_PREFIX, asset_id)  # Validate provenance before I/O.
     validate_ingestion_attempt(os.environ.get("INGESTION_ATTEMPT_ID"))
     conn = stage_db.get_connection()
-    result: dict[str, Any] = {"repo": org_repo, "registry_asset_id": asset_id, "product_id": scope.product_id}
+    result: dict[str, Any] = {
+        "repo": org_repo,
+        "registry_asset_id": asset_id,
+        "product_id": scope.product_id,
+    }
     stages: dict[str, str] = {}
+    plan = (
+        json.loads(os.environ["PRODUCT_CONTEXT_PLAN_JSON"])
+        if scope.is_product and os.environ.get("PRODUCT_CONTEXT_PLAN_JSON")
+        else None
+    )
     try:
         tracker = StageTracker(conn, asset_id, repo_id=None, commit_sha=None)
         with tracker.stage("clone") as ctx:
-            if not git_clone(f"https://github.com/{org_repo}", clone_path):
+            import job_client
+
+            gitlab = job_client.enabled() and job_client.job().get("source_provider") == "gitlab"
+            pinned = job_client.job().get("source_revision") if scope.is_product and job_client.enabled() else None
+            if pinned and (not isinstance(pinned, str) or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", pinned)):
+                raise ValueError("Invalid admitted source revision")
+            if pinned and plan and pinned != plan["source_revision"]:
+                raise ValueError("Source pin differs from Product Context admission")
+            selected_revision = plan["source_revision"] if plan else pinned
+            if gitlab:
+                from gitlab_snapshot import fetch_snapshot
+
+                snapshot_revision = fetch_snapshot(clone_path)
+                cloned = True
+            else:
+                cloned = git_clone(
+                    f"https://github.com/{org_repo}",
+                    clone_path,
+                    **({"revision": selected_revision} if selected_revision else {}),
+                )
+            if not cloned:
                 ctx.fail("Repository clone failed")
                 stages["clone"] = "failed"
             else:
-                ctx.set_artifact(clone_path)
-                verified = ctx.verify(lambda: os.path.exists(os.path.join(clone_path, ".git")))
-                stages["clone"] = "verified" if verified else "failed"
-        if stages["clone"] == "verified":
-            result["source_commit_sha"] = _get_commit_sha(clone_path)
-            with tracker.stage("embed_vectors") as ctx:
-                embedded = _run_embed_vectors(clone_path, org_repo, scope, registry_asset_id=asset_id)
-                result["embed_vectors"] = embedded.get("status", "failed")
-                if embedded.get("status") == "complete":
-                    ctx.set_artifact(f"s3vectors://{embedded['index']}/{asset_id}")
-                    ctx.set_metrics({"vectors": embedded.get("vectors", 0)})
-                    ctx.verify(lambda: embedded.get("vectors", 0) > 0)
-                    stages["embed_vectors"] = "verified"
+                result["source_commit_sha"] = (
+                    snapshot_revision if gitlab else _get_commit_sha(clone_path)
+                )
+                if selected_revision and result["source_commit_sha"] != selected_revision:
+                    ctx.fail("Source changed since Product Context admission")
+                    stages["clone"] = "failed"
                 else:
-                    ctx.fail(embedded.get("error") or f"Embedding unavailable: {embedded.get('status')}")
-                    stages["embed_vectors"] = "failed"
+                    ctx.set_artifact(clone_path)
+                    verified = ctx.verify(
+                        lambda: bool(snapshot_revision)
+                        if gitlab
+                        else os.path.exists(os.path.join(clone_path, ".git"))
+                    )
+                    stages["clone"] = "verified" if verified else "failed"
+        if (
+            selected_revision
+            and result.get("source_commit_sha")
+            and result["source_commit_sha"] != selected_revision
+        ):
+            raise ValueError("Source changed since Product Context admission")
+        if stages["clone"] == "verified":
+            if not plan or plan["configuration"]["capabilities"]["search"]:
+                with tracker.stage("embed_vectors") as ctx:
+                    embedded = _run_embed_vectors(
+                        clone_path, org_repo, scope, registry_asset_id=asset_id
+                    )
+                    result["embed_vectors"] = embedded.get("status", "failed")
+                    if embedded.get("status") == "complete":
+                        ctx.set_artifact(f"s3vectors://{embedded['index']}/{asset_id}")
+                        ctx.set_metrics({"vectors": embedded.get("vectors", 0),
+                                         "files": embedded.get("files", 0),
+                                         "coverage": embedded.get("coverage", {})})
+                        ctx.verify(lambda: embedded.get("vectors", 0) > 0)
+                        stages["embed_vectors"] = "verified"
+                    else:
+                        ctx.fail(
+                            embedded.get("error")
+                            or f"Embedding unavailable: {embedded.get('status')}"
+                        )
+                        stages["embed_vectors"] = "failed"
+            if plan:
+                from capability_plan import run_selected
+                from functools import partial
+                from guide_adapters import generate_snapshot_guide, publish_guide
+                from product_structure_producer import produce_structure
+
+                run_selected(
+                    clone_path,
+                    plan,
+                    tracker,
+                    producers={
+                        "structure": produce_structure,
+                        "documentation": partial(
+                            publish_guide,
+                            source_revision=plan["source_revision"],
+                            binding_generation=plan["binding_generation"],
+                            generate=partial(
+                                generate_snapshot_guide, base_url=LLM_BASE_URL, model=LLM_MODEL
+                            ),
+                            bucket=S3_BUCKET_NAME,
+                        ),
+                    },
+                )
         tracker.finalize()
         result["run_id"] = tracker.run_id
-        result["worker_result"] = summarize({row.stage: row.status for row in tracker.results}, run_id=tracker.run_id)
+        result["worker_result"] = summarize(
+            {row.stage: row.status for row in tracker.results}, run_id=tracker.run_id
+        )
         return result
     finally:
         conn.close()

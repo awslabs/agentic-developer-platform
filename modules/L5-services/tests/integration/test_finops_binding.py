@@ -32,7 +32,7 @@ configuration_scenario = _configuration_scenario
 async def adopted_scenario(configuration_scenario, app, monkeypatch):
     scenario = configuration_scenario
     actor = scenario["actors"][0]
-    product = await scenario["prepare"](actor, "finops-adoption", "internal", ["finops"])
+    product = await scenario["prepare"](actor, "finops-adoption", "internal", ["finops", "devops"])
     client = scenario["client"]
     path = product["path"].replace("/security/", "/finops/").removesuffix("/configuration")
     scenario["typed_connections"].update(enabled=True, provider="aws", project_id=product["project_id"])

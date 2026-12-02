@@ -163,6 +163,9 @@ class Permission(StrEnum):
     PROVISION = "workspace:provision"
     """Create or destroy capacity, and obtain cluster credentials."""
 
+    RECOVER = "workspace:recover"
+    """Observe and settle cancelled expired operations; grants no execution."""
+
     RENEW_CREDENTIAL = "workspace:renew_credential"
     """Register, rotate or delete a provider credential binding."""
 
@@ -178,6 +181,7 @@ class Permission(StrEnum):
 _IMPLIED: Mapping[Permission, frozenset[Permission]] = {
     Permission.SPEND: frozenset({Permission.READ}),
     Permission.PROVISION: frozenset({Permission.READ}),
+    Permission.RECOVER: frozenset({Permission.READ}),
     Permission.RENEW_CREDENTIAL: frozenset({Permission.READ}),
     Permission.ADMINISTER: frozenset(
         {
@@ -185,6 +189,7 @@ _IMPLIED: Mapping[Permission, frozenset[Permission]] = {
             Permission.SPEND,
             Permission.PROVISION,
             Permission.RENEW_CREDENTIAL,
+            Permission.RECOVER,
         }
     ),
 }
@@ -251,6 +256,10 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
     # workspace yet. Their required permissions are inventoried, but U14 must
     # implement an org-scoped grant path; the workspace composer refuses them.
     ("POST", "/superplane/v1/workspaces"): Permission.PROVISION,
+    (
+        "POST",
+        "/superplane/v1/workspaces/register-existing-cluster",
+    ): Permission.ADMINISTER,
     ("GET", "/superplane/v1/workspaces"): Permission.READ,
     ("GET", f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}"): Permission.READ,
     # Cluster credentials. R6 acc. 1's regression target: this succeeds today for
@@ -268,7 +277,20 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
         "GET",
         f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/nodes",
     ): Permission.READ,
+    # Match the mounted domain inventory: observing is READ; execution spends.
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/execution",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/execution",
+    ): Permission.SPEND,
     # Deployments spend money.
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/result",
+    ): Permission.READ,
     (
         "GET",
         f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments",
@@ -288,6 +310,56 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
     (
         "POST",
         f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/teardown-preview",
+    ): Permission.SPEND,
+    # Capacity requests use the same workspace READ/SPEND grants as deployments.
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests",
+    ): Permission.SPEND,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/preview",
+    ): Permission.SPEND,
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}/allocations",
+    ): Permission.SPEND,
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}/workload",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}/workload-receipt",
+    ): Permission.SPEND,
+    # Batch paths use the same explicit READ/SPEND decisions as the domain API.
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/{{deployment}}/result",
+    ): Permission.READ,
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs",
+    ): Permission.SPEND,
+    (
+        "DELETE",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/{{deployment}}",
+    ): Permission.SPEND,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/preview",
+    ): Permission.SPEND,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/{{deployment}}/teardown-preview",
     ): Permission.SPEND,
     # Quota. Reading a limit is READ; raising one is the authority to spend more.
     (

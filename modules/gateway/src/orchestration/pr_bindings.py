@@ -136,6 +136,7 @@ from .models import (
     OrchestrationNode,
     OrchestrationPullRequestBinding,
 )
+from .repository_connection import artifact_fields, artifact_scope, connection_matches
 from .state import ActorKind, NodeState
 
 logger = get_logger(__name__)
@@ -219,6 +220,8 @@ class PullRequestIdentity:
     repo: str
     pr_number: int
     head_sha: str
+    provider: str = "github"
+    provider_instance: str = "https://github.com"
 
 
 @dataclass(frozen=True)
@@ -236,9 +239,11 @@ class RegistrationTarget:
     run_id: str | None
     repo: str
     issue: int
-    installation_id: int
+    installation_id: int | None
     accepted_scope: str | None = None
     provider_repository_id: int | None = None
+    provider: str = "github"
+    provider_instance: str = "https://github.com"
 
 
 @dataclass(frozen=True)
@@ -280,6 +285,8 @@ class MergeEvidence:
     draft: bool = False
     mergeable: str | None = None
     merge_state: str | None = None
+    provider: str = "github"
+    provider_instance: str = "https://github.com"
 
 
 def binding_snapshot(binding: OrchestrationPullRequestBinding) -> dict:
@@ -306,7 +313,7 @@ def binding_snapshot(binding: OrchestrationPullRequestBinding) -> dict:
         "superseded_reason",
         "accepted_scope",
     )
-    return {name: getattr(binding, name) for name in names}
+    return {**{name: getattr(binding, name) for name in names}, **artifact_fields(binding)}
 
 
 def binding_scope_matches(binding: OrchestrationPullRequestBinding, node: OrchestrationNode) -> bool:
@@ -389,9 +396,26 @@ async def continuation_binding_hold(
         or (contract.node.repository_connection.model_dump(mode="json") if contract.node.repository_connection else None)
         != node.repository_connection
         or node.provider_repository_id != current.provider_repository_id
-        or (requires_connection and (node.repository_connection or {}).get("installation_id") != current.installation_id)
+        or (requires_connection and not connection_matches(node.repository_connection, current))
     ):
         return "bound_pr_or_scope_changed"
+    if artifact_scope(current)[0] == "gitlab":
+        from .gitlab_repository import resolve_registration
+        from .repository_connection import connection_for
+
+        try:
+            registration = await resolve_registration(
+                session,
+                tenant_id=node.org_id,
+                connection=connection_for(node.repository_connection),
+                product_id=contract.product_id,
+                project_id=contract.project_id,
+            )
+            if registration.repo != current.repo:
+                return "repository_connection_unavailable"
+        except (RepositoryBindingError, ValueError):
+            return "repository_connection_unavailable"
+        return None
     owner, state = await resolve_installation_owner(current.installation_id, db=session)
     if state is not OwnerState.RESOLVED or owner is None or owner.tenant_id != node.org_id:
         return "repository_connection_unavailable"
@@ -581,12 +605,13 @@ async def resolve_registration_target(
                 or assignment.get("provider_repository_id") != node.provider_repository_id
                 or dispatch.get("provider_repository_id") != node.provider_repository_id
                 or str(node.issue_ref).lstrip("#") != str(dispatch.get("issue"))
-                or not assignment.get("installation_id")
+                or (artifact_scope(assignment)[0] == "github" and not assignment.get("installation_id"))
+                or artifact_scope(assignment) != artifact_scope(dispatch)
                 or assignment.get("installation_id") != dispatch.get("installation_id")
-                or (requires_connection and assignment.get("installation_id") != (node.repository_connection or {}).get("installation_id"))
+                or (requires_connection and not connection_matches(node.repository_connection, assignment))
             ):
                 raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The accepted story repository assignment changed.")
-            installation_id = assignment["installation_id"]
+            installation_id = assignment.get("installation_id")
         else:
             installation_id = await resolve_installation_id(session, org_id=node.org_id)
         return RegistrationTarget(
@@ -600,9 +625,10 @@ async def resolve_registration_target(
             # Zero when the tenant's installation is absent or ambiguous. Never
             # treated as usable: reconciliation cannot call the provider without it,
             # so such a story holds with a stated reason instead of passing.
-            installation_id=int(installation_id or 0),
+            installation_id=None if artifact_scope(dispatch)[0] == "gitlab" else int(installation_id or 0),
             accepted_scope=await _accepted_scope(session, node, decision),
             provider_repository_id=dispatch.get("provider_repository_id"),
+            **artifact_fields(dispatch),
         )
 
     raise BindingError(
@@ -763,6 +789,8 @@ async def register_binding(
     # The PR must live in the repository this story was dispatched into. Without
     # this, a caller holding a valid run reference could bind a PR from an unrelated
     # repository — the run resolves its story correctly and the PR is still wrong.
+    if artifact_scope(target) != artifact_scope(pr):
+        raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The change belongs to another provider or instance.")
     if target.repo and pr.repo and pr.repo.lower() != target.repo.lower():
         raise BindingError(
             BindingRefusal.REPOSITORY_MISMATCH,
@@ -792,7 +820,7 @@ async def register_binding(
     requires_connection = await requires_verified_repository_connection(session, node)
     if (node.repository_identity or requires_connection) and (
         node.provider_repository_id != pr.provider_repository_id
-        or (requires_connection and (node.repository_connection or {}).get("installation_id") != target.installation_id)
+        or (requires_connection and not connection_matches(node.repository_connection, target))
         or str(node.issue_ref).lstrip("#") != str(target.issue)
     ):
         raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The PR does not match the accepted story repository assignment.")
@@ -807,6 +835,8 @@ async def register_binding(
             select(OrchestrationPullRequestBinding)
             .where(
                 OrchestrationPullRequestBinding.org_id == target.org_id,
+                OrchestrationPullRequestBinding.provider == pr.provider,
+                OrchestrationPullRequestBinding.provider_instance == pr.provider_instance,
                 OrchestrationPullRequestBinding.provider_repository_id == pr.provider_repository_id,
                 OrchestrationPullRequestBinding.provider_pr_node_id == pr.provider_pr_node_id,
             )
@@ -917,6 +947,8 @@ async def register_binding(
         node_id=target.node_id,
         attempt=target.attempt,
         run_id=target.run_id,
+        provider=pr.provider,
+        provider_instance=pr.provider_instance,
         provider_repository_id=pr.provider_repository_id,
         provider_pr_node_id=pr.provider_pr_node_id,
         repo=pr.repo,
@@ -993,6 +1025,7 @@ async def carry_forward_binding(
         or target.attempt != node.attempts
         or binding.flow_id != node.flow_id
         or binding.installation_id != target.installation_id
+        or artifact_scope(binding) != artifact_scope(target)
         or binding.repo.lower() != target.repo.lower()
         or binding.provider_repository_id != pr.provider_repository_id
         or binding.provider_pr_node_id != pr.provider_pr_node_id
@@ -1017,7 +1050,7 @@ async def recover_binding(
     org_id: str,
     node_id: str,
     pr: PullRequestIdentity,
-    installation_id: int,
+    installation_id: int | None,
     actor_id: str,
     reason: str,
     replaces_reason: str | None = None,
@@ -1080,7 +1113,7 @@ async def recover_binding(
     requires_connection = await requires_verified_repository_connection(session, node)
     if (node.repository_identity or requires_connection) and (
         dispatch.get("provider_repository_id") != node.provider_repository_id
-        or (requires_connection and dispatch.get("installation_id") != (node.repository_connection or {}).get("installation_id"))
+        or (requires_connection and not connection_matches(node.repository_connection, dispatch))
         or installation_id != dispatch.get("installation_id")
     ):
         raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "Recovery requires the original story installation and repository.")
@@ -1097,6 +1130,7 @@ async def recover_binding(
         installation_id=installation_id,
         accepted_scope=json.dumps(scope, sort_keys=True),
         provider_repository_id=dispatch.get("provider_repository_id"),
+        **artifact_fields(dispatch),
     )
     binding, _ = await register_binding(
         session,
@@ -1158,7 +1192,11 @@ def evidence_for_binding(
         return None, BindingRefusal.NOT_MERGED
     if not evidence.merged:
         return None, BindingRefusal.NOT_MERGED
-    if evidence.provider_repository_id != binding.provider_repository_id or evidence.provider_pr_node_id != binding.provider_pr_node_id:
+    if (
+        artifact_scope(evidence) != artifact_scope(binding)
+        or evidence.provider_repository_id != binding.provider_repository_id
+        or evidence.provider_pr_node_id != binding.provider_pr_node_id
+    ):
         return None, BindingRefusal.REPOSITORY_MISMATCH
     if not evidence.head_sha or evidence.head_sha != binding.head_sha:
         return None, BindingRefusal.HEAD_MOVED
@@ -1168,7 +1206,10 @@ def evidence_for_binding(
         return None, BindingRefusal.CHECKS_NOT_GREEN
     if not evidence.review_approved:
         return None, BindingRefusal.NO_INDEPENDENT_REVIEW
-    return evidence.url or f"https://github.com/{binding.repo}/pull/{binding.pr_number}", None
+    fallback = (
+        f"{artifact_scope(binding)[1]}/{binding.repo}/{'-/merge_requests' if artifact_scope(binding)[0] == 'gitlab' else 'pull'}/{binding.pr_number}"
+    )
+    return evidence.url or fallback, None
 
 
 def hold_explanation(refusal: BindingRefusal) -> str:
@@ -1218,7 +1259,12 @@ def binding_summary(binding: OrchestrationPullRequestBinding) -> dict[str, objec
     return {
         "repo": binding.repo,
         "pr_number": binding.pr_number,
-        "url": f"https://github.com/{binding.repo}/pull/{binding.pr_number}",
+        "url": (
+            f"{binding.provider_instance}/{binding.repo}/-/merge_requests/{binding.pr_number}"
+            if artifact_scope(binding)[0] == "gitlab"
+            else f"https://github.com/{binding.repo}/pull/{binding.pr_number}"
+        ),
+        **artifact_fields(binding),
         "head_sha": binding.head_sha,
         "role": binding.role,
         "state": binding.state,

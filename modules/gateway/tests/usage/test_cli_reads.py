@@ -85,6 +85,23 @@ async def test_legacy_zero_is_unknown(db_session, org_user_context):
     assert reads.aggregate(result, "summary")["items"][0]["cost"]["amount"] is None
 
 
+async def test_managed_usage_preserves_captured_root_without_relabelling_unknown_rows(db_session, org_user_context, monkeypatch):
+    monkeypatch.setattr(AccessControl, "get_user_role", AsyncMock(return_value=(AdminRole.ORG_ADMIN, "org-001", None)))
+    captured = record("owned", user="iam-agent:authority-worker", run="run-owned")
+    captured.root_human_id = "canonical-human"
+    foreign = record("foreign", org="other-org", user="iam-agent:authority-worker", run="run-owned")
+    foreign.root_human_id = "other-human"
+    db_session.add_all([captured, record("legacy", user="iam-agent:authority-worker"), foreign])
+    await db_session.commit()
+    first = await read(db_session, org_user_context, org_id="org-001", limit=1)
+    second = await read(db_session, org_user_context, org_id="org-001", limit=1, cursor=first.next_cursor)
+    assert {item.id: item.root_human_id for item in first.items + second.items} == {"owned": "canonical-human", "legacy": None}
+    assert second.complete is True
+    assert "other-human" not in first.model_dump_json() + second.model_dump_json()
+    selected = await read(db_session, org_user_context, org_id="org-001", run_id="run-owned", limit=100)
+    assert [(item.id, item.root_human_id) for item in selected.items] == [("owned", "canonical-human")]
+
+
 async def test_decimal_aggregate_and_unknown_subtotal(db_session, org_user_context):
     db_session.add_all([record("a", amount="0.100001"), record("b", amount="0.200002"), record("c", amount="0", confidence=None)])
     await db_session.commit()

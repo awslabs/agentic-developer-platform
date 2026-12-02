@@ -369,7 +369,6 @@ def test_delegations_are_namespaced_and_scope_separated(fixture):
             for rule in spec["body"].get("rules", []):
                 assert not set(rule["resources"]) & {
                     "*",
-                    "secrets",
                     "serviceaccounts/token",
                     "nodepools",
                     "nodes",
@@ -377,7 +376,11 @@ def test_delegations_are_namespaced_and_scope_separated(fixture):
                     "rolebindings",
                 }
                 if binding.scope == "reader":
+                    assert "secrets" not in rule["resources"]
                     assert set(rule["verbs"]) <= {"get", "list", "watch"}
+                if "secrets" in rule["resources"]:
+                    assert binding.scope == "mutator"
+                    assert set(rule["verbs"]) == {"get", "create", "delete"}
 
         probe_actions = {
             (resource, verb)
@@ -386,11 +389,20 @@ def test_delegations_are_namespaced_and_scope_separated(fixture):
             for verb in rule["verbs"]
             if resource in {"services", "pods/log", "services/proxy", "pods/exec"}
         }
-        assert probe_actions == (
-            {("services", "get"), ("pods/log", "get")}
-            if binding.scope == "mutator"
-            else set()
-        )
+        if binding.scope == "reader":
+            assert not probe_actions
+        else:
+            assert {
+                ("services", "get"),
+                ("pods/log", "get"),
+                ("services/proxy", "create"),
+                ("pods/exec", "create"),
+            } <= probe_actions
+            assert not any(
+                verb in {"delete", "patch", "update"}
+                for resource, verb in probe_actions
+                if resource != "services"
+            )
 
 
 def test_projection_refuses_ca_scope_and_secret_identity_substitution(fixture):

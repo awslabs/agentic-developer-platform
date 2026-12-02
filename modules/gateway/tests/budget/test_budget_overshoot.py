@@ -226,6 +226,28 @@ class TestModelAndSizeAwareEstimate:
     """Defect 2: the pre-charge must reflect what the request actually costs."""
 
     @pytest.mark.asyncio
+    async def test_host_output_ceiling_is_denied_by_the_real_hierarchy(self, redis_client, clock):
+        """A tiny prompt cannot reserve 500 tokens while allowing 32,000 output."""
+        service = BudgetEnforcementService(
+            reservations=ReservationStore(redis_url=None, ttl_seconds=RESERVATION_TTL, clock=lambda: clock[0], client=redis_client)
+        )
+        harness = _Harness(service)
+        caller = _context().model_copy(update={"account_type": "service", "auth_source": "iam", "requires_host_identity": True})
+        session = _ledger_session(budget_usd="0.10", settled_usd="0.00")
+        with patch.object(service, "_get_session") as get_session:
+            get_session.return_value.__aenter__ = AsyncMock(return_value=session)
+            get_session.return_value.__aexit__ = AsyncMock(return_value=False)
+            with patch("src.budget.enforcement_service.budget_config", _config()):
+                await harness.post(
+                    "/model/global.anthropic.claude-sonnet-5/invoke",
+                    token_context=caller,
+                    body=json.dumps({"max_tokens": 32000, "messages": [{"role": "user", "content": "hello"}]}).encode(),
+                )
+        assert harness.status == 402
+        assert harness.app_invoked is False
+        assert harness.body["error"] == "budget_exceeded"
+
+    @pytest.mark.asyncio
     async def test_expensive_model_is_denied_where_cheap_model_is_admitted(self, redis_client, clock):
         """GATE: same request body, different model → different verdict.
 

@@ -35,6 +35,14 @@ async def metadata_scope(test_client, test_engine, db_session, l5_owner, monkeyp
     created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "transform_metadata_fixture_01"})
     assert created.status_code == 201, created.text
     product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    profile_path = f"/v1/products/{product_id}/projects/{project_id}"
+    selected = await test_client.patch(
+        profile_path + "/configuration",
+        json={"configuration": {"selected_capabilities": [{"capability": "refactor", "ownership_mode": "managed"}]}},
+        headers={"Idempotency-Key": "transform-metadata-capability-0001", "If-Profile-Revision": "1"},
+    )
+    assert selected.status_code == 200, selected.text
+    profile = (await test_client.get(profile_path)).json()
     credential = UserCredential(
         id=str(uuid4()),
         org_id=l5_owner.org_id,
@@ -66,6 +74,7 @@ async def metadata_scope(test_client, test_engine, db_session, l5_owner, monkeyp
         "visibility": "product_team",
         "source_refs": [source],
         "capabilities": ["refactor"],
+        "profile_ref": {**reference, "record_type": "product", "record_id": product_id, "record_revision": str(profile["revision"])},
         "transform": {"connection_ref": reference, "region": "us-east-1"},
     }
     configuration = Configuration(
@@ -94,7 +103,7 @@ async def metadata_scope(test_client, test_engine, db_session, l5_owner, monkeyp
     rights = {(credential.id, source["record_id"])}
     visible_connections = {credential.id}
 
-    async def connections(db, actor):
+    async def connections(db, actor, *, product_id=None):
         selected = await db.get(UserCredential, credential.id)
         return [({"provider": "aws", "connection_ref": {"id": credential.id}}, selected)] if credential.id in visible_connections else []
 
@@ -166,6 +175,26 @@ async def retain_metadata(db, scope):
 
 def metadata_paths(binding, operation):
     return ("/bindings", f"/bindings/{binding.binding_id}", f"/binding-operations/{operation.operation_id}")
+
+
+@pytest.mark.asyncio
+async def test_changed_product_preserves_setup_metadata_recovery(test_client, db_session, metadata_scope):
+    scope = metadata_scope
+    binding, operation = await retain_metadata(db_session, scope)
+    profile_path = scope.path.removesuffix("/services/transform")
+    profile = (await test_client.get(profile_path)).json()
+    changed = await test_client.patch(
+        profile_path + "/configuration",
+        json={"configuration": {**profile["configuration"], "governance": {"data_classification": "restricted"}}},
+        headers={"Idempotency-Key": "transform-recovery-profile-0001", "If-Profile-Revision": str(profile["revision"])},
+    )
+    assert changed.status_code == 200, changed.text
+    for suffix in metadata_paths(binding, operation):
+        response = await test_client.get(scope.path + suffix)
+        assert response.status_code == 200, response.text
+    assert await db_session.scalar(select(func.count()).select_from(SetupWork)) == 0
+    assert await db_session.scalar(select(func.count()).select_from(Work)) == 0
+    scope.publish.assert_not_awaited()
 
 
 @pytest.mark.asyncio

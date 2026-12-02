@@ -21,7 +21,14 @@ from src.usage import conversations_routes as routes
 ORG = "org-a"
 SUBJECT = "cognito-sub-1"
 MEMBER = "member-row-1"
-T0 = datetime(2026, 10, 26, 10, 0, tzinfo=UTC)
+# Relative to now, not a fixed calendar date (#10200). The list looks back
+# DEFAULT_WINDOW_DAYS, so a hardcoded T0 silently falls out of the window as real time
+# passes: this fixture was 2026-10-26 and these tests would have started failing on their
+# own once that was more than a week old, which is exactly how they failed when the window
+# narrowed. Anchor one day back so the rows are always inside any sane window, and derive
+# every date assertion from T0 rather than repeating the literal.
+T0 = (datetime.now(UTC) - timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+DAY = T0.date().isoformat()
 
 
 def _row(
@@ -162,15 +169,15 @@ def test_lists_the_owners_conversations_newest_first_with_both_identities(client
         ("codex_cli", "thread-9", "dev_box", 2),
         ("claude_code", "sess-1", "direct", 3),
         ("claude_code", "d:abc", "dev_box", 1),
-        ("kiro_crew", "untracked:2026-10-26", "dev_box", 1),
+        ("kiro_crew", f"untracked:{DAY}", "dev_box", 1),
     ], "newest first; Dev Box rows (platform tenant) count for the owner; other users/orgs and unlabelled rows absent"
     codex, claude, _derived, kiro = body["conversations"]
     assert all(c["source"] == "gateway" for c in body["conversations"])
     assert codex["title"] == "rank repos by commits" and codex["models"] == ["openai.gpt-6-astra"] and codex["cost_usd"] == pytest.approx(0.02)
     assert (
         claude["title"] == "fix the login bug"
-        and claude["started_at"].startswith("2026-10-26T10:00:00")
-        and claude["last_activity_at"].startswith("2026-10-26T10:05:00")
+        and claude["started_at"].startswith(T0.strftime("%Y-%m-%dT10:00:00"))
+        and claude["last_activity_at"].startswith(T0.strftime("%Y-%m-%dT10:05:00"))
     )
     assert kiro["untracked"] is True and kiro["title"] == "Untracked turns"
     assert body["next_before"] is None
@@ -181,7 +188,7 @@ def test_filters_and_cursor(client):
     assert [c["conversation_id"] for c in client.get("/v1/me/conversations?origin=dev_box").json()["conversations"]] == [
         "thread-9",
         "d:abc",
-        "untracked:2026-10-26",
+        f"untracked:{DAY}",
     ]
     first = client.get("/v1/me/conversations?limit=1").json()
     assert [c["conversation_id"] for c in first["conversations"]] == ["thread-9"] and first["next_before"]
@@ -192,7 +199,7 @@ def test_filters_and_cursor(client):
 
 def test_turns_come_from_the_latest_chat_log_and_fall_back_to_the_request_list(client):
     log = {
-        "timestamp": "2026-10-26T10:05:01Z",
+        "timestamp": T0.strftime("%Y-%m-%dT10:05:01Z"),
         "request": {
             "messages": [
                 {"role": "user", "content": "fix the login bug"},
@@ -270,6 +277,36 @@ BACKUP_KIRO = _backup(
 )
 
 
+def test_source_backup_is_the_dev_box_session_list_with_the_tools_own_titles(client):
+    """#10205: the owner asked for their Claude Code and Codex sessions, titled as the tools named them.
+
+    The merged list is dominated by the gateway half, which titles a conversation with its
+    FIRST MESSAGE: on the owner's data that made 43 of 50 rows read
+    "# AGENTS.md instructions for ...", because that is what Codex sends first. The real
+    labels live in the Dev Box checkpoint index. `source=backup` asks for that index alone,
+    so every row carries the tool's own title and no gateway twin can displace it.
+    """
+    client.backup.list_conversations.return_value = [BACKUP_CODEX, BACKUP_CLAUDE, BACKUP_KIRO]
+    body = client.get("/v1/me/conversations?source=backup").json()
+    assert [(c["harness"], c["source"]) for c in body["conversations"]] == [
+        ("codex_cli", "backup"),
+        ("claude_code", "backup"),
+        ("kiro_crew", "backup"),
+    ], "only the Dev Box index, so a gateway row cannot replace a titled session"
+    assert all(c["title"] for c in body["conversations"]), "every session keeps the title its tool assigned"
+    # The gateway half is not consulted at all, so its 30-day-shaped cost is not paid either.
+    assert "sess-1" not in [c["conversation_id"] for c in body["conversations"]]
+
+
+def test_source_gateway_excludes_the_backup_index_and_an_unknown_source_is_refused(client):
+    client.backup.list_conversations.return_value = [BACKUP_CODEX, BACKUP_CLAUDE, BACKUP_KIRO]
+    gateway = client.get("/v1/me/conversations?source=gateway").json()
+    assert gateway["conversations"], "the proxy-derived rows are still reachable on their own"
+    assert all(c["source"] == "gateway" for c in gateway["conversations"])
+    # Fail closed on a filter we do not understand rather than silently ignoring it.
+    assert client.get("/v1/me/conversations?source=nope").status_code == 400
+
+
 def test_backup_conversations_join_the_list_and_absorb_their_gateway_twins(client):
     """#9069: one entry per conversation; the Dev Box's gateway-derived twins (same id, or same harness overlapping in time) fold in."""
     client.backup.list_conversations.return_value = [BACKUP_CODEX, BACKUP_CLAUDE, BACKUP_KIRO]
@@ -296,12 +333,13 @@ def test_backup_paging_shares_the_cursor_and_filters_reach_the_store(client):
     client.backup.list_conversations.return_value = [BACKUP_CODEX]
     first = client.get("/v1/me/conversations?limit=1").json()
     assert [(c["conversation_id"], c["source"]) for c in first["conversations"]] == [("thread-9", "backup")]
-    assert first["next_before"].startswith("2026-10-26T10:10:00"), "both sources filled their page: the cursor is the older of their last entries"
+    # Both sources filled their page: the cursor is the older of their last entries.
+    assert first["next_before"].startswith(T0.strftime("%Y-%m-%dT10:10:00"))
     client.backup.list_conversations.return_value = []
     second = client.get(f"/v1/me/conversations?limit=1&before={quote(first['next_before'])}").json()
     assert [c["conversation_id"] for c in second["conversations"]] == ["sess-1"]
     before = client.backup.list_conversations.await_args.kwargs["before"]
-    assert before is not None and before.isoformat().startswith("2026-10-26T10:10:00")
+    assert before is not None and before.isoformat().startswith(T0.strftime("%Y-%m-%dT10:10:00"))
     client.backup.list_conversations.reset_mock()
     client.get("/v1/me/conversations?harness=codex_cli")
     assert client.backup.list_conversations.await_args.kwargs["source"] == "codex"

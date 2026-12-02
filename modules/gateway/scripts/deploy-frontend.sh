@@ -98,6 +98,8 @@ else
   DOMAIN=$(_ssm "/adp/${ENVIRONMENT}/gateway/cognito-domain")
   BROKER=$(_ssm "/adp/${ENVIRONMENT}/gateway/github-auth-broker-url")
   WS_URL=$(_ssm "/adp/${ENVIRONMENT}/gateway/agent-ws-url")
+  INSIGHTS_STORY_TRACE_ENABLED=${ADP_INSIGHTS_STORY_TRACE_ENABLED:-false}
+  [[ "$INSIGHTS_STORY_TRACE_ENABLED" == true || "$INSIGHTS_STORY_TRACE_ENABLED" == false ]] || fail "ADP_INSIGHTS_STORY_TRACE_ENABLED must be true or false."
   for v in POOL_ID CLIENT_ID DOMAIN; do
     [ -n "${!v}" ] || warn "VITE source $v is empty — login may be misconfigured (check gateway-infra)."
   done
@@ -114,6 +116,7 @@ else
     VITE_COGNITO_DOMAIN='${DOMAIN}' \
     VITE_GITHUB_AUTH_BROKER_URL='${BROKER}' \
     VITE_AGENT_WS_URL='${WS_URL}' \
+    VITE_INSIGHTS_STORY_TRACE_ENABLED='${INSIGHTS_STORY_TRACE_ENABLED}' \
     npm run build)"
   ok "Frontend built"
 fi
@@ -134,6 +137,10 @@ else
   ok "Uploaded cfn-templates/aws_role_v1.yaml"
   run "aws s3 cp '${CFN_TEMPLATE_V2}' 's3://${BUCKET}/cfn-templates/aws_role_v2.yaml' --content-type text/yaml --region '${AWS_REGION}'"
   ok "Uploaded cfn-templates/aws_role_v2.yaml"
+  run "aws s3 cp '${MODULE_ROOT}/src/auth/cfn_templates/aws_role_product_v1.yaml' 's3://${BUCKET}/cfn-templates/aws_role_product_v1.yaml' --content-type text/yaml --region '${AWS_REGION}'"
+  ok "Uploaded cfn-templates/aws_role_product_v1.yaml"
+  run "aws s3 cp '${MODULE_ROOT}/../domain-apps/superplane/infra/cluster-connectivity/aws_role_superplane_v1.yaml' 's3://${BUCKET}/cfn-templates/aws_role_superplane_v1.yaml' --content-type text/yaml --region '${AWS_REGION}'"
+  ok "Uploaded cfn-templates/aws_role_superplane_v1.yaml"
   run "aws s3 cp '${CFN_TEMPLATE_DEPLOY}' 's3://${BUCKET}/cfn-templates/aws_role_deploy_v1.yaml' --content-type text/yaml --region '${AWS_REGION}'"
   ok "Uploaded cfn-templates/aws_role_deploy_v1.yaml"
 fi

@@ -234,7 +234,8 @@ def test_actual_fixture_to_collector_lifecycle(tmp_path, case, test_name):
     assert selected.state.read(selected.state.lock_key)[0] == {"run_id": None}
 
 
-def test_connected_single_project_cleanup_persists_identity_before_dispatch(tmp_path):
+@pytest.mark.parametrize("direct", [False, True])
+def test_connected_single_project_cleanup_persists_identity_before_dispatch(tmp_path, direct):
     api, s3 = API(), S3()
     selected = provider(api, s3)
     # Identity admission is exercised by the production-builder tests; select
@@ -255,10 +256,13 @@ def test_connected_single_project_cleanup_persists_identity_before_dispatch(tmp_
         validate_conflict_fixture(fixture, fixture["owner"], SOURCE, name_suffix="-v11_release")
         with pytest.raises(ValueError, match="create name differs"):
             validate_conflict_fixture(fixture, fixture["owner"], SOURCE)
-    assert len(captured) == 1 and record.cleanup[-1]["owned_absent"] is True
+        if direct:
+            document = selected.state.document["cases"]["v11_release"]["document"]
+            selected.run("v11_release", document).retire(api, ORIGIN, selected.observer)
+    assert len(captured) == (2 if direct else 1) and record.cleanup[-1]["owned_absent"] is True
     # Recovery reuses the same persisted identity, even after a lost response.
     selected.cleanup("v11_release", api)
-    assert captured == [captured[0], captured[0]]
+    assert captured == [captured[0]] * (3 if direct else 2)
 
 
 @pytest.mark.parametrize("lost_revoke", [False, True])
@@ -285,6 +289,25 @@ def test_lost_create_reply_reconciles_only_original_key(tmp_path):
     assert len(api.products) == 1
     assert len({event[1] for event in api.events if isinstance(event, tuple)}) == 1
     assert next(iter(api.products.values()))["retired"]
+
+
+@pytest.mark.parametrize("case", ["source_reuse", "source_status", "source_recovery", "guidance_effects", "guidance_resume"])
+def test_source_and_guidance_cases_recover_the_original_scoped_intent(tmp_path, case):
+    api, s3 = API(), S3()
+    selected = provider(api, s3)
+    api.lost_create = True
+    with pytest.raises(TimeoutError):
+        with selected.fixture(case, collector(tmp_path).records["live_browser_evidence"]):
+            pytest.fail("A lost response cannot begin another case")
+    document = selected.state.document["cases"][case]
+    assert document["document"]["request"]["name"] == "eval-product-product-42-1-" + case
+    assert document["cleanup"]["owned_absent"] is True
+    original_key = document["manifest"]["idempotency_key"]
+    recovered = provider(api, s3, recover=True)
+    result = recovered.recover()
+    assert result["cases"][case]["owned_absent"] is True
+    assert len(api.products) == 1
+    assert {event[1] for event in api.events if isinstance(event, tuple)} == {original_key}
 
 
 def test_new_process_recovers_persisted_intent_and_membership(tmp_path):
@@ -1318,6 +1341,10 @@ def test_interrupted_suite_recovery_retains_verified_cleanup_and_original_namesp
 
 @pytest.mark.parametrize("namespace,receipt_namespace,accepted", [
     ("issue-8252", "issue-8252", True), ("", None, True),
+    ("pass-1-baseline", "pass-1-baseline", True), ("pass-2-baseline", "pass-2-baseline", True),
+    ("pass-1-baseline", "pass-2-baseline", False),
+    ("pass-1-issue-8273", "pass-1-issue-8273", True), ("pass-2-issue-8273", "pass-2-issue-8273", True),
+    ("pass-1-issue-8273", "pass-2-issue-8273", False), ("pass-2-issue-8273", "pass-1-baseline", False),
     ("issue-8252", "issue-8250", False), ("issue-8252", None, False),
     ("", "issue-8252", False), ("", "missing", False),
 ])
@@ -1329,7 +1356,8 @@ def test_recovery_workflow_checks_original_suite_and_receipt(tmp_path, namespace
     inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
     assert inputs["suite_id"]["default"] == "legacy"
     assert set(inputs["suite_id"]["options"]) == {
-        "legacy", "issue-8250", "issue-8252", "issue-8258", "issue-8268"}
+        "legacy", "issue-8250", "issue-8252", "issue-8258", "issue-8268", "pass-1-baseline", "pass-2-baseline",
+        "pass-1-issue-8273", "pass-2-issue-8273"}
     job = workflow["jobs"]["recover"]
     assert job["env"]["PRODUCT_SUITE_ID"] == "${{ inputs.suite_id != 'legacy' && inputs.suite_id || '' }}"
     assert workflow["concurrency"]["group"] == "cli-live-eval-dev"
@@ -1345,6 +1373,25 @@ def test_recovery_workflow_checks_original_suite_and_receipt(tmp_path, namespace
     result = subprocess.run([sys.executable, "-c", receipt_check], cwd=tmp_path,
                             env={**os.environ, "PRODUCT_RECOVERY_RUN_ID": run_id, "PRODUCT_SUITE_ID": namespace},
                             capture_output=True, text=True)
+    assert (result.returncode == 0) is accepted, result.stderr
+
+
+@pytest.mark.parametrize("namespace,accepted", [("pass-1-baseline", True), ("pass-2-baseline", True),
+                                               ("pass-3-baseline", False), ("pass-1-foreign", False),
+                                               ("pass-1-issue-8273", True), ("pass-2-issue-8273", True),
+                                               ("pass-3-issue-8273", False), ("pass-2-issue-8274", False)])
+def test_recovery_workflow_baseline_namespace_guard(namespace, accepted):
+    import yaml
+
+    workflow = yaml.safe_load((Path(__file__).resolve().parents[2] /
+                               ".github/workflows/product-browser-recovery.yml").read_text())
+    step = next(step for step in workflow["jobs"]["recover"]["steps"]
+                if step.get("name") == "Validate original recovery identity")
+    result = subprocess.run(["bash", "-c", step["run"].split("git merge-base", 1)[0]],
+                            env={**os.environ, "PRODUCT_RECOVERY_RUN_ID": BINDING["run_id"],
+                                 "PRODUCT_EXPECTED_REVISION": SOURCE, "PRODUCT_RELEASE_WORKFLOW_REVISION": SOURCE,
+                                 "PRODUCT_RELEASE_RUN_ID": "42", "PRODUCT_RELEASE_ATTEMPT": "1",
+                                 "PRODUCT_SUITE_ID": namespace}, capture_output=True, text=True)
     assert (result.returncode == 0) is accepted, result.stderr
 
 

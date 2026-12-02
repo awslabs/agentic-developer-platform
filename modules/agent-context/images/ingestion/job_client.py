@@ -13,6 +13,13 @@ from pathlib import Path
 import requests
 
 MAX_OBJECT_BYTES = 512 * 1024 * 1024
+# The control service accepts at most 8 MiB of JSON arguments. Float arrays can
+# exceed that before reaching S3 Vectors' 500-record limit; leave transport room.
+MAX_VECTOR_ARGUMENT_BYTES = 4 * 1024 * 1024
+
+
+class IngestionControlUnavailable(RuntimeError):
+    """A control request had an uncertain outcome; replay is operation-specific."""
 
 
 def enabled() -> bool:
@@ -65,7 +72,8 @@ def invoke(url: str, grant: str, operation: str, arguments: dict):
             raise ClientError(
                 {"Error": {"Code": "NoSuchKey", "Message": "Object not found"}}, operation
             )
-        raise RuntimeError(f"Ingestion operation refused ({response.status_code})")
+        error = IngestionControlUnavailable if response.status_code == 503 else RuntimeError
+        raise error(f"Ingestion operation refused ({response.status_code})")
     return response.json()["result"]
 
 
@@ -194,10 +202,21 @@ class VectorWriter:
             {**v, "key": v["key"] if v["key"].startswith(prefix) else prefix + v["key"]}
             for v in vectors
         ]
-        for offset in range(0, len(scoped), 500):
-            call(
-                "vectors.put", {"index_name": index_name, "vectors": scoped[offset : offset + 500]}
-            )
+        empty_size = len(json.dumps({"index_name": index_name, "vectors": []}))
+        batch, size = [], empty_size
+        for vector in scoped:
+            # Match requests/Gateway default JSON escaping, including Unicode
+            # metadata and the actual precision of every embedding coordinate.
+            vector_size = len(json.dumps(vector))
+            if empty_size + vector_size > MAX_VECTOR_ARGUMENT_BYTES:
+                raise ValueError("One vector exceeds the ingestion command limit")
+            if batch and (len(batch) == 500 or size + 2 + vector_size > MAX_VECTOR_ARGUMENT_BYTES):
+                call("vectors.put", {"index_name": index_name, "vectors": batch})
+                batch, size = [], empty_size
+            size += vector_size + (2 if batch else 0)
+            batch.append(vector)
+        if batch:
+            call("vectors.put", {"index_name": index_name, "vectors": batch})
 
     def count_repo_vectors(self, index_name, query_vector, org_repo):
         return call("vectors.count", {"index_name": index_name, "query_vector": query_vector})

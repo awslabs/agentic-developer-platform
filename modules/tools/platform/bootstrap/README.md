@@ -1,5 +1,60 @@
 # Tools bootstrap and release state
 
+## First-install foundation
+
+The bootstrap root can prepare a new tools foundation on an existing ADP
+platform without taking ownership of its IAM roles or inventing a gateway ARN.
+This is a foundation stage, not a complete tools installation or qualification.
+Keep the original bootstrap backend and review its complete plan before apply.
+
+Use reviewed private variables for the confirmed account, region, EKS OIDC
+provider and internal API stage. When the platform state already owns the
+dedicated `adp-<environment>-role-tools-facade` role, set
+`create_facade_role = false`. Bootstrap reads its exact ARN and trust policy,
+then owns only its separate runtime policy. The role remains in the platform
+state. A mismatched account, cluster or service-account trust stops the plan;
+bootstrap does not repair trust or import the role. The default remains `true`
+for existing installations whose bootstrap state owns that role. Do not switch
+an already-owned role to reuse mode without a separately reviewed state transfer.
+
+Before the tools gateway exists, leave `gateway_arn` empty. The foundation can
+create its keys, build resources and managed interceptor, but its facade policy
+grants no `bedrock-agentcore:InvokeGateway` permission. A later fresh bootstrap
+plan must use the actual gateway ARN from the original tools release state.
+Do not clear a working installation's gateway binding or substitute a guessed
+ID, another account or a wildcard. An empty binding is not a readiness claim.
+
+For new shared image repositories, select `enable_shared_tools_build = true`
+and `create_shared_tools_repositories = true`, with the two distinct reviewed
+repository names and source bucket. Bootstrap owns these immutable repositories
+without forced deletion. Leave repository creation off when an original state
+already owns them; retain that ownership instead of importing them twice.
+`shared_tools_repository_urls` reports only repositories owned by this root.
+
+After confirming the active AWS profile and reviewing the original state,
+prepare a fresh plan using paths to the private backend and variables files:
+
+```bash
+terraform -chdir=modules/tools/platform/bootstrap init -input=false \
+  -backend-config="$ADP_TOOLS_BOOTSTRAP_BACKEND"
+terraform -chdir=modules/tools/platform/bootstrap plan -input=false \
+  -var-file="$ADP_TOOLS_BOOTSTRAP_TFVARS" -out="$ADP_TOOLS_BOOTSTRAP_PLAN"
+```
+
+Do not use the bundled development overlay as customer configuration. These
+variables are paths to actual reviewed files, not permission to create a new
+backend or discard existing state. Reject unexpected deletes, replacements or
+IAM ownership changes.
+
+The protected maintenance release still requires an existing gateway and target
+selectors plus its original verification inputs. This foundation stage does not
+bypass that contract, create a `live` interceptor alias, deploy the shared runtime
+or facade, grant tenant access, or manufacture a successful release receipt.
+Follow the remaining owner sequence below; full customer first-install
+composition still requires its separate release/qualification integration.
+
+## Existing bootstrap and release ownership
+
 The platform state owner, not the push-triggered tools release role, owns this
 root. It defines the IAM roles and policies, encryption keys, repository,
 execution table, façade build project and its log group. The release root in

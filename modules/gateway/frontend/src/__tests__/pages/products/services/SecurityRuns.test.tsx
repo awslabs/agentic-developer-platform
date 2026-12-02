@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ServiceJourney, ServiceSection } from '@/pages/products/services/L5ServiceJourney';
 import SecurityRuns from '@/pages/products/services/SecurityRuns';
 import { apiClient } from '@/services/api';
-import { getSecurityBinding, getSecurityConfiguration, getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, submitSecurityRun, type SecurityRun } from '@/services/l5Services';
+import { getSecurityBinding, getSecurityConfiguration, getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, prepareSecurityContinuumTarget, submitSecurityRun, type SecurityRun } from '@/services/l5Services';
 
 vi.mock('@/services/api', () => ({ apiClient: { post: vi.fn() } }));
 
 vi.mock('@/services/l5Services', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/services/l5Services')>(), getSecurityBinding: vi.fn(), getSecurityConfiguration: vi.fn(), getSecurityRun: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), mutateSecurityRun: vi.fn(), submitSecurityRun: vi.fn() }));
+  ...await importOriginal<typeof import('@/services/l5Services')>(), getSecurityBinding: vi.fn(), getSecurityConfiguration: vi.fn(), getSecurityRun: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), mutateSecurityRun: vi.fn(), prepareSecurityContinuumTarget: vi.fn(), submitSecurityRun: vi.fn() }));
 
 const documentRef = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'document', record_id: 'security-strategy', record_revision: '17' };
 const registration = { kind: 'code_review_source_registration', registration: { service_role: 'arn:aws:iam::111122223333:role/security-assessment', bucket: 'example-security-source' }, observed_at: new Date().toISOString() };
@@ -37,9 +38,9 @@ async function selectSource(label: RegExp) {
   if (!checkbox.checked) await userEvent.click(checkbox);
 }
 async function selectRecordedAssessment() {
-  const select = await screen.findByLabelText('Visible assessments');
+  const select = await screen.findByLabelText('Previous run');
   // The control mounts before the history request resolves, especially on CI.
-  await waitFor(() => expect(select).toHaveTextContent('run-one'));
+  await waitFor(() => expect(select.querySelector('option[value="run-one"]')).toBeInTheDocument());
   await userEvent.selectOptions(select, 'run-one');
 }
 
@@ -54,6 +55,90 @@ describe('Security assessment lifecycle', () => {
     vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     vi.mocked(getSecurityRun).mockResolvedValue({ value: observed, etag: '"run-three"' });
     vi.mocked(submitSecurityRun).mockResolvedValue({ value: { ...observed, state: 'admitted', provider_state: 'not_started' }, etag: '"run-one"' });
+  });
+
+  it('launches the exact saved card selection once and opens its live Results', async () => {
+    window.history.replaceState({}, '', '/');
+    const renderJourney = () => <ServiceJourney service="security"><SecurityRuns productId="product-one" projectId="project-one" configuration={configuration}>{operations => <>
+      <ServiceSection service="security" step="setup"><button disabled={operations.blocked} onClick={() => operations.start('threat_model', 'binding-one')}>Run now</button></ServiceSection>
+      <ServiceSection service="security" step="results">{operations.status}{operations.history}</ServiceSection>
+    </>}</SecurityRuns></ServiceJourney>;
+    render(renderJourney());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledTimes(1));
+    expect(submitSecurityRun).toHaveBeenCalledWith('product-one', 'project-one', {
+      configuration_revision: 4, binding_id: 'binding-one', capability: 'threat_model', sources: [documentRef],
+    }, expect.any(String), expect.any(AbortSignal));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Results', exact: true })).toBeVisible());
+    expect(screen.getByRole('combobox', { name: 'Run', exact: true })).toHaveValue('run-one');
+    expect(apiClient.post).toHaveBeenCalled();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('prepares the selected code-scanning branch instead of submitting a stale saved commit', async () => {
+    const current = configuration as unknown as { value: { settings: object } };
+    const source = { ...documentRef, record_type: 'repository_commit', record_id: 'repository', record_revision: 'a'.repeat(40) };
+    const branch = { ...source, record_type: 'repository_branch', record_revision: 'release/stable' };
+    const selected = { ...configuration as object, value: { ...current.value, settings: { ...current.value.settings,
+      capabilities: ['code_review'], source_refs: [source], code_review_branch_selector: branch,
+      triggers: [{ trigger_id: 'code-trigger', kind: 'manual', enabled: true, capability: 'code_review', binding_id: 'binding-one', source_refs: [source] }],
+    } } } as never;
+    vi.mocked(getSecurityConfiguration).mockResolvedValue(selected);
+    vi.mocked(prepareSecurityContinuumTarget).mockRejectedValue({ status: 403 });
+    render(<SecurityRuns productId="product-one" projectId="project-one" configuration={selected}>{operations => <>
+      <button disabled={operations.blocked} onClick={() => operations.start('code_review', 'binding-one')}>Run now</button>{operations.status}
+    </>}</SecurityRuns>);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    await waitFor(() => expect(prepareSecurityContinuumTarget).toHaveBeenCalledOnce());
+    expect(prepareSecurityContinuumTarget).toHaveBeenCalledWith('product-one', 'project-one', {
+      configuration_revision: 4, binding_id: 'binding-one', capability: 'code_review',
+    }, expect.any(String), expect.any(AbortSignal));
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps the card run blocked when its fresh check requires owner approval', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ ready: false, gaps: ['execution_delegation'], provider_contacted: false });
+    render(<SecurityRuns productId="product-one" projectId="project-one" configuration={configuration}>{operations => <>
+      <button disabled={operations.blocked} onClick={() => operations.start('threat_model', 'binding-one')}>Run now</button>{operations.status}
+    </>}</SecurityRuns>);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Product owner');
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it('does not choose arbitrarily between multiple saved manual triggers for one card', async () => {
+    const current = configuration as unknown as { value: { settings: { triggers: unknown[] } } };
+    const ambiguous = { ...configuration as object, value: { ...current.value, settings: { ...current.value.settings,
+      triggers: [...current.value.settings.triggers, { ...(current.value.settings.triggers[0] as object), trigger_id: 'second-trigger' }],
+    } } } as never;
+    render(<SecurityRuns productId="product-one" projectId="project-one" configuration={ambiguous}>{operations => <>
+      <button disabled={operations.blocked} onClick={() => operations.start('threat_model', 'binding-one')}>Run now</button>{operations.status}
+    </>}</SecurityRuns>);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Run now' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('one manual run selection');
+    expect(apiClient.post).not.toHaveBeenCalled(); expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['code_review', 'vulnerability_remediation'] as const)('shows the recorded branch and commit for a previous %s run', async capability => {
+    const source = { ...documentRef, record_type: 'repository_commit', record_id: 'repo', record_revision: 'a'.repeat(40) };
+    const run = { ...observed, input: { configuration_revision: 2, binding_id: 'original-binding', capability, sources: [source] },
+      continuum_target_detail: { target_id: 'original-target', capability,
+        selector: { ...source, record_type: 'repository_branch', record_revision: 'release/stable' }, source_ref: source,
+        configuration_revision: 2, binding_id: 'original-binding' } };
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"original-run"' });
+    mount(); await selectRecordedAssessment();
+    const evidence = await screen.findByRole('region', { name: capability === 'code_review' ? 'Scan source' : 'Scan source and repair target' });
+    expect(evidence).toHaveTextContent('Source branchrelease/stable');
+    expect(evidence).toHaveTextContent('Scan source commit' + 'a'.repeat(40));
+    if (capability === 'code_review') expect(evidence).not.toHaveTextContent('PR target');
+    else expect(evidence).toHaveTextContent('PR target branchrelease/stable');
+    expect(submitSecurityRun).not.toHaveBeenCalled();
   });
 
   it('starts from the saved manual selection and checks access before admission', async () => {
@@ -119,6 +204,7 @@ describe('Security assessment lifecycle', () => {
   });
 
   async function chooseAssessment() {
+    await userEvent.click(screen.getByText('Change run inputs'));
     await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'threat_model');
     await userEvent.selectOptions(screen.getByLabelText('Security workspace'), 'binding-one');
     await selectSource(/security-strategy \(revision 17\)/);
@@ -129,10 +215,10 @@ describe('Security assessment lifecycle', () => {
     mount(); await chooseAssessment();
     await checkAccess();
     await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
-    expect(await screen.findByRole('option', { name: 'run-one — admitted' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /Security assessment.*admitted/ })).toBeInTheDocument();
     await checkAccess();
     expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
-    expect(screen.getAllByRole('option', { name: 'run-one — admitted' })).toHaveLength(1);
+    expect(screen.getAllByRole('option', { name: /Security assessment.*admitted/ })).toHaveLength(1);
   });
 
   it.each([
@@ -319,6 +405,26 @@ describe('Security assessment lifecycle', () => {
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
 
+  it.each(['running', 'succeeded', 'partial'])('keeps raw AWS phase metadata available without contradicting a %s result', async state => {
+    const run: SecurityRun = { ...observed, state, monitoring: { ...observed.monitoring!, state: 'current', latest_observation: {
+      status: state === 'running' ? 'IN_PROGRESS' : 'COMPLETED', progress_coverage: 'complete',
+      phases: [{ name: 'STATIC_ANALYSIS', status: 'COMPLETED' }, { name: 'FINALIZING', status: 'NOT_STARTED' }],
+    } } };
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"phase-metadata"' });
+    mount();
+    await selectRecordedAssessment();
+    await screen.findByText(`Local run state: ${state}`);
+    if (state === 'running') expect(screen.getByRole('list', { name: 'Assessment stages' })).toBeVisible();
+    else expect(screen.queryByRole('list', { name: 'Assessment stages' })).not.toBeInTheDocument();
+    const reported = screen.getByText('Provider phases: STATIC_ANALYSIS: COMPLETED; FINALIZING: NOT_STARTED');
+    expect(reported).not.toBeVisible();
+    await userEvent.click(screen.getByText('Monitoring details'));
+    expect(reported).toBeVisible();
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    expect(mutateSecurityRun).not.toHaveBeenCalled();
+  });
+
   async function followRunningAssessment(onAccessDenied?: () => void, selected?: SecurityRun) {
     vi.useFakeTimers();
     const running: SecurityRun = selected ?? { ...observed, state: 'running', provider_state: 'running' };
@@ -326,7 +432,7 @@ describe('Security assessment lifecycle', () => {
     vi.mocked(getSecurityRun).mockResolvedValue({ value: running, etag: '"running"' });
     const view = render(<SecurityRuns productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await act(async () => {});
-    await act(async () => { fireEvent.change(screen.getByLabelText('Visible assessments'), { target: { value: 'run-one' } }); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Previous run'), { target: { value: 'run-one' } }); });
     expect(screen.getByText(`Local run state: ${running.state}`)).toBeInTheDocument();
     return view;
   }
@@ -339,7 +445,7 @@ describe('Security assessment lifecycle', () => {
       const bindingReads = vi.mocked(listSecurityBindings).mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(screen.getByText('Local run state: succeeded')).toBeInTheDocument();
-      expect(screen.getByLabelText('Visible assessments')).toHaveValue('run-one');
+      expect(screen.getByLabelText('Previous run')).toHaveValue('run-one');
       const completedReads = vi.mocked(getSecurityRun).mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       expect(getSecurityRun).toHaveBeenCalledTimes(completedReads);
@@ -348,6 +454,60 @@ describe('Security assessment lifecycle', () => {
       expect(submitSecurityRun).not.toHaveBeenCalled();
       expect(mutateSecurityRun).not.toHaveBeenCalled();
     } finally { view.unmount(); vi.useRealTimers(); }
+  });
+
+  function continuumRun(): SecurityRun {
+    return { ...observed, state: 'running', provider_state: 'running',
+      input: { configuration_revision: 4, binding_id: 'binding-one', capability: 'vulnerability_remediation', sources: [] },
+      monitoring: { ...observed.monitoring!, state: 'current', latest_observation: {
+        native_status: 'SUCCEEDED', outcome: 'running', progress_coverage: 'complete',
+        work_quiescence: { state: 'pending', scan_status: 'SUCCEEDED', inventory_complete: true,
+          finding_counts: { CONFIRMED: 19, DISCARDED: 0, SUBMITTED: 0, VALIDATING: 0 },
+          issue_counts: { CREATED: 1, IN_PROGRESS: 18, COMPLETED: 0, FAILED: 0 } },
+      } } };
+  }
+
+  it('follows Continuum fix jobs after the scan succeeds without treating patches as repository remediation', async () => {
+    const running = continuumRun();
+    const view = await followRunningAssessment(undefined, running);
+    try {
+      const progress = screen.getByRole('status', { name: 'Continuum progress' });
+      expect(progress).toHaveTextContent('The AWS scan has finished. Continuum is still processing findings and generating remediation patches.');
+      expect(progress).toHaveTextContent('Findings: 19 confirmed · 0 being checked.');
+      expect(progress).toHaveTextContent('Fix jobs: 0 completed · 19 in progress · 0 failed.');
+      expect(screen.queryByText('Task progress has not been reported yet.')).not.toBeInTheDocument();
+      const completed = { ...running, state: 'partial', provider_state: 'completed', monitoring: { ...running.monitoring!,
+        latest_observation: { ...running.monitoring!.latest_observation!, work_quiescence: {
+          ...running.monitoring!.latest_observation!.work_quiescence!, state: 'settled' as const,
+          issue_counts: { CREATED: 0, IN_PROGRESS: 0, COMPLETED: 18, FAILED: 1 },
+        } } } };
+      vi.mocked(listSecurityRuns).mockResolvedValue({ items: [completed] });
+      vi.mocked(getSecurityRun).mockResolvedValue({ value: completed, etag: '"fix-jobs-settled"' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(progress).toHaveTextContent('Fix jobs: 18 completed · 0 in progress · 1 failed.');
+      expect(progress).not.toHaveTextContent('still processing');
+      expect(screen.getByText('Local run state: partial')).toBeInTheDocument();
+      expect(submitSecurityRun).not.toHaveBeenCalled();
+      expect(mutateSecurityRun).not.toHaveBeenCalled();
+    } finally { view.unmount(); vi.useRealTimers(); }
+  });
+
+  it.each(['unknown', 'missing', 'invalid'] as const)('does not invent Continuum counts when progress is %s', async kind => {
+    const run = continuumRun();
+    const work = run.monitoring!.latest_observation!.work_quiescence!;
+    if (kind === 'unknown') { work.state = 'unknown'; work.inventory_complete = false; }
+    else if (kind === 'missing') { work.finding_counts = null; work.issue_counts = null; }
+    else work.issue_counts!.COMPLETED = -1;
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"unverified-counts"' });
+    mount(); await selectRecordedAssessment();
+    const progress = screen.getByRole('status', { name: 'Continuum progress' });
+    expect(progress).toHaveTextContent(kind === 'unknown'
+      ? 'Continuum progress could not be verified at the last check.' : 'Finding and fix progress has not been reported yet.');
+    expect(progress).not.toHaveTextContent('Fix jobs:');
+    expect(progress).not.toHaveTextContent('Findings:');
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+    expect(mutateSecurityRun).not.toHaveBeenCalled();
   });
 
   it('continues refreshing an expired assessment while results are being recovered', async () => {
@@ -373,7 +533,7 @@ describe('Security assessment lifecycle', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Showing the last confirmed status');
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(screen.queryByText(/Progress could not be refreshed/)).not.toBeInTheDocument();
-      expect(screen.getByLabelText('Visible assessments')).toHaveValue('run-one');
+      expect(screen.getByLabelText('Previous run')).toHaveValue('run-one');
     } finally { view.unmount(); vi.useRealTimers(); }
   });
 
@@ -471,11 +631,26 @@ describe('Security assessment lifecycle', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Threat modeling.*security-strategy.*running/ }));
     expect(await screen.findByLabelText('Observed task progress')).toHaveTextContent('Tasks completed');
     expect(screen.getByText('Local run state: running')).not.toBeVisible();
-    expect(screen.getByLabelText('Assessment capability')).toBeVisible();
+    expect(screen.getByLabelText('Assessment capability')).not.toBeVisible();
     await userEvent.click(screen.getByText('Monitoring details'));
     expect(screen.getByText('Local run state: running')).toBeVisible();
     expect(submitSecurityRun).not.toHaveBeenCalled();
     expect(getSecurityBinding).not.toHaveBeenCalled();
+  });
+
+  it('ignores a delayed detail response after the user selects a different previous run', async () => {
+    const newer = { ...observed, run_id: 'run-two', revision: 8 };
+    let release!: (value: { value: SecurityRun; etag: string }) => void;
+    const older = new Promise<{ value: SecurityRun; etag: string }>(resolve => { release = resolve; });
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [observed, newer] });
+    vi.mocked(getSecurityRun).mockImplementation(async (_product, _project, id) => id === observed.run_id ? older : { value: newer, etag: '"eight"' });
+    mount();
+    await selectRecordedAssessment();
+    await userEvent.selectOptions(screen.getByLabelText('Previous run'), newer.run_id);
+    await screen.findByText('Assessment run-two, revision 8');
+    await act(async () => release({ value: observed, etag: '"three"' }));
+    expect(screen.getByText('Assessment run-two, revision 8')).toBeInTheDocument();
+    expect(screen.queryByText('Assessment run-one, revision 3')).not.toBeInTheDocument();
   });
 
 });

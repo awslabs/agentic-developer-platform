@@ -42,6 +42,29 @@ func TestExportAuthorizedPagePreservesSealedBindingAfterRotation(t *testing.T) {
 	}
 }
 
+func TestFeedQualifiedExportReadbackRechecksCurrentGrant(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	batch, sources, state, reader := exportFixture(t)
+	sources[0].FeedMode = "repository.story_history.v1"
+	for index := range sources {
+		sources[index].GrantID, sources[index].Consumer = "grant", "insights"
+	}
+	prepared, err := PrepareSourceBatch(batch.BatchID, batch.CellID, batch.Generation, batch.Items, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeExportFixture(prepared, state, len(prepared.Items))
+	page, err := ExportAuthorizedPage(context.Background(), reader, prepared.CellID, prepared.BatchID, sources, "", 1, 8192, &policyFixture{})
+	if err != nil || len(page.Page.Items) != 1 || page.Page.Items[0].Observation == nil {
+		t.Fatalf("feed-bound export lost native observation: %v", err)
+	}
+	if _, err := ExportAuthorizedPage(context.Background(), reader, prepared.CellID, prepared.BatchID, sources,
+		"", 1, 8192, &policyFixture{revokedAt: 1}); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("revoked feed was exported: %v", err)
+	}
+}
+
 func TestExportAuthorizedPageFitsCompleteResponseBudget(t *testing.T) {
 	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")

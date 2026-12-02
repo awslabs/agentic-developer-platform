@@ -111,6 +111,27 @@ locals {
   }
   ssm_endpoint_security_group_id = var.create_ssm_endpoints ? aws_security_group.endpoints[0].id : var.existing_ssm_endpoint_security_group_id
   image_project_name             = "${local.name_prefix}-image"
+  image_builder_ec2_arn          = "arn:aws:ec2:${var.region}:${var.account_id}"
+  # Buildspec obtains the caller tag from STS; IAM binds it to the authenticated
+  # build session. Neither an environment name nor a caller-supplied tag alone
+  # grants access to another build's resources. See IMAGE-BUILDER-IAM.md.
+  image_builder_request_tags = {
+    "aws:RequestTag/adp:image-builder"  = local.image_project_name
+    "aws:RequestTag/adp:builder-caller" = "$${aws:userid}"
+  }
+  image_builder_resource_tags = {
+    "aws:ResourceTag/adp:image-builder"  = local.image_project_name
+    "aws:ResourceTag/adp:builder-caller" = "$${aws:userid}"
+  }
+  image_builder_resources = [
+    "${local.image_builder_ec2_arn}:instance/*",
+    "${local.image_builder_ec2_arn}:network-interface/*",
+    "${local.image_builder_ec2_arn}:volume/*",
+    "${local.image_builder_ec2_arn}:key-pair/*",
+    # EC2 AMI and snapshot ARNs have an empty account segment.
+    "arn:aws:ec2:${var.region}::image/*",
+    "arn:aws:ec2:${var.region}::snapshot/*",
+  ]
   image_ssm_parameters = [
     "${local.ssm_prefix}/image-id",
     "${local.ssm_prefix}/image-revision",
@@ -311,43 +332,207 @@ resource "aws_iam_role_policy" "image_builder" {
         Resource = "arn:aws:s3:::${var.state_bucket}"
       },
       {
-        # Packer amazon-ebs: temporary instance, key pair, AMI and snapshot
-        # lifecycle. Limited to the selected region; the build instance itself is
-        # constrained by the subnet, security group and instance profile below.
-        Sid    = "PackerEc2"
+        Sid    = "PackerDiscovery"
         Effect = "Allow"
         Action = [
-          "ec2:AttachVolume", "ec2:AuthorizeSecurityGroupIngress", "ec2:CopyImage", "ec2:CreateImage",
-          "ec2:CreateKeyPair", "ec2:CreateSnapshot", "ec2:CreateTags", "ec2:CreateVolume",
-          "ec2:DeleteKeyPair", "ec2:DeleteSnapshot", "ec2:DeleteVolume", "ec2:DeregisterImage",
           "ec2:DescribeImageAttribute", "ec2:DescribeImages", "ec2:DescribeInstances",
-          "ec2:DescribeInstanceStatus", "ec2:DescribeRegions", "ec2:DescribeSecurityGroups",
-          "ec2:DescribeSnapshots", "ec2:DescribeSubnets", "ec2:DescribeTags", "ec2:DescribeVolumes",
-          "ec2:DescribeVpcs", "ec2:DetachVolume", "ec2:GetPasswordData", "ec2:ModifyImageAttribute",
-          "ec2:ModifyInstanceAttribute", "ec2:ModifySnapshotAttribute", "ec2:RegisterImage",
-          "ec2:RunInstances", "ec2:StopInstances", "ec2:TerminateInstances",
+          "ec2:DescribeInstanceStatus", "ec2:DescribeInstanceTypes", "ec2:DescribeInstanceTypeOfferings",
+          "ec2:DescribeKeyPairs", "ec2:DescribeRegions", "ec2:DescribeSecurityGroups",
+          "ec2:DescribeSnapshots", "ec2:DescribeSubnets", "ec2:DescribeTags",
+          "ec2:DescribeVolumes", "ec2:DescribeVpcs",
         ]
         Resource  = "*"
         Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
       },
       {
+        # Existing input AMIs/snapshots are used only for launch, never mutated.
+        # Runtime SOURCE_AMI can be Amazon Linux or an approved private base.
+        Sid    = "LaunchImageAndNetwork"
+        Effect = "Allow"
+        Action = ["ec2:RunInstances"]
+        Resource = [
+          "arn:aws:ec2:${var.region}::image/*",
+          "arn:aws:ec2:${var.region}::snapshot/*",
+          "${local.image_builder_ec2_arn}:subnet/${var.build_subnet_id}",
+          "${local.image_builder_ec2_arn}:security-group/${aws_security_group.image_builder[0].id}",
+        ]
+      },
+      {
+        Sid       = "LaunchBuilderKey"
+        Effect    = "Allow"
+        Action    = ["ec2:RunInstances"]
+        Resource  = "${local.image_builder_ec2_arn}:key-pair/*"
+        Condition = { StringEquals = local.image_builder_resource_tags }
+      },
+      {
+        Sid      = "LaunchBuilderInstance"
+        Effect   = "Allow"
+        Action   = ["ec2:RunInstances"]
+        Resource = "${local.image_builder_ec2_arn}:instance/*"
+        Condition = { StringEquals = merge(local.image_builder_request_tags, {
+          "ec2:InstanceType"       = "t3.small"
+          "ec2:InstanceProfile"    = aws_iam_instance_profile.image_builder_instance[0].arn
+          "ec2:MetadataHttpTokens" = "required"
+        }) }
+      },
+      {
+        Sid      = "LaunchBuilderVolumes"
+        Effect   = "Allow"
+        Action   = ["ec2:RunInstances"]
+        Resource = "${local.image_builder_ec2_arn}:volume/*"
+        Condition = {
+          StringEquals = local.image_builder_request_tags
+          Bool         = { "ec2:Encrypted" = "true" }
+        }
+      },
+      {
+        Sid      = "LaunchPrivateBuilderInterface"
+        Effect   = "Allow"
+        Action   = ["ec2:RunInstances"]
+        Resource = "${local.image_builder_ec2_arn}:network-interface/*"
+        Condition = {
+          StringEquals = merge(local.image_builder_request_tags, {
+            "ec2:Subnet" = "${local.image_builder_ec2_arn}:subnet/${var.build_subnet_id}"
+          })
+          Bool = { "ec2:AssociatePublicIpAddress" = "false" }
+        }
+      },
+      {
+        Sid       = "CreateBuilderKey"
+        Effect    = "Allow"
+        Action    = ["ec2:CreateKeyPair"]
+        Resource  = "${local.image_builder_ec2_arn}:key-pair/*"
+        Condition = { StringEquals = local.image_builder_request_tags }
+      },
+      {
+        Sid       = "StopAndTerminateBuilder"
+        Effect    = "Allow"
+        Action    = ["ec2:StopInstances", "ec2:TerminateInstances"]
+        Resource  = "${local.image_builder_ec2_arn}:instance/*"
+        Condition = { StringEquals = local.image_builder_resource_tags }
+      },
+      {
+        Sid       = "ImageFromBuilderInstance"
+        Effect    = "Allow"
+        Action    = ["ec2:CreateImage"]
+        Resource  = "${local.image_builder_ec2_arn}:instance/*"
+        Condition = { StringEquals = local.image_builder_resource_tags }
+      },
+      {
+        # amazon-ebs sends run_tags in CreateImage TagSpecifications for BOTH
+        # image and snapshots. Root encryption at launch avoids an untagged copy.
+        Sid       = "CreateBuilderImageAndSnapshots"
+        Effect    = "Allow"
+        Action    = ["ec2:CreateImage"]
+        Resource  = ["arn:aws:ec2:${var.region}::image/*", "arn:aws:ec2:${var.region}::snapshot/*"]
+        Condition = { StringEquals = local.image_builder_request_tags }
+      },
+      {
+        # Packer uses Description.Value, but EC2 can also supply the normalized
+        # ec2:Attribute=Description context. Require the typed value and current
+        # ownership; an optional selector must agree with that field.
+        Sid      = "BuilderImageDescription"
+        Effect   = "Allow"
+        Action   = ["ec2:ModifyImageAttribute"]
+        Resource = "arn:aws:ec2:${var.region}::image/*"
+        Condition = {
+          StringEquals = local.image_builder_resource_tags
+          StringLike = {
+            "ec2:Attribute/Description" = [
+              "Clean Dev Box Linux base, source ????????????????????????????????????????",
+              "Pinned Crew profile on approved private Dev Box base",
+            ]
+          }
+          StringEqualsIfExists = { "ec2:Attribute" = "Description" }
+          Null                 = { "ec2:Attribute/ImdsSupport" = "true" }
+        }
+      },
+      {
+        Sid      = "BuilderImageImdsSupport"
+        Effect   = "Allow"
+        Action   = ["ec2:ModifyImageAttribute"]
+        Resource = "arn:aws:ec2:${var.region}::image/*"
+        Condition = {
+          StringEquals         = merge(local.image_builder_resource_tags, { "ec2:Attribute/ImdsSupport" = "v2.0" })
+          StringEqualsIfExists = { "ec2:Attribute" = "ImdsSupport" }
+          Null                 = { "ec2:Attribute/Description" = "true" }
+        }
+      },
+      {
+        Sid    = "BuilderCleanup"
+        Effect = "Allow"
+        Action = ["ec2:DeleteKeyPair", "ec2:DeleteSnapshot", "ec2:DeleteVolume", "ec2:DeregisterImage"]
+        Resource = [
+          "${local.image_builder_ec2_arn}:key-pair/*",
+          "${local.image_builder_ec2_arn}:volume/*",
+          "arn:aws:ec2:${var.region}::image/*",
+          "arn:aws:ec2:${var.region}::snapshot/*",
+        ]
+        Condition = { StringEquals = local.image_builder_resource_tags }
+      },
+      {
+        Sid      = "AtomicBuilderTags"
+        Effect   = "Allow"
+        Action   = ["ec2:CreateTags"]
+        Resource = local.image_builder_resources
+        Condition = { StringEquals = merge(local.image_builder_request_tags, {
+          "ec2:CreateAction" = ["RunInstances", "CreateImage", "CreateKeyPair"]
+        }) }
+      },
+      {
+        # Standalone tagging cannot claim existing unowned resources or change
+        # either ownership value; all resources were tagged atomically above.
+        Sid       = "RetagBuilderResources"
+        Effect    = "Allow"
+        Action    = ["ec2:CreateTags"]
+        Resource  = local.image_builder_resources
+        Condition = { StringEquals = merge(local.image_builder_resource_tags, local.image_builder_request_tags) }
+      },
+      {
         Sid       = "PassBuildInstanceRole"
         Effect    = "Allow"
-        Action    = ["iam:PassRole", "iam:GetInstanceProfile"]
-        Resource  = [aws_iam_role.image_builder_instance[0].arn, aws_iam_instance_profile.image_builder_instance[0].arn]
-        Condition = { StringEqualsIfExists = { "iam:PassedToService" = "ec2.amazonaws.com" } }
+        Action    = ["iam:PassRole"]
+        Resource  = aws_iam_role.image_builder_instance[0].arn
+        Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } }
       },
       {
-        Sid      = "SessionManagerTunnel"
+        Sid      = "ReadBuildInstanceProfile"
+        Effect   = "Allow"
+        Action   = ["iam:GetInstanceProfile"]
+        Resource = aws_iam_instance_profile.image_builder_instance[0].arn
+      },
+      {
+        # Use SSM's tag context for the same project/caller ownership as EC2.
+        # The document-check key is optional; AWS specifies BoolIfExists for
+        # StartSession. A present false value must still fail, and the named
+        # document needs its own exact-resource allow below.
+        Sid      = "SessionManagerBuilder"
         Effect   = "Allow"
         Action   = ["ssm:StartSession"]
-        Resource = ["arn:aws:ec2:${var.region}:${var.account_id}:instance/*", "arn:aws:ssm:${var.region}::document/AWS-StartPortForwardingSession"]
+        Resource = "${local.image_builder_ec2_arn}:instance/*"
+        Condition = {
+          StringEquals = {
+            "ssm:resourceTag/adp:image-builder"  = local.image_project_name
+            "ssm:resourceTag/adp:builder-caller" = "$${aws:userid}"
+          }
+          BoolIfExists = { "ssm:SessionDocumentAccessCheck" = "true" }
+        }
       },
       {
-        Sid      = "SessionManagerState"
-        Effect   = "Allow"
-        Action   = ["ssm:TerminateSession", "ssm:ResumeSession", "ssm:DescribeInstanceInformation", "ssm:DescribeSessions", "ssm:GetConnectionStatus"]
-        Resource = "*"
+        Sid       = "SessionManagerForwardingDocument"
+        Effect    = "Allow"
+        Action    = ["ssm:StartSession"]
+        Resource  = "arn:aws:ssm:${var.region}::document/AWS-StartPortForwardingSession"
+        Condition = { BoolIfExists = { "ssm:SessionDocumentAccessCheck" = "true" } }
+      },
+      {
+        # SSM adds this system tag with the caller's STS UserId, including the
+        # role session name. An ARN prefix guessed from that name is not enough.
+        Sid       = "SessionManagerOwnSessions"
+        Effect    = "Allow"
+        Action    = ["ssm:TerminateSession", "ssm:ResumeSession", "ssmmessages:OpenDataChannel"]
+        Resource  = "arn:aws:ssm:${var.region}:${var.account_id}:session/*"
+        Condition = { StringEquals = { "ssm:resourceTag/aws:ssmmessages:session-id" = "$${aws:userid}" } }
       },
       {
         Sid      = "PublicBaseAmiLookup"

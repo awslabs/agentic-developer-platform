@@ -22,7 +22,7 @@
  * 3. **Sign-in is one browser approval — no credential ever passes through a
  *    human.** `adp login` opens the browser, the user clicks Approve, done. One
  *    login serves every tool, because they share one token store; the pasted-
- *    token panel remains only as a collapsed fallback for headless machines.
+ *    token panel remains only as a collapsed compatibility fallback.
  *
  * Invariants worth preserving on edit:
  * - The base URL is resolved at runtime from the real origin. Never a placeholder.
@@ -61,11 +61,24 @@ export function buildAnthropicSettings(baseUrl: string) {
   return {
     env: {
       ANTHROPIC_BASE_URL: baseUrl,
+      CLAUDE_CODE_USE_BEDROCK: '0',
+      CLAUDE_CODE_SKIP_BEDROCK_AUTH: '0',
+      CLAUDE_CODE_USE_VERTEX: '0',
+      CLAUDE_CODE_USE_FOUNDRY: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+      CLAUDE_CODE_USE_MANTLE: '0',
+      CLAUDE_CODE_USE_GATEWAY: '0',
+      CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '0',
+      CLAUDE_CODE_API_KEY_HELPER_TTL_MS: '300000',
+      ANTHROPIC_BEDROCK_BASE_URL: '',
+      ANTHROPIC_API_KEY: '',
+      ANTHROPIC_AUTH_TOKEN: '',
+      CLAUDE_CODE_OAUTH_TOKEN: '',
     },
     apiKeyHelper: ADP_API_KEY_HELPER,
-    // 55 min — matches `cmd_token`'s refresh-on-expiry behaviour. NOT the
-    // 300000 from the legacy cli/claude-settings.example.json (bg-auth.sh era).
-    apiKeyHelperTtlMs: 3300000,
+    // Retained for older clients; current Claude uses the env TTL above.
+    apiKeyHelperTtlMs: 300000,
     permissions: { allow: ['WebSearch', 'WebFetch'] },
     model: 'global.anthropic.claude-opus-4-6-v1',
   };
@@ -195,7 +208,8 @@ function AdpPrereqItems() {
   return (
     <>
       <li>
-        <code className={CODE}>curl</code>, <code className={CODE}>jq</code> and{' '}
+        macOS or Linux with Bash, <code className={CODE}>curl</code>,{' '}
+        <code className={CODE}>jq</code> and Python 3.11 or newer available as{' '}
         <code className={CODE}>python3</code> on your PATH
       </li>
       <li>Signed in to this dashboard — you already are, or you could not see this page</li>
@@ -241,6 +255,12 @@ function SignInStep() {
     <>
       <p>Run this, then click Approve in the browser tab it opens:</p>
       <CodeSnippet>{'adp login'}</CodeSnippet>
+      <p>
+        For an email and password account, use the password method instead. Enter your password
+        at the hidden prompt and complete any requested verification:
+      </p>
+      <CodeSnippet>{'adp login --method password'}</CodeSnippet>
+      <p>No local AWS credentials, AWS CLI or administrator role are needed for password sign-in.</p>
       <p className="text-gray-500 dark:text-gray-400">
         The approval page shows the same short code as your terminal — confirm they match and
         approve. Your machine receives a short-lived credential that refreshes itself in the
@@ -256,25 +276,61 @@ function SignInStep() {
       </p>
       <details className="mt-1">
         <summary className={SUMMARY}>
-          On a headless machine (SSH, no browser)? Use a pasted token instead
+          On a headless machine (SSH, no browser)?
         </summary>
         <div className="mt-2 space-y-2">
           <p>
-            Where no browser can open, seed the CLI from this browser session: run{' '}
-            <code className={CODE}>adp import</code> and paste the revealed refresh token when
-            prompted.
+            Run this in the SSH terminal, open the printed approval URL on your own computer,
+            and approve after checking that the short codes match:
           </p>
-          <ConnectCliPanel />
+          <CodeSnippet>{'adp login --no-browser'}</CodeSnippet>
+          <p>No local AWS credentials or token copying are needed.</p>
+          <p>Email and password accounts can run <code className={CODE}>adp login --method password</code> directly in the SSH terminal.</p>
+          <details>
+            <summary className={SUMMARY}>Compatibility fallback: import a browser refresh token</summary>
+            <p className="mt-2">
+              This fallback requires AWS CLI. Run <code className={CODE}>adp import</code> and
+              paste the revealed refresh token at its hidden prompt.
+            </p>
+            <ConnectCliPanel />
+          </details>
         </div>
       </details>
       <details className="mt-1">
         <summary className={SUMMARY}>
-          Have a Cognito password? (accounts not created via GitHub sign-in)
+          First administrator, before GitHub sign-in is configured?
         </summary>
         <p className="mt-2">
-          <code className={CODE}>adp login</code> uses browser approval. For the interactive password
-          flow, call the underlying helper directly:{' '}
-          <code className={CODE}>~/.adp/bin/bg-cognito-auth.sh login</code>
+          Use your Cognito administrator username and password. Native administrator login
+          handles password-change and MFA challenges without AWS CLI:
+        </p>
+        <CodeSnippet>{'adp admin login\nadp admin setup'}</CodeSnippet>
+        <p>
+          Without a Bedrock routing rule for your organization, the Bedrock setup step stays
+          pending. Model calls can still use the platform default. Run{' '}
+          <code className={CODE}>adp bedrock status</code> to inspect your route, then send a
+          prompt with Claude Code or Codex to verify model access.
+        </p>
+        <p>
+          Other users should use the sign-in method enabled by their administrator.
+        </p>
+      </details>
+      <details className="mt-1">
+        <summary className={SUMMARY}>Belong to more than one organization?</summary>
+        <p className="mt-2">
+          ADP calls an organization a tenant. If your login has more than one, choose an ID
+          from the list before launching a tool:
+        </p>
+        <CodeSnippet>{'adp tenant list\nadp tenant use TENANT_ID\nadp tenant current'}</CodeSnippet>
+        <p>
+          Replace <code className={CODE}>TENANT_ID</code> with an ID from the list. This saves
+          your choice for this login and gateway; it does not grant access to another
+          organization. With one organization, ADP selects it automatically.
+        </p>
+        <p>
+          New <code className={CODE}>adp claude</code> and{' '}
+          <code className={CODE}>adp codex</code> sessions use your selection. Already running
+          sessions keep their original organization.
         </p>
       </details>
     </>
@@ -351,7 +407,6 @@ function RawScriptFallback({
 export function SetupInstructions() {
   const baseUrl = getGatewayBaseUrl();
   const anthropicSettings = JSON.stringify(buildAnthropicSettings(baseUrl), null, 2);
-  const bedrockSettings = JSON.stringify(buildBedrockSettings(baseUrl), null, 2);
   const codexConfigToml = buildCodexConfigToml();
 
   // --- Claude Code tab: one self-contained flow, numbered from 1 -------------
@@ -360,6 +415,9 @@ export function SetupInstructions() {
       title: 'Prerequisites',
       body: (
         <ul className="list-disc space-y-1">
+          <li>
+            Node.js and npm, using a Node.js version supported by Claude Code, for the npm install below
+          </li>
           <li>
             Claude Code installed (
             <code className={CODE}>npm install -g @anthropic-ai/claude-code</code>)
@@ -392,11 +450,11 @@ export function SetupInstructions() {
             <summary className={SUMMARY}>What it writes</summary>
             <div className="mt-2 space-y-2">
               <p>
-                The Bedrock env block plus the token helper. Base URL is this deployment's real
+                The Anthropic Messages API settings plus the renewable token helper. Base URL is this deployment's real
                 gateway URL (no <code className={CODE}>/v1</code> suffix — Claude Code appends the
                 API path itself):
               </p>
-              <CodeSnippet>{bedrockSettings}</CodeSnippet>
+              <CodeSnippet>{anthropicSettings}</CodeSnippet>
             </div>
           </details>
         </>
@@ -406,11 +464,11 @@ export function SetupInstructions() {
       title: 'Run Claude Code',
       body: (
         <>
-          <CodeSnippet>claude</CodeSnippet>
+          <CodeSnippet>{'adp claude'}</CodeSnippet>
           <p>
-            Claude Code calls <code className={CODE}>adp token</code> automatically via{' '}
-            <code className={CODE}>apiKeyHelper</code> and refreshes on its own — you should not need
-            to run anything by hand again.
+            The launcher uses your selected ADP deployment and organization. Claude Code calls{' '}
+            <code className={CODE}>adp token</code> automatically via{' '}
+            <code className={CODE}>apiKeyHelper</code> and refreshes on its own.
           </p>
           <RawScriptFallback
             baseUrl={baseUrl}
@@ -437,9 +495,11 @@ export function SetupInstructions() {
       title: 'Prerequisites',
       body: (
         <ul className="list-disc space-y-1">
-          <li>Codex CLI installed</li>
           <li>
-            <code className={CODE}>python3</code> (stdlib only — macOS and Linux ship it)
+            Node.js and npm, using a Node.js version supported by Codex, for the npm install below
+          </li>
+          <li>
+            Codex CLI installed (<code className={CODE}>npm install -g @openai/codex</code>)
           </li>
           <AdpPrereqItems />
         </ul>
@@ -496,10 +556,9 @@ export function SetupInstructions() {
           <p className="text-gray-500 dark:text-gray-400">
             Want the bare <code className={CODE}>codex</code> command to work too? Run{' '}
             <code className={CODE}>adp daemon install</code> once (macOS) to keep the proxy always
-            up; <code className={CODE}>adp daemon uninstall</code> removes it. For Claude Code there
-            is an <code className={CODE}>adp claude</code> for symmetry, but it is optional — bare{' '}
-            <code className={CODE}>claude</code> already works, because it refreshes its own token
-            per request.
+            up; <code className={CODE}>adp daemon uninstall</code> removes it. With multiple
+            deployments or organizations, use <code className={CODE}>adp codex</code> or{' '}
+            <code className={CODE}>adp claude</code> so each new session uses your selected target.
           </p>
           <p className="text-gray-500 dark:text-gray-400">
             Codex sends <code className={CODE}>ADP_GATEWAY_DUMMY</code> as its bearer token, and the
@@ -719,16 +778,65 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
 
       <section className="space-y-4">
         <SectionHeading title="Verify">
-          One check, whichever tool you set up.
+          Check model access and any ADP tools you plan to use.
         </SectionHeading>
         <Card>
-          <CardTitle>Verify it works</CardTitle>
+          <CardTitle>Verify model access</CardTitle>
           <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
             Send a message from the app or CLI you configured, then open the <strong>Log Viewer</strong>{' '}
             in this dashboard. Your request should appear there within a few seconds — that confirms traffic
             is flowing through the gateway and being metered against your account. If it does not,
             see Troubleshooting below.
           </p>
+        </Card>
+        <Card>
+          <CardTitle>Verify ADP tools in Claude Code or Codex</CardTitle>
+          <div className="mt-2 text-sm space-y-2 text-gray-700 dark:text-gray-300">
+            <p>
+              Client setup registers the <code className={CODE}>adp-tools</code> MCP server.
+              Browser, Web Search and Web Answers also need the tools service installed on this
+              deployment and access enabled for your organization. A successful model reply
+              does not verify these tools.
+            </p>
+            <p>Check live access for your selected deployment and organization:</p>
+            <CodeSnippet>{'adp tools status --access --json'}</CodeSnippet>
+            <p>
+              Review any reported reasons. If tools are unavailable or disabled, ask your
+              administrator to check service installation and organization permissions.
+              Administrators can enable tools and set a maximum cost per call in{' '}
+              <a href="/admin/tools" className="underline">Tool access</a>.
+              Team restrictions still apply. Review your consent in{' '}
+              <a href="/settings/tools" className="underline">Settings → Tools</a>.
+            </p>
+            <p>
+              Browser permissions are separate. Open browser, Inspect page and Close browser do
+              not include Interact with page (<code className={CODE}>browser.step</code>), which
+              is needed to follow links, scroll or wait for content. Administrators enable each
+              permission in <a href="/admin/tools" className="underline">Tool access</a>;
+              team restrictions and your consent still apply.
+            </p>
+            <p>
+              Browser captures an initial view that may still show a loading screen. Inspect page
+              reads the last captured view. Use an enabled wait action to capture a later view
+              before inspecting again.
+            </p>
+            <p>Check your available budget before making a tool call:</p>
+            <CodeSnippet>{'adp budget me --period monthly --json'}</CodeSnippet>
+            <p>
+              Check registration with <code className={CODE}>claude mcp list</code> or{' '}
+              <code className={CODE}>codex mcp list</code>, then ask your configured client:
+            </p>
+            <CodeSnippet>{'List the tools available from adp-tools. Do not call any of them.'}</CodeSnippet>
+            <p>
+              Confirm the expected tool names appear. An empty listing or connection error means
+              live tools have not been verified, even when the server is registered.
+            </p>
+            <p>
+              This checks tool discovery. To verify a tool works, make a call within your
+              configured cost limit and check its result. After using Browser, close the session
+              and confirm it has closed.
+            </p>
+          </div>
         </Card>
       </section>
     </div>

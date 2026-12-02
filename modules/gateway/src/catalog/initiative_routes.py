@@ -172,7 +172,9 @@ async def scoped_project(db: AsyncSession, actor: TokenContext, member, project_
 
 
 async def native_work_verified(actor: TokenContext, reference: NativeWorkRef) -> bool | None:
-    return None
+    from .native_work import verify
+
+    return await verify(actor, reference)
 
 
 async def contribution_view(row: ContributionVersion, actor: TokenContext, effective_at: datetime | None = None, sources: set[str] | None = None):

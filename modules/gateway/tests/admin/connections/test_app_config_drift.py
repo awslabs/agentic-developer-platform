@@ -54,10 +54,14 @@ GOOD_PERMISSIONS = {
     "issues": "write",
     "pull_requests": "write",
     "checks": "write",
+    "statuses": "read",
+    "administration": "read",
     "actions": "write",
     "workflows": "write",
+    "deployments": "read",
     "metadata": "read",
     "members": "read",
+    "emails": "read",
 }
 GOOD_EVENTS = [
     "issues",
@@ -170,8 +174,11 @@ class TestDiffAppConfig:
         assert result.webhook_url_matches is True
         assert result.events_match is True
 
-    @pytest.mark.parametrize("permission", ["actions", "workflows"])
-    def test_missing_workflow_permission_names_the_required_grant(self, permission):
+    @pytest.mark.parametrize(
+        "permission,level",
+        [("actions", "write"), ("workflows", "write"), ("emails", "read"), ("deployments", "read"), ("statuses", "read"), ("administration", "read")],
+    )
+    def test_missing_permission_names_the_required_grant(self, permission, level):
         from src.admin.connections.service import diff_app_config
 
         result = diff_app_config(
@@ -182,7 +189,7 @@ class TestDiffAppConfig:
         )
 
         assert result.permissions_match is False
-        assert any(permission in warning and "write" in warning for warning in result.warnings)
+        assert any(permission in warning and level in warning for warning in result.warnings)
 
     def test_revoked_event_subscription_is_drift(self):
         from src.admin.connections.service import diff_app_config

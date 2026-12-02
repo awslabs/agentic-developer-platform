@@ -1,0 +1,19 @@
+{
+  "product_id": "<resolved Product ID>",
+  "project_id": "<resolved Project ID>",
+  "org_id": "<resolved tenant ID>",
+  "spec_revision": "<reviewed source commit>",
+  "emitted_at": "<UTC emission timestamp>",
+  "home_repository": "aws-e/adp",
+  "repositories": {
+    "aws-e/adp": {
+      "provider_repository_id": "<verified numeric repository ID>",
+      "installation_id": "<verified numeric installation ID>"
+    }
+  },
+  "project_budget": {
+    "available_usd": null,
+    "cap_status": "none_metered",
+    "accounting_status": "unavailable"
+  }
+}

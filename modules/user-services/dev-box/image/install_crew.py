@@ -174,6 +174,18 @@ def _expose(root: Path) -> None:
                 os.chmod(entry, mode | 0o444)
 
 
+def cli_members(launcher: str) -> tuple:
+    """Use the CLI's own installer/update inventory; never execute it or scan caches."""
+    matches = re.findall(r'^CLI_FILES="([A-Za-z0-9_. -]+)"$', launcher, re.M)
+    if len(matches) != 1:
+        raise ValueError("Crew CLI inventory is missing or malformed")
+    names = tuple(matches[0].split())
+    if ("adp" not in names or len(names) != len(set(names))
+            or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) for name in names)):
+        raise ValueError("Crew CLI inventory is invalid")
+    return names
+
+
 def _unpack(bundle: Path, destination: Path) -> None:
     with tarfile.open(bundle, "r:gz") as archive:
         members = archive.getmembers()
@@ -188,11 +200,12 @@ def _unpack(bundle: Path, destination: Path) -> None:
                 "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
                 "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js",
-                "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp_common.py", "host/adp/adp_deployments.py",
-                "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
-                "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
+                "host/adp/adp", "host/glab", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
     if any(not (destination / path).is_file() for path in required):
         raise ValueError("Crew bundle is incomplete")
+    cli = destination / "host/adp"
+    if any(not (cli / name).is_file() for name in cli_members((cli / "adp").read_text())):
+        raise ValueError("Crew CLI bundle is incomplete")
 
 
 def install(manifest: dict, bundle: Path, *, prefix: Path = Path("/opt/adp/crew"),

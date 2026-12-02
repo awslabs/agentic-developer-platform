@@ -72,10 +72,9 @@ def test_backfill_preserves_existing_project_and_survives_code_rollback(pg_url):
         assert cur.fetchall() == before
 
 
-async def test_concurrent_run_capture_and_settlement_share_one_project(pg_url):
-    upgrade(pg_url)
-    seed(pg_url)
-    engine = create_async_engine(to_async_url(pg_url))
+async def test_concurrent_run_capture_and_settlement_share_one_project(pg_head_url):
+    seed(pg_head_url)
+    engine = create_async_engine(to_async_url(pg_head_url))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     client = fakeredis.aioredis.FakeRedis(decode_responses=True)
     store = ReservationStore(None, 120, client=client)

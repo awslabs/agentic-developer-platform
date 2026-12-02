@@ -221,7 +221,15 @@ def test_f03_authenticated_sigkill_keeps_sql_hold_and_journal_evidence(metering_
     assert receipts == usages == []
 
 
-async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(metering_db, journal, context, monkeypatch):
+@pytest.mark.parametrize("admission_delay_seconds", [0, 5.1])
+async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(metering_db, journal, context, monkeypatch, admission_delay_seconds):
+    """Test identity barriers after admission, independently of runner I/O latency."""
+    from src.budget import metering_admission
+
+    # Only freeze the send permit's monotonic clock. Receipt timestamps must
+    # continue to advance alongside PostgreSQL's attempt creation timestamps.
+    permit_time = metering_admission.monotonic()
+    monkeypatch.setattr(metering_admission, "monotonic", lambda: permit_time)
     await seed_person(metering_db, users=[("root-a", "tenant-1", "123"), ("root-b", "tenant-2", "125")])
     activate_person_scopes(
         metering_db,
@@ -251,6 +259,13 @@ async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(meter
         "Bearer scenario-different-person": different_person,
         "Bearer scenario-same-org": same_org,
     }
+    write_admission = journal[1].write_admission
+
+    async def delayed_admission(**kwargs):
+        await asyncio.sleep(admission_delay_seconds)
+        return await write_admission(**kwargs)
+
+    monkeypatch.setattr(journal[1], "write_admission", delayed_admission)
     calls = []
 
     async def provider(request):
@@ -259,13 +274,25 @@ async def test_f04_cross_org_person_barrier_does_not_block_disjoint_person(meter
             return httpx.Response(502, json={"error": "injected"})
         return billed_reply()
 
-    service, _, engine, route = service_for(metering_db, journal[1], context, provider)
+    service, admission, engine, route = service_for(metering_db, journal[1], context, provider)
+    prepare = admission.prepare
+
+    async def prepare_for_person_fault(**kwargs):
+        # This scenario tests the armed-hold/person barrier, not the service's
+        # five-second admission timeout. Delay the journal beyond that timeout
+        # to prove the fixture still reaches the intended fault. Keep the real
+        # send permit, unknown-hold and settlement deadlines unchanged.
+        assert 0 < kwargs["deadline"] - asyncio.get_running_loop().time() <= 5
+        kwargs["deadline"] = asyncio.get_running_loop().time() + 30
+        return await prepare(**kwargs)
+
+    monkeypatch.setattr(admission, "prepare", prepare_for_person_fault)
     authenticate_route(route, tokens, monkeypatch)
     set_model_resolver(ModelResolver(allowed_models_config={"tenant-1": ["openai.*"], "tenant-2": ["openai.*"]}))
     try:
         async with service._http_client, httpx.AsyncClient(transport=httpx.ASGITransport(app=route.app), base_url="http://test") as caller:
             first = await send(caller)
-            assert first.status_code == 502 and len(calls) == 1
+            assert first.status_code == 502 and len(calls) == 1, first.text
             initial, initial_scopes, initial_receipts, initial_usages = finance(metering_db)
             assert len(initial) == 1 and initial[0][2] == "dispatch_armed" and len(initial_scopes) > 3
             assert initial_receipts == initial_usages == []

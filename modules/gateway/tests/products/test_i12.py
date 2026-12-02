@@ -9,7 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from src.app import create_app
+from src import app as app_module
 from src.auth.cognito_jwt import CognitoTokenClaims
 from src.auth.dependencies import _cognito_claims_to_context, get_current_user
 from src.product_onboarding.callback_auth import PRODUCER, get_callback_user, mint_callback_token, signing_key
@@ -351,7 +351,20 @@ def recovery_path(callback):
 
 @asynccontextmanager
 async def restarted_gateway(test_engine, actor, *, callback_actor=None):
-    restarted = create_app()
+    required = {
+        "src.products.source_routes",
+        "src.product_onboarding.routes",
+        "src.product_onboarding.handoffs",
+        "src.product_onboarding.callbacks",
+        "src.product_onboarding.recovery",
+    }
+    assert required <= set(app_module.UNIT_MODULES)
+    # Rebuild application state and middleware for every restart, retaining the
+    # production route order without registering unrelated Gateway endpoints.
+    modules = [name for name in app_module.UNIT_MODULES if name in required]
+    with pytest.MonkeyPatch.context() as registration:
+        registration.setattr(app_module, "UNIT_MODULES", modules)
+        restarted = app_module.create_app()
 
     async def fresh_db():
         factory = async_sessionmaker(test_engine, expire_on_commit=False)

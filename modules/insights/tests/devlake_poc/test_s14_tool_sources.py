@@ -70,6 +70,41 @@ class ToolSourceLifecycleTest(unittest.TestCase):
         self.deleted.append(key)
         self.objects.pop(key)
 
+    def configure_providers(self):
+        self.provider_documents = {
+            "gitlab": {"id": 91, "name": "owned-test", "namespace": {"id": 12}},
+            "pagerduty": {"service": {"id": "service-91", "name": "shared-service"}},
+            "linear": {"data": {"team": {"id": "team-91", "name": "shared-team"}}},
+            "slack": {"ok": True, "channel": {"id": "channel-91", "name": "shared-channel", "team_id": "team-12"}},
+        }
+        self.provider_readers = {}
+        for provider in self.tools.TOOLS + self.tools.EXTERNAL:
+            binding = {"scope_id": "owned-scope", "reader_ref": "read-" + provider,
+                       "consent_ref": "consent-" + provider}
+            if provider in self.tools.TOOLS:
+                binding["bootstrap_ref"] = "bootstrap-" + provider
+            else:
+                if provider == "gitlab":
+                    binding["owner_ref"] = "owned-test-source"
+                binding["scope_id"] = {"gitlab": "91", "pagerduty": "service-91",
+                                       "linear": "team-91", "slack": "channel-91"}[provider]
+                binding["preservation"] = {
+                    "url": "https://" + provider + ".invalid/" + ("graphql" if provider == "linear" else "scope"),
+                    "namespace": {"gitlab": "12", "slack": "team-12"}.get(provider, "/"),
+                    "response_sha256": hashlib.sha256(json.dumps(self.provider_documents[provider]).encode()).hexdigest()}
+                self.provider_readers[binding["reader_ref"]] = {
+                    "authorization": "Bearer inert-fixture-token", "allowed_hosts": [provider + ".invalid"]}
+            self.config["bindings"][provider] = binding
+
+    def read_provider(self, url, authorization, hosts, **options):
+        provider = next(provider for provider in self.tools.EXTERNAL if url.startswith("https://" + provider + ".invalid/"))
+        self.assertEqual(authorization, "Bearer inert-fixture-token")
+        self.assertEqual(hosts, [provider + ".invalid"])
+        self.assertEqual(options, {"body": {"query": 'query { team(id: "team-91") { id name } }'}}
+                         if provider == "linear" else {})
+        document = copy.deepcopy(self.provider_documents[provider])
+        return document, hashlib.sha256(json.dumps(document).encode()).hexdigest()
+
     def test_register_before_partial_setup_and_readback_unavailable_sources(self):
         current = {"record": self.record}
         def read(role, **kwargs):
@@ -163,6 +198,94 @@ class ToolSourceLifecycleTest(unittest.TestCase):
         self.tools.cleanup(intent, self.inspect, self.delete, lambda: self.fail("duplicate receipt"), empty)
         self.assertEqual(len(self.deleted), 3)
         self.tools.validate(intent, self.record)
+
+    def test_finalized_readback_refuses_remaining_and_replaced_owned_resources(self):
+        intent = self.tools.plan(self.config, self.record, self.capacity)
+        self.record["tool_sources"] = intent
+        self.record["finalization_complete"] = True
+        self.tools.cleanup(intent, self.inspect, self.delete, lambda: None, lambda _: None)
+        observed = self.tools.observe_finalized(intent, self.record, self.inspect)
+        self.assertEqual(observed["scope"], "independent-tool-owned-absence")
+        self.assertEqual(observed["owned"], sorted(intent["receipts"]))
+        self.assertEqual(observed["unavailable_sources"], sorted(self.tools.TOOLS + self.tools.EXTERNAL))
+        self.record["tool_sources"] = copy.deepcopy(intent)
+        self.record["tool_sources"]["bindings"]["gitlab"] = {
+            "scope_id": "91", "reader_ref": "read", "consent_ref": "consent", "owner_ref": "owned-test-source"}
+        with self.assertRaisesRegex(ValueError, "ledger changed"):
+            self.tools.observe_finalized(intent, self.record, self.inspect)
+        self.record["tool_sources"] = intent
+        resource = intent["resources"][0]
+        self.create(self.manifest(intent, resource))
+        with self.assertRaisesRegex(ValueError, "remains"):
+            self.tools.observe_finalized(intent, self.record, self.inspect)
+
+    def test_configured_disposable_sources_are_verified_by_owned_absence(self):
+        for provider in self.tools.TOOLS:
+            self.config["bindings"][provider] = {
+                "scope_id": "owned-scope", "reader_ref": "read-" + provider,
+                "consent_ref": "consent-" + provider, "bootstrap_ref": "bootstrap-" + provider}
+        intent = self.tools.plan(self.config, self.record, self.capacity)
+        self.record["tool_sources"] = intent
+        for resource in intent["resources"]:
+            self.create(self.manifest(intent, resource))
+        self.tools.cleanup(intent, self.inspect, self.delete, lambda: None, lambda _: None)
+        self.record["finalization_complete"] = True
+        observed = self.tools.observe_finalized(intent, self.record, self.inspect)
+        self.assertEqual(observed["unverified_sources"], [])
+        self.assertEqual(observed["unavailable_sources"], sorted(self.tools.EXTERNAL))
+        self.assertEqual(set(observed["verified_sources"]), set(self.tools.TOOLS))
+
+    def test_external_preservation_requires_registered_baseline_and_fresh_read(self):
+        self.configure_providers()
+        intent = self.tools.plan(self.config, self.record, self.capacity)
+        self.record["tool_sources"] = intent
+        self.tools.cleanup(intent, self.inspect, self.delete, lambda: None, lambda _: None)
+        self.record["finalization_complete"] = True
+        observed = self.tools.observe_finalized(intent, self.record, self.inspect,
+                                               self.provider_readers, self.read_provider)
+        self.assertEqual(observed["unverified_sources"], [])
+        self.assertEqual(observed["unavailable_sources"], [])
+        for provider in self.tools.EXTERNAL:
+            self.assertEqual(observed["verified_sources"][provider]["status"], "preserved")
+        self.assertNotIn("inert-fixture-token", json.dumps(observed))
+        for provider in self.tools.EXTERNAL:
+            with self.subTest(provider=provider):
+                documents = copy.deepcopy(self.provider_documents)
+                self.provider_documents[provider] = {}
+                observed = self.tools.observe_finalized(intent, self.record, self.inspect,
+                                                       self.provider_readers, self.read_provider)
+                self.assertEqual(observed["unverified_sources"], [provider])
+                self.provider_documents = documents
+        self.assertEqual(self.tools.observe_finalized(intent, self.record, self.inspect)["unverified_sources"],
+                         sorted(self.tools.EXTERNAL))
+        intent["bindings"]["gitlab"]["preservation"]["response_sha256"] = "not-a-digest"
+        with self.assertRaisesRegex(ValueError, "pinned native baseline"):
+            self.tools.observe_finalized(intent, self.record, self.inspect, self.provider_readers, self.read_provider)
+
+    def test_preservation_refuses_wrong_scope_namespace_and_reader_destination(self):
+        self.configure_providers()
+        original = copy.deepcopy(self.config)
+        for field, value in (("scope_id", "92"), ("namespace", "13"), ("allowed_hosts", ["other.invalid"])):
+            with self.subTest(field=field):
+                self.config = copy.deepcopy(original)
+                readers = copy.deepcopy(self.provider_readers)
+                binding = self.config["bindings"]["gitlab"]
+                if field == "namespace":
+                    binding["preservation"][field] = value
+                elif field == "allowed_hosts":
+                    readers[binding["reader_ref"]][field] = value
+                else:
+                    binding[field] = value
+                intent = self.tools.plan(self.config, self.record, self.capacity)
+                self.record["tool_sources"] = intent
+                self.tools.cleanup(intent, self.inspect, self.delete, lambda: None, lambda _: None)
+                self.record["finalization_complete"] = True
+                observed = self.tools.observe_finalized(intent, self.record, self.inspect, readers, self.read_provider)
+                self.assertEqual(observed["unverified_sources"], ["gitlab"])
+        self.config = original
+        del self.config["bindings"]["gitlab"]["consent_ref"]
+        with self.assertRaisesRegex(ValueError, "scope, reader and consent"):
+            self.tools.plan(self.config, self.record, self.capacity)
 
 
     def test_explicit_kube_context_fingerprint_and_cleanup_rights(self):

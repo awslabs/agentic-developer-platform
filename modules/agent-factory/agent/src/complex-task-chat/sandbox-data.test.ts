@@ -21,11 +21,22 @@ const accepted = {
   system_prompt: GATEWAY_PROMPT, prompt_revision: 'chat-prompt-v1:intent-refinement:0123456789abcdef',
 };
 const PLATFORM_TOOL_NAMES = ['platform___my_flows', 'platform___my_agent_runs', 'platform___my_work_items', 'platform___my_budget'];
+const PRODUCT_ANSWER = {
+  sections: [{ title: 'Evidence', claims: [{ text: 'Repository one deploys in stages.', source_id: 'repo-one', kind: 'repository',
+    citation_id: 'a'.repeat(64), native_revision: 'repo-rev-7', analyzed_revision: 'repo-rev-7',
+    evidence: [{ ref: 'https://example.test/repo-one#L7' }], coverage: 'complete' },
+  { text: 'The guide requires a review.', source_id: 'guide-one', kind: 'guide',
+    citation_id: 'b'.repeat(64), native_revision: 'guide-rev-4', analyzed_revision: 'guide-rev-4',
+    evidence: [{ version_id: 'guide-rev-4', start: 0, end: 22 }], coverage: 'partial' }] }],
+  coverage: { status: 'partial', missing_sources: ['service'], unavailable_services: [] },
+  mixed_revisions: [], truncation: { truncated: false, omitted_at_least: { items: 0, tokens: 0 } }, corrections: [],
+};
 function platformListing(names = PLATFORM_TOOL_NAMES, withheld: Array<{ name: string; reason: string }> = []) {
   return { tools: names.map(name => ({ name, description: `${name} (read-only)`, inputSchema: { type: 'object' }, kind: 'first_party', read_only: true })),
     withheld, coverage: [{ source: 'tools.platform', status: 'available' }], policy_revision: 3, observed_at: stamp };
 }
 function platformResult(tool: string) {
+  if (tool === 'knowledge___explain') return PRODUCT_ANSWER;
   if (tool === 'platform___my_work_items') return { source: 'github.work_items', scope: 'owner', observed_at: stamp,
     window: { from: '2026-09-04T12:00:00Z', to: stamp }, coverage: [{ source: 'github.work_items', status: 'available' }], has_more: false, login: 'octocat',
     items: [{ kind: 'issue', repo: 'acme/widgets', number: 14, title: 'Story: ship the widget', state: 'open', relation: 'assigned',
@@ -667,6 +678,63 @@ describe('sandbox data wiring through real scoped clients and workspace files', 
       expect(result).toHaveLength(1);
       expect(JSON.parse(result[0][1]!.body as string)).toEqual({ ...scope, outcome: 'completed', message_id: 'assistant-result', evidence });
       expect(history.at(-1)).toMatchObject({ role: 'assistant', content: 'You are assigned acme/widgets#14 (Story: ship the widget).' });
+    });
+
+    it('invokes offered Product explain during a generated turn and delivers its cited claims with coverage', async () => {
+      listing = () => json(platformListing(['knowledge___explain']));
+      modelResponses.push({ content: [{ type: 'tool_use', id: 'call-explain', name: 'knowledge___explain',
+        input: { question: 'What changed?' } }], stop_reason: 'tool_use' },
+      { content: [{ type: 'text', text: 'Repository one deploys in stages.' }], stop_reason: 'end_turn' });
+      const context = await data.prepare();
+      expect(data.platformTools()).toEqual(['knowledge___explain']);
+      await expect(data.executeTool('knowledge___explain', { question: 'What changed?', product_id: 'foreign' }))
+        .rejects.toMatchObject({ code: 'invalid_request' });
+      await executeSandboxTurn({ client, data, turn: accepted, context }, cancellation.signal);
+      const invokes = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/model/invoke'))
+        .map(([, options]) => JSON.parse(options?.body as string));
+      expect(invokes).toHaveLength(2);
+      expect(invokes[0].request.tools.map((tool: { name: string }) => tool.name)).toContain('knowledge___explain');
+      expect(invokes[0].evidence).toBeUndefined();
+      const toolCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/tools/call'))!;
+      expect(JSON.parse(toolCall[1]!.body as string)).toEqual({ run_id: scope.run_id,
+        tool: 'knowledge___explain', arguments: { question: 'What changed?' },
+        request_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+      expect(invokes[1].request.messages.at(-1)).toMatchObject({ role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'call-explain', is_error: false,
+          content: expect.stringContaining('Repository one deploys in stages.') },
+      ] });
+      expect(invokes[1].evidence).toMatchObject({ status: 'partial', product_answer: PRODUCT_ANSWER,
+        coverage: [{ source: 'knowledge___explain:product_context', status: 'partial' }] });
+      const result = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/turn/result'))!;
+      expect(JSON.parse(result[1]!.body as string).evidence).toEqual(invokes[1].evidence);
+      expect(history.at(-1)?.content).toBe('Repository one deploys in stages.');
+    });
+
+    it.each([['repo-one'], ['repo-two']])('recovers from another generated explain call with source filter %s', async source => {
+      listing = () => json(platformListing(['knowledge___explain']));
+      modelResponses.push(
+        { content: [{ type: 'tool_use', id: 'first-explain', name: 'knowledge___explain',
+          input: { question: 'What changed?', source_filters: ['repo-one'] } }], stop_reason: 'tool_use' },
+        { content: [{ type: 'tool_use', id: 'second-explain', name: 'knowledge___explain',
+          input: { question: 'What changed?', source_filters: [source] } }], stop_reason: 'tool_use' },
+        { content: [{ type: 'text', text: 'Repository one deploys in stages.' }], stop_reason: 'end_turn' },
+      );
+      const context = await data.prepare();
+      await executeSandboxTurn({ client, data, turn: accepted, context }, cancellation.signal);
+      const calls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/tools/call'));
+      expect(calls).toHaveLength(1);
+      const invokes = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/model/invoke'))
+        .map(([, options]) => JSON.parse(options?.body as string));
+      expect(invokes).toHaveLength(3);
+      expect(invokes[2].request.messages.at(-1)).toMatchObject({ role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'second-explain', is_error: true,
+          content: expect.stringContaining('explain_turn_limit') },
+      ] });
+      expect(invokes[2].evidence.product_answer).toEqual(invokes[1].evidence.product_answer);
+      expect(invokes[2].evidence.product_answer.sections[0].claims).toEqual(
+        PRODUCT_ANSWER.sections[0].claims.map(claim => ({ ...claim, corrections: [] })),
+      );
+      expect(history.at(-1)?.content).toBe('Repository one deploys in stages.');
     });
 
     it('turns a refused or unavailable platform tool into a readable tool error and reports the gap as evidence', async () => {

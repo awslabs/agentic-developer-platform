@@ -20,9 +20,10 @@ import logging
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,9 +55,10 @@ from .aws_connection_authority import (
     require_assumed_identity,
     verified_connection_evidence,
 )
-from .cfn_template import build_launch_url, compute_role_arn, read_role_template
+from .cfn_template import PRODUCT_TEMPLATE_VERSION, SUPERPLANE_TEMPLATE_VERSION, build_launch_url, compute_role_arn, read_role_template
 from .middleware import get_current_user_context
 from .org_id_resolver import resolve_effective_org_id
+from .superplane_aws_connection import SuperplaneTarget, verify_superplane_target
 from .vault_routes import get_secrets_manager
 
 logger = logging.getLogger(__name__)
@@ -86,7 +88,7 @@ async def _resolve_user_id(cognito_sub: str, db: AsyncSession, *, org_id: str = 
     return user.id
 
 
-async def _owned_connection(credential_id: str, db: AsyncSession, db_user_id: str, org_id: str, *, lock=False) -> UserCredential:
+async def _owned_connection(credential_id: str, db: AsyncSession, db_user_id: str, org_id: str, *, lock=False, product_id=None) -> UserCredential:
     """Fetch one personal AWS connection **owned by this caller**, or 404.
 
     Ownership is expressed as part of the query rather than as a comparison
@@ -95,6 +97,12 @@ async def _owned_connection(credential_id: str, db: AsyncSession, db_user_id: st
     exactly this lookup on three paths (verify, setup, import reuse), and three
     hand-copied WHERE clauses is how one of them ends up missing a column.
     """
+    if product_id:
+        from .product_aws_authority import connection_for_product
+
+        return await connection_for_product(
+            db, credential_id=credential_id, product_id=product_id, org_id=org_id, user_id=db_user_id, manage=True, lock=lock
+        )
     return await owned_aws_connection(db, credential_id, db_user_id, org_id, lock=lock)
 
 
@@ -125,11 +133,26 @@ class ConnectStartRequest(BaseModel):
 
     nickname: str
     account_id: str
+    purpose: Literal["general", "superplane"] = "general"
+    superplane_target: SuperplaneTarget | None = None
     role_name: str = "ADP-Agent-Role"
+    permission_tier: Literal["read-only", "deploy"] = "read-only"
     agent_consent: bool = True
+    product_id: str | None = None
 
     validate_account_id = field_validator("account_id")(_validate_account_id)
     validate_nickname = field_validator("nickname")(_validate_nickname)
+
+    @model_validator(mode="after")
+    def validate_purpose(self):
+        if self.purpose == "superplane":
+            if not self.product_id or not self.superplane_target:
+                raise ValueError("Superplane requires a Product and existing cluster target details")
+            if self.permission_tier != "read-only":
+                raise ValueError("Superplane uses its own scoped policy; do not select a general access tier")
+        elif self.superplane_target is not None:
+            raise ValueError("Target details require the Superplane purpose")
+        return self
 
 
 class ConnectStartResponse(BaseModel):
@@ -141,6 +164,7 @@ class ConnectVerifyRequest(BaseModel):
     """Body for POST /auth/credentials/aws/verify."""
 
     credential_id: str
+    product_id: str | None = None
     #: Issue #5182. Re-run the real assume even on an already-verified row.
     #: ``adp aws verify`` exists to answer "does this work *now*", which a
     #: replayed verdict cannot. Defaults False so the UI's connect flow — where
@@ -161,6 +185,7 @@ class ConnectImportRequest(BaseModel):
     account_id: str
     role_arn: str
     agent_consent: bool = True
+    product_id: str | None = None
     # Kept as a null-only field so old clients fail explicitly instead of silently
     # believing their supplied trust value was accepted.
     external_id: None = None
@@ -258,11 +283,37 @@ async def connect_start(
     # (Issue #600: GitHub-federated users may have empty org_id in token)
     effective_org_id = await resolve_effective_org_id(token_context, db)
 
+    if data.product_id:
+        from .product_aws_authority import require_product_member
+
+        await require_product_member(db, user_id=db_user_id, org_id=effective_org_id, product_id=data.product_id, manage=True)
+        if not re.fullmatch(r"[A-Za-z0-9+=,.@_-]{1,54}", data.nickname):
+            raise HTTPException(422, detail={"message": "Use up to 54 letters, numbers, hyphens or underscores for the account name."})
+        existing = await db.scalar(
+            select(UserCredential).where(
+                UserCredential.org_id == effective_org_id,
+                UserCredential.product_id == data.product_id,
+                UserCredential.service == "aws",
+                UserCredential.expires_at.is_(None),
+                UserCredential.label == data.nickname,
+            )
+        )
+        if existing is not None:
+            raise HTTPException(409, detail={"message": "This account name already exists. Resume its setup or choose another name."})
+    elif data.permission_tier != "read-only":
+        raise HTTPException(422, detail={"message": "Personal quick-create connections use read-only access."})
+
+    target = data.superplane_target.model_dump() if data.superplane_target else None
+    region = target["region"] if target else "us-east-1"
+
     # Generate a unique external ID for confused-deputy protection
     external_id = str(uuid.uuid4())
 
     # Compute the expected role ARN
-    role_arn = compute_role_arn(data.account_id, data.nickname)
+    setup_nickname = data.nickname
+    if data.product_id:
+        setup_nickname = f"p-{data.product_id.replace('-', '')[:8]}-{data.nickname[:24]}-{uuid.uuid4().hex[:8]}"
+    role_arn = compute_role_arn(data.account_id, setup_nickname)
     await _require_customer_role(role_arn, db, effective_org_id, db_user_id)
 
     # Build the SM secret payload (same shape as #481 consumer expects)
@@ -271,7 +322,7 @@ async def connect_start(
             "role_arn": role_arn,
             "external_id": external_id,
             "account_id": data.account_id,
-            "default_region": "us-east-1",
+            "default_region": region,
         }
     )
 
@@ -281,7 +332,7 @@ async def connect_start(
         "aws",
         data.nickname,
         secret_payload,
-        user_sub=token_context.user_id,
+        **({"org_id": effective_org_id} if data.product_id else {"user_sub": token_context.user_id}),
     )
 
     # Create the DB row with status=pending in scopes JSON
@@ -289,7 +340,8 @@ async def connect_start(
         aws_external_id=external_id,
         agent_consent=data.agent_consent,
         org_id=effective_org_id,
-        user_id=db_user_id,
+        user_id=None if data.product_id else db_user_id,
+        product_id=data.product_id,
         service="aws",
         credential_type="aws_role",
         label=data.nickname,
@@ -298,6 +350,17 @@ async def connect_start(
             "account_id": data.account_id,
             "role_arn": role_arn,
             "status": "pending",
+            **({"purpose": data.purpose} if data.product_id else {}),
+            **({f"superplane_{key}": value for key, value in target.items()} if target else {}),
+            **(
+                {
+                    "permission_tier": "superplane-connectivity" if target else data.permission_tier,
+                    "source": "product_role",
+                    "setup_nickname": setup_nickname,
+                }
+                if data.product_id
+                else {}
+            ),
         },
     )
     db.add(cred)
@@ -311,11 +374,23 @@ async def connect_start(
     # policy's RequestTag condition will AccessDenied every call.
     launch_url = build_launch_url(
         credential_id=cred.id,
-        nickname=data.nickname,
+        nickname=setup_nickname,
         external_id=external_id,
         account_id=data.account_id,
         user_id=db_user_id,
         role_name=data.role_name,
+        region=region,
+        superplane_target=target,
+        **(
+            {
+                "template_version": SUPERPLANE_TEMPLATE_VERSION if target else PRODUCT_TEMPLATE_VERSION,
+                "product_id": data.product_id,
+                "tenant_id": effective_org_id,
+                "permission_tier": data.permission_tier,
+            }
+            if data.product_id
+            else {}
+        ),
     )
 
     logger.info(
@@ -347,7 +422,7 @@ async def connect_verify(
     # (Issue #600: GitHub-federated users may have empty org_id in token)
     effective_org_id = await resolve_effective_org_id(token_context, db)
 
-    cred = await _owned_connection(data.credential_id, db, db_user_id, effective_org_id, lock=True)
+    cred = await _owned_connection(data.credential_id, db, db_user_id, effective_org_id, lock=True, product_id=data.product_id)
     require_active_connection(cred)
 
     # Idempotency: already verified → no-op. Replay the stored routing
@@ -401,6 +476,7 @@ async def connect_verify(
         raise HTTPException(503, detail={"error": "connection_unavailable", "message": "The AWS connection could not be resolved."}) from None
     role_arn, external_id, _account_id = connection_material(secret_data, scopes, cred)
 
+    product_tags = {"product_id": cred.product_id, "tenant_id": cred.org_id} if cred.product_id else {}
     # Attempt STS AssumeRole using the existing service. user_id here must
     # match what the trust policy's RequestTag condition expects — the
     # Postgres users.id, not the Cognito sub (same as connect_start).
@@ -415,6 +491,7 @@ async def connect_verify(
             agent_id="connect-verify",
             task_id="verify",
             label=label,
+            **product_tags,
         )
     except STSAssumeError as exc:
         # Map STS error codes to user-friendly reasons
@@ -441,6 +518,7 @@ async def connect_verify(
             agent_id="connect-verify",
             task_id="verify",
             label=label,
+            **product_tags,
         )
     except STSAssumeError as exc:
         logger.warning("AWS ownership proof failed credential_id=%s code=%s", data.credential_id, exc.code)
@@ -451,13 +529,43 @@ async def connect_verify(
     # (single-user) or routing-capable v2 — so the routing registry and the admin
     # dropdowns can filter on it. A probe failure never downgrades `status`: a v1
     # connection is perfectly valid for its own read-only purpose.
-    routing_capable, routing_reason = await _probe_routing_capability(
-        role_arn=role_arn,
-        external_id=external_id,
-        default_region=secret_data.get("default_region", "us-east-1"),
-        user_id=db_user_id,
-        label=label,
-    )
+    if cred.product_id:
+        from .product_aws_verification import verify_product_trust
+
+        try:
+            await asyncio.to_thread(
+                verify_product_trust,
+                role_arn=role_arn,
+                external_id=external_id,
+                session_duration_seconds=900,
+                default_region=secret_data.get("default_region", "us-east-1"),
+                user_id=db_user_id,
+                agent_id="connect-verify",
+                task_id="verify",
+                label=label,
+                **product_tags,
+            )
+        except STSAssumeError:
+            return ConnectVerifyResponse(status="failed", reason="product_trust_verification_failed")
+        routing_capable, routing_reason = False, "product_scoped"
+    else:
+        routing_capable, routing_reason = await _probe_routing_capability(
+            role_arn=role_arn,
+            external_id=external_id,
+            default_region=secret_data.get("default_region", "us-east-1"),
+            user_id=db_user_id,
+            label=label,
+        )
+
+    if scopes.get("purpose") == "superplane":
+        reason = (
+            "superplane_target_mismatch"
+            if secret_data.get("default_region") != scopes.get("superplane_region")
+            else await asyncio.to_thread(verify_superplane_target, assumed, scopes, _account_id)
+        )
+        if reason:
+            logger.warning("Superplane connection check failed credential_id=%s reason=%s", data.credential_id, reason)
+            return ConnectVerifyResponse(status="failed", reason=reason)
 
     try:
         current_version = await asyncio.to_thread(sm.current_version_id, secret_arn)
@@ -465,7 +573,7 @@ async def connect_verify(
         current_version = None
     if current_version != version:
         raise connection_conflict()
-    cred = await _owned_connection(data.credential_id, db, db_user_id, effective_org_id, lock=True)
+    cred = await _owned_connection(data.credential_id, db, db_user_id, effective_org_id, lock=True, product_id=data.product_id)
     require_active_connection(cred)
     if cred.aws_verification_attempt != attempt or connection_binding(cred) != binding:
         raise connection_conflict()
@@ -538,6 +646,11 @@ async def connect_import(
     db_user_id = await _resolve_user_id(token_context.user_id, db, org_id=token_context.org_id, username=token_context.cognito_username)
     effective_org_id = await resolve_effective_org_id(token_context, db)
 
+    if data.product_id:
+        from .product_aws_authority import require_product_member
+
+        await require_product_member(db, user_id=db_user_id, org_id=effective_org_id, product_id=data.product_id, manage=True)
+
     if data.role_arn.split(":")[4] != data.account_id:
         raise HTTPException(
             status_code=422,
@@ -552,7 +665,8 @@ async def connect_import(
     existing = (
         await db.scalars(
             select(UserCredential).where(
-                UserCredential.user_id == db_user_id,
+                (UserCredential.product_id == data.product_id) if data.product_id else (UserCredential.user_id == db_user_id),
+                UserCredential.expires_at.is_(None) if data.product_id else True,
                 UserCredential.org_id == effective_org_id,
                 UserCredential.service == "aws",
                 UserCredential.credential_type == "aws_role",
@@ -589,14 +703,15 @@ async def connect_import(
                 "default_region": data.default_region,
             }
         ),
-        user_sub=token_context.user_id,
+        **({"org_id": effective_org_id} if data.product_id else {"user_sub": token_context.user_id}),
     )
 
     cred = UserCredential(
         aws_external_id=external_id,
         agent_consent=data.agent_consent,
         org_id=effective_org_id,
-        user_id=db_user_id,
+        user_id=None if data.product_id else db_user_id,
+        product_id=data.product_id,
         service="aws",
         credential_type="aws_role",
         label=data.nickname,
@@ -636,6 +751,7 @@ async def connect_import(
 async def connect_setup(
     credential_id: str,
     response: Response,
+    product_id: str | None = None,
     token_context: TokenContext = Depends(get_current_user_context),
     db: AsyncSession = Depends(get_db),
     sm: SecretsManagerHelper = Depends(get_secrets_manager),
@@ -656,7 +772,7 @@ async def connect_setup(
     effective_org_id = await resolve_effective_org_id(token_context, db)
     response.headers["Cache-Control"] = "no-store"
 
-    cred = await _owned_connection(credential_id, db, db_user_id, effective_org_id)
+    cred = await _owned_connection(credential_id, db, db_user_id, effective_org_id, product_id=product_id)
     scopes = cred.scopes or {}
 
     secret_data = json.loads(await asyncio.to_thread(sm.get_secret, cred.secret_arn))
@@ -664,7 +780,11 @@ async def connect_setup(
     role_arn = secret_data["role_arn"]
     region = secret_data.get("default_region", "us-east-1")
 
-    if scopes.get("source") == "imported_role" or not external_id or role_arn != compute_role_arn(secret_data["account_id"], cred.label):
+    if (
+        scopes.get("source") == "imported_role"
+        or not external_id
+        or role_arn != compute_role_arn(secret_data["account_id"], scopes.get("setup_nickname", cred.label))
+    ):
         raise HTTPException(
             status_code=409,
             detail={
@@ -676,15 +796,37 @@ async def connect_setup(
             },
         )
 
+    target = None
+    template_version = PRODUCT_TEMPLATE_VERSION if cred.product_id else "v1"
+    if scopes.get("purpose") == "superplane":
+        try:
+            target = SuperplaneTarget.from_scopes(scopes).model_dump()
+        except ValidationError:
+            raise connection_conflict("Saved Superplane target details are invalid.") from None
+        if not cred.product_id or region != target["region"]:
+            raise connection_conflict("Saved Superplane target does not match this connection.")
+        template_version = SUPERPLANE_TEMPLATE_VERSION
+
     launch_url = build_launch_url(
         credential_id=cred.id,
-        nickname=cred.label,
+        nickname=scopes.get("setup_nickname", cred.label),
         external_id=external_id,
         account_id=secret_data["account_id"],
         user_id=db_user_id,
         region=region,
+        superplane_target=target,
+        **(
+            {
+                "template_version": template_version,
+                "product_id": cred.product_id,
+                "tenant_id": cred.org_id,
+                "permission_tier": scopes.get("permission_tier", "read-only"),
+            }
+            if cred.product_id
+            else {}
+        ),
     )
-    template = await asyncio.to_thread(read_role_template)
+    template = await asyncio.to_thread(read_role_template, template_version) if cred.product_id else await asyncio.to_thread(read_role_template)
 
     logger.info("AWS connect setup re-read credential_id=%s user=%s", cred.id, token_context.user_id)
     return ConnectSetupResponse(
@@ -701,6 +843,8 @@ async def connect_setup(
             role_arn=role_arn,
             region=region,
             template=template,
+            purpose=scopes.get("purpose", "general"),
+            **({"product_id": cred.product_id} if cred.product_id else {}),
         ),
     )
 
@@ -731,6 +875,11 @@ async def _require_customer_role(role_arn, db, org_id, user_id):
 def _import_response(cred, *, reused):
     from .cfn_template import get_gateway_role_arn
 
+    tags = (
+        {"aws:RequestTag/adp:product_id": cred.product_id, "aws:RequestTag/adp:tenant_id": cred.org_id}
+        if cred.product_id
+        else {"aws:RequestTag/adp:user_id": cred.user_id}
+    )
     return ConnectImportResponse(
         credential_id=cred.id,
         account_id=cred.scopes["account_id"],
@@ -753,7 +902,7 @@ def _import_response(cred, *, reused):
                     "Condition": {
                         "StringEquals": {
                             "sts:ExternalId": cred.aws_external_id,
-                            "aws:RequestTag/adp:user_id": cred.user_id,
+                            **tags,
                         }
                     },
                 },
@@ -762,7 +911,7 @@ def _import_response(cred, *, reused):
                     "Effect": "Allow",
                     "Principal": {"AWS": get_gateway_role_arn()},
                     "Action": "sts:TagSession",
-                    "Condition": {"StringEquals": {"aws:RequestTag/adp:user_id": cred.user_id}},
+                    "Condition": {"StringEquals": tags},
                 },
             ],
         },

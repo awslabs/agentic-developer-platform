@@ -50,10 +50,10 @@ CONTRACT = "protected-merged-delivery-settlement/v1"
 def snapshot_verification(verification):
     """Compare stable provider evidence, preserving every raw source for audit."""
     sources = []
-    semantic_sources = dict.fromkeys(SEMANTIC_SOURCE_KINDS, 0)
+    semantic_sources = dict.fromkeys(SEMANTIC_SOURCE_KINDS | {"ci_requirements"}, 0)
     for source in verification["check_sources"]:
         kind = source.get("kind") if isinstance(source, dict) else None
-        require(isinstance(kind, str) and kind in SEMANTIC_SOURCE_KINDS, "merge_evidence_unavailable")
+        require(isinstance(kind, str) and kind in semantic_sources, "merge_evidence_unavailable")
         semantic_sources[kind] += 1
         raw = source.get("digest")
         semantic = source.get("semantic_digest")
@@ -68,6 +68,7 @@ def snapshot_verification(verification):
             for kind in ("pull_request", "pull_request_recheck", "repository_settings", "base_branch", "base_branch_recheck", "review_requirements")
         )
         and all(semantic_sources[kind] >= 1 for kind in ("branch_rules", "check_runs", "statuses", "reviews"))
+        and semantic_sources["ci_requirements"] <= 1
         and semantic_sources["branch_protection"] <= 1
         and semantic_sources["rules_capability_verification"] <= 1
         and semantic_sources["branch_protection"] + semantic_sources["rules_capability_verification"] >= 1,
@@ -155,7 +156,12 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
         in (
             {("deployment_pending", "runnable")}
             if delivery
-            else {("merge_ready", "runnable"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")}
+            else {
+                ("merge_ready", "runnable"),
+                ("merge_ready", "awaiting_external"),
+                ("awaiting_review", "runnable"),
+                ("awaiting_review", "awaiting_external"),
+            }
         ),
         "merge_settlement_phase_changed",
     )

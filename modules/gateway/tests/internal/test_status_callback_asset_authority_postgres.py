@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import json
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,7 +39,7 @@ async def assets(pg_url, monkeypatch):  # noqa: F811
         await db.execute(
             text("""CREATE TABLE knowledge_assets (
             id UUID PRIMARY KEY, tenant_id TEXT, owner_sub VARCHAR(256), status TEXT NOT NULL, source_ref TEXT,
-            status_detail JSONB, last_error TEXT, retry_count INT NOT NULL DEFAULT 0,
+            metadata JSONB DEFAULT '{}'::jsonb, status_detail JSONB, last_error TEXT, retry_count INT NOT NULL DEFAULT 0,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         )
         for statement in statements:
@@ -135,7 +136,8 @@ async def test_superseded_attempt_and_terminal_replay_are_denied(assets):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("publish_fails", [False, True])
-async def test_dispatch_reserves_once_before_publish_and_preserves_uncertain_attempt(assets, monkeypatch, publish_fails):
+@pytest.mark.parametrize("context_plan", [None, {"config_revision": 7}], ids=["without-plan", "with-plan"])
+async def test_dispatch_reserves_once_before_publish_and_preserves_uncertain_attempt(assets, monkeypatch, publish_fails, context_plan):
     from unittest.mock import AsyncMock
 
     from src.knowledge.dispatch import dispatch_ingestion, set_sqs_client
@@ -145,18 +147,18 @@ async def test_dispatch_reserves_once_before_publish_and_preserves_uncertain_att
     monkeypatch.setattr("src.knowledge.dispatch.admit_source", AsyncMock())
     asset = str(uuid.uuid4())
     source = "https://github.com/synthetic/repo"
+    metadata = {"label": "retained"}
     async with factory() as db:
         await db.execute(
-            text("INSERT INTO knowledge_assets(id,tenant_id,status,source_ref) VALUES(:id,'tenant-a','registered',:source)"),
-            {"id": asset, "source": source},
+            text("""INSERT INTO knowledge_assets(id,tenant_id,status,source_ref,metadata)
+            VALUES(:id,'tenant-a','registered',:source,CAST(:metadata AS jsonb))"""),
+            {"id": asset, "source": source, "metadata": json.dumps(metadata)},
         )
         await db.commit()
     messages = []
 
     class Queue:
         def send_message(self, **kwargs):
-            import json
-
             messages.append(json.loads(kwargs["MessageBody"]))
             if publish_fails:
                 raise TimeoutError("synthetic ambiguous send")
@@ -165,11 +167,16 @@ async def test_dispatch_reserves_once_before_publish_and_preserves_uncertain_att
     set_sqs_client(Queue())
     try:
         async with factory() as db:
-            result = await dispatch_ingestion(asset, "repo", source, "tenant-a", None, None, db)
+            result = await dispatch_ingestion(asset, "repo", source, "tenant-a", None, None, db, context_plan=context_plan)
         assert result is not publish_fails
         async with factory() as db:
-            assert not await dispatch_ingestion(asset, "repo", source, "tenant-a", None, None, db)
+            assert not await dispatch_ingestion(asset, "repo", source, "tenant-a", None, None, db, context_plan=context_plan)
+            stored_metadata = await db.scalar(text("SELECT metadata FROM knowledge_assets WHERE id=:id"), {"id": asset})
         assert len(messages) == 1
+        expected_metadata = dict(metadata)
+        if context_plan is not None:
+            expected_metadata["context_plan"] = {**context_plan, "attempt_id": messages[0]["ingestion_attempt_id"]}
+        assert stored_metadata == expected_metadata
         # Even an uncertain send could have delivered. Its reserved grant remains
         # valid until explicit reindex, and the dispatcher cannot send it twice.
         token = messages[0]["callback_grant"]

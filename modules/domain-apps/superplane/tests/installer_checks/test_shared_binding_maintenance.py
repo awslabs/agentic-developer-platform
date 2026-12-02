@@ -2,6 +2,8 @@
 
 import copy
 import json
+import shutil
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -355,6 +357,81 @@ def test_preservation_overrides_cannot_erase_future_lifecycle_guards(
     )
     with pytest.raises(Refusal, match="gained lifecycle"):
         maintenance.preservation_sources()
+
+
+def test_current_boundary_quota_precondition_is_preserved():
+    assert len(maintenance.preservation_sources()) == 2
+    lifecycle = maintenance.PRESERVATION["resource"]["aws_iam_policy"][
+        "agent_authority_boundary"
+    ]["lifecycle"]
+    assert lifecycle == {"ignore_changes": ["policy", "tags"]}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda text: text.replace("<= 6144", "<= 7000"),
+        lambda text: text.replace(
+            "    precondition {", "    prevent_destroy = true\n    precondition {"
+        ),
+        lambda text: text + "\n  lifecycle { ignore_changes = all }",
+    ],
+)
+def test_unreviewed_boundary_lifecycle_still_refused(tmp_path, monkeypatch, change):
+    monkeypatch.setattr(maintenance, "WEBHOOK", tmp_path)
+    (tmp_path / "agent-authority-boundary.tf").write_text(
+        'resource "aws_iam_policy" "agent_authority_boundary" {\n'
+        + change(maintenance.BOUNDARY_QUOTA_LIFECYCLE)
+        + "\n}\n"
+    )
+    (tmp_path / "secrets.tf").write_text(
+        'resource "aws_secretsmanager_secret" "marker_signing_key" {\n}\n'
+    )
+    with pytest.raises(Refusal, match="gained lifecycle"):
+        maintenance.preservation_sources()
+
+
+def test_native_terraform_override_retains_original_precondition(tmp_path):
+    terraform = shutil.which("terraform")
+    if terraform is None:
+        pytest.skip("Terraform is required for native override semantics")
+    (tmp_path / "main.tf").write_text("""
+variable "payload" { default = "exceeds" }
+resource "terraform_data" "guard" {
+  input = var.payload
+  lifecycle {
+    precondition {
+      condition = length(var.payload) <= 5
+      error_message = "Original quota precondition retained."
+    }
+  }
+}
+""")
+    (tmp_path / "maintenance_override.tf.json").write_text(
+        json.dumps(
+            {
+                "resource": {
+                    "terraform_data": {
+                        "guard": {"lifecycle": {"ignore_changes": ["input"]}}
+                    }
+                }
+            }
+        )
+    )
+
+    def run(*args):
+        return subprocess.run(
+            [terraform, f"-chdir={tmp_path}", *args, "-no-color"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    assert run("init", "-backend=false", "-input=false").returncode == 0
+    refused = run("plan", "-input=false")
+    assert refused.returncode == 1
+    assert "Original quota precondition retained." in refused.stderr
+    assert run("plan", "-input=false", "-var=payload=fits").returncode == 0
 
 
 class NativeOperation(maintenance.Maintenance):

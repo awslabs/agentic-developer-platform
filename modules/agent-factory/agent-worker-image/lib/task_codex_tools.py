@@ -6,13 +6,15 @@ an SDK continuation, and a duplicate claim never executes a tool again.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
+import time
 
 import rfc8785
 
-from lib.task_run_client import TaskRunClientError
+from lib.task_run_client import TaskRunClientError, TaskRunClientUnavailable
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 
@@ -82,17 +84,48 @@ def execute_codex_tool(client, *, task_id, attempt, frame, invoke):
     if claimed["operation_status"] != "pending" or not isinstance(owner, str) or not re.fullmatch(_UUID, owner):
         raise TaskRunClientError("Codex tool claim ownership unavailable")
 
-    def settle(status, content=None):
-        return client.tool_operation({"schema_version": "1.0", "action": "settle", "attempt": attempt,
-            "call_id": call["call_id"], "owner_token": owner, "status": status, "content": content, "is_error": False})
+    def settle(status, content=None, *, is_error=False):
+        body = {"schema_version": "1.0", "action": "settle", "attempt": copy.deepcopy(attempt),
+                "call_id": call["call_id"], "owner_token": owner, "status": status, "content": content, "is_error": is_error}
+        for retry in range(3):
+            try:
+                return client.tool_operation(copy.deepcopy(body))
+            except TaskRunClientUnavailable:
+                # The gateway accepts an identical settlement after a lost ACK,
+                # under current attempt/owner/authority checks. Retry only this
+                # immutable receipt, never the claim, tool or artifact upload.
+                if retry == 2:
+                    raise
+                time.sleep(retry + 1)
 
     try:
-        produced = invoke()
+        from lib.task_board_milestones import board_milestone_correction
+        from lib.task_tool_artifacts import publish_tool_result
+
+        correction = board_milestone_correction(client, attempt=attempt, tool=frame["tool"])
+        is_error = correction is not None
+        produced = ({**base, "operation_status": "confirmed", "result": correction,
+                     "artifact": publish_tool_result(client, attempt=attempt, result=correction)}
+                    if is_error else invoke())
         if (not isinstance(produced, dict) or any(produced.get(key) != value for key, value in base.items())
                 or produced.get("operation_status") not in {"confirmed", "pending", "unknown", "rejected"}):
             raise TaskRunClientError("Codex tool execution receipt invalid")
         status = produced["operation_status"]
         status = "unknown" if status == "pending" else status
+        if status == "confirmed" and frame["tool"] == "task_artifacts.read":
+            from lib.task_board_rejection import artifact_read_rejected
+            is_error = artifact_read_rejected(produced["result"], attempt=attempt, payload=frame["payload"])
+        if status == "confirmed" and frame["tool"] == "task_board.update":
+            from lib.task_board_rejection import board_update_rejected
+            is_error = board_update_rejected(produced.get("result"), attempt=attempt,
+                                            operation_id=frame["request_id"], payload=frame["payload"])
+        if status == "confirmed" and frame["tool"] == "validation.run" and not is_error:
+            if produced.get("result", {}).get("status") == "rejected":
+                from adp_platform_common.task_validation import is_check_rejection
+
+                if not is_check_rejection(produced["result"], attempt=attempt, payload=frame["payload"]):
+                    raise TaskRunClientError("Validation check rejection binding differs")
+                is_error = True
         content = _content({"result": produced.get("result"), "artifact": produced.get("artifact")}) if status == "confirmed" else None
     except Exception:
         # Execution may have happened. Retain an unknown result where current
@@ -103,11 +136,11 @@ def execute_codex_tool(client, *, task_id, attempt, frame, invoke):
             pass
         return {**base, "operation_status": "unknown", "result": {}, "error_code": "tool_outcome_unconfirmed"}
     try:
-        settled = settle(status, content)
+        settled = settle(status, content, is_error=is_error)
         if set(settled) != {"schema_version", "action", "receipt"}:
             raise TaskRunClientError("Unexpected tool settlement fields")
         row = receipt(settled, "settle")
-        if row["operation_status"] != status or row.get("content") != content or row.get("is_error") is not False:
+        if row["operation_status"] != status or row.get("content") != content or row.get("is_error") is not is_error:
             raise TaskRunClientError("Tool settlement differs from execution")
         return result(row)
     except Exception:

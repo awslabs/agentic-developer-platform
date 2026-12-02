@@ -19,9 +19,11 @@ from harness_jobs.identity import OperationRequest, OperationRefused
 from harness_jobs.inventory import AllocationResource, InventoryAuthority
 from harness_jobs.leases import acquire
 from superplane_executor.authority import VerifiedOperation
+from superplane_executor.hybrid_observation import require_original_instance
 from superplane_executor.node_command import execute
 from superplane_executor.node_command_journal import Journal
 from superplane_executor.node_command_plan import DOCUMENTS, canonical, digest
+from superplane_executor.plan import Plan
 from superplane_executor.provider import Provider
 from superplane_executor.workspace import Workspace
 from test_node_runners import manifest
@@ -29,6 +31,11 @@ from tests.conftest import admit_paid, requires_postgres
 from tests.test_admission_postgres import principal
 
 pytestmark = requires_postgres
+
+
+class NativeCommandPlan(SimpleNamespace):
+    join_path = Plan.join_path
+    require_supported_join = Plan.require_supported_join
 
 
 @pytest.fixture
@@ -80,6 +87,12 @@ async def native_command(pool, postgres_server):
                     {
                         "step_id": "3",
                         "provider": "aws",
+                        "operation_kind": "run-node-probe",
+                        "target": "original",
+                    },
+                    {
+                        "step_id": "4",
+                        "provider": "aws",
                         "operation_kind": "deploy",
                         "target": "original",
                     },
@@ -129,8 +142,9 @@ async def native_command(pool, postgres_server):
         {"Key": "superplane-org", "Value": lease.org_id},
         {"Key": "superplane-workspace", "Value": lease.workspace_id},
     ]
-    plan = SimpleNamespace(
+    plan = NativeCommandPlan(
         cleanup_graph=None,
+        hybrid=None,
         node_bootstrap={
             "version": 1,
             "runtime_manifest": runtime,
@@ -138,6 +152,7 @@ async def native_command(pool, postgres_server):
             "probe_wrapper_sha256": "d" * 64,
         },
         data={
+            "version": 4,
             "provider_account_id": "123456789012",
             "node_count": 1,
             "workload": {"command": ["/app/run"], "name": "batch"},
@@ -156,8 +171,8 @@ async def native_command(pool, postgres_server):
             }
         ],
     )
-    plan.resource_reference = (
-        lambda kind, value, region: f"arn:aws:ec2:{region}:123456789012:{kind}/{value}"
+    plan.resource_reference = lambda kind, value, region: (
+        f"arn:aws:ec2:{region}:123456789012:{kind}/{value}"
     )
     plan.node_config = lambda op: {
         "apiVersion": "node.eks.aws/v1alpha1",
@@ -421,6 +436,54 @@ async def test_same_tag_replacement_cannot_receive_original_bootstrap(native_com
     with pytest.raises(OperationRefused, match="original launch membership"):
         await run(f)
     assert f.state.sends == 0
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        "operation_keys='{}'",
+        "operation_id='different-operation'",
+        "provider_reference='arn:aws:ec2:us-east-1:123456789012:instance/i-22222222222222222'",
+    ],
+)
+async def test_hybrid_observation_requires_original_launch_membership(
+    native_command, tamper
+):
+    fixture = native_command
+    plan = Plan(
+        {
+            **fixture.plan.data,
+            "cluster_arn": "arn:aws:eks:us-west-2:123456789012:cluster/approved",
+            "regions": fixture.plan.region_bindings,
+        },
+        "original",
+        (),
+        node_bootstrap=fixture.plan.node_bootstrap,
+    )
+    assert plan.join_path("us-east-1") == "hybrid"
+    fixture.instance["SuperplaneRegion"] = "us-east-1"
+    fixture.instance["Tags"].append(
+        {"Key": "ray-cluster-name", "Value": plan.cloud_cluster_name}
+    )
+    await require_original_instance(
+        fixture.provider,
+        fixture.operation,
+        plan,
+        fixture.instance,
+        fixture.authorize,
+    )
+    async with fixture.pool.acquire() as connection:
+        await connection.execute(
+            f"UPDATE harness_allocation_resource SET {tamper} WHERE kind='instance'"
+        )
+    with pytest.raises(OperationRefused, match="original launch membership"):
+        await require_original_instance(
+            fixture.provider,
+            fixture.operation,
+            plan,
+            fixture.instance,
+            fixture.authorize,
+        )
 
 
 async def test_command_handle_retained_after_fence_revocation(

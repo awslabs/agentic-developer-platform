@@ -8,6 +8,11 @@ output "group_namespaces" {
   }
 }
 
+output "group_tenant_bindings" {
+  description = "Non-secret tenant ownership used to keep independent qualification fixtures out of retained groups."
+  value       = { for id, group in var.groups : id => { tenant_id = group.tenant_id, path = group.path } }
+}
+
 output "group_runner_resources" {
   description = "Exact per-group resources for the protected IAM and lifecycle handoff; contains no credential values."
   value = {

@@ -67,13 +67,51 @@ case "$1 $2" in
     esac ;;
   "s3api head-bucket") exit 0 ;;
   "dynamodb describe-table") echo '{"Table":{}}' ;;
-  "eks describe-cluster") echo "ACTIVE" ;;
+  "eks describe-cluster")
+    case "$*" in
+      *"--output json"*)
+        echo '{"cluster":{"arn":"arn:aws:eks:us-east-1:111122223333:cluster/adp-dev-eks-cluster",
+          "resourcesVpcConfig":{"vpcId":"vpc-0123456789abcdef0"}}}' ;;
+      *) echo "ACTIVE" ;;
+    esac ;;
+  "ec2 describe-vpcs")
+    echo '{"Vpcs":[{"VpcId":"vpc-0123456789abcdef0","OwnerId":"111122223333",
+      "CidrBlockAssociationSet":[{"CidrBlock":"10.80.0.0/16","CidrBlockState":{"State":"associated"}}]}]}' ;;
   "eks update-kubeconfig") exit 0 ;;
   "secretsmanager get-secret-value")
     echo '{"SecretString":"offline-scope-test-signing-key"}' ;;
-  "ssm get-parameters") echo '{"Parameters":[],"InvalidParameters":[]}' ;;
+  "ssm get-parameters")
+    case "$*" in
+      *product-profile-enabled*)
+        echo '{"Parameters":[],"InvalidParameters":["/adp/dev/gateway/product-profile-enabled"]}' ;;
+      *product-onboarding-enabled*)
+        echo '{"Parameters":[],"InvalidParameters":["/adp/dev/gateway/product-onboarding-enabled"]}' ;;
+      */gitlab/enabled*)
+        echo '{"Parameters":[],"InvalidParameters":["/adp/dev/gitlab/enabled","/adp/dev/gitlab/url"]}' ;;
+      *gateway/internal-alb-arn*)
+        echo '{"Parameters":[
+          {"Name":"/adp/dev/gateway/internal-alb-arn",
+           "Value":"arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/stub/0123456789abcdef"},
+          {"Name":"/adp/dev/gateway/internal-alb-dns","Value":"internal-alb.example.invalid"},
+          {"Name":"/adp/dev/gateway/internal-alb-security-group-ids","Value":"[\\"sg-example\\"]"}
+        ],"InvalidParameters":[]}' ;;
+      *) echo '{"Parameters":[],"InvalidParameters":[]}' ;;
+    esac ;;
   "ssm get-parameter")
     case "$*" in
+      *gateway/agent-control-cluster-pod-cidrs*)
+        echo "An error occurred (${TEST_LISTENER_CIDRS_ERROR:-ParameterNotFound}) when calling GetParameter" >&2
+        exit 254
+        ;;
+      *gateway/feature-agent-explanations*)
+        echo "An error occurred (${TEST_EXPLANATIONS_ERROR:-ParameterNotFound}) when calling GetParameter" >&2
+        exit 254
+        ;;
+      # The Tools resolver reads each binding with the deployment role's GetParameter permission.
+      */tools/target-role-arn*|*/tools/caller-role-arn*|*/tools/assertion-signing-key-arn*)
+        echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
+        exit 254
+        ;;
       *gateway/tool-adapter-config*|*gateway/platform-operator-role-arns*|*gateway/l5-consumer-targets*)
         echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
         exit 254
@@ -85,6 +123,10 @@ case "$1 $2" in
       *gateway/insights-results-bucket*)
         [ "${TEST_INSIGHTS_RESULTS_BUCKET+x}" = x ] || exit 254
         printf '%s\\n' "$TEST_INSIGHTS_RESULTS_BUCKET"
+        ;;
+      *gateway/feature-devlake-connectors*|*gateway/devlake-collection-enabled*)
+        [ "${TEST_DEVLAKE_MODE+x}" = x ] || exit 254
+        printf '%s\\n' "$TEST_DEVLAKE_MODE"
         ;;
       *model-root-bindings*|*arc-model-bindings*) echo '[]' ;;
       # Digest allowlists: empty means "no pinned images" (Terraform seeds " ").
@@ -115,6 +157,10 @@ esac
 # real rather than pretending to.
 _NOOP_STUB = "#!/usr/bin/env bash\ncat >/dev/null 2>&1 || true\nexit 0\n"
 _KUBECTL_STUB = """#!/usr/bin/env bash
+# No prepared Tools configuration exists; --ignore-not-found returns no object.
+if [ "$1 $2 $3" = "get configmap bedrockgateway-config" ]; then
+  exit 0
+fi
 if [ "$1 $2 $3" = "get scaledjob agent-gateway-worker" ]; then
   echo "111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-agent-gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   exit 0
@@ -246,6 +292,10 @@ def harness(tmp_path):
         "prepare-backends.py",
         "render-model-root-config.py",
         "resolve-ecr-image.py",
+        "load-profile-connector-settings.sh",
+        "product_profile_inputs.py",
+        "product_onboarding_inputs.py",
+        "gitlab_inputs.py",
     ):
         _write_exec(root / "platform" / "scripts" / name, (_DEPLOY_ALL.parent / name).read_text())
 
@@ -255,11 +305,119 @@ def harness(tmp_path):
         root / "modules/gateway/scripts/sync-gateway-engine.py",
         '#!/usr/bin/env python3\nprint("STUB-ENGINE-ALIGNMENT")\n',
     )
+    # Exact control ownership, retention and import inputs have dedicated
+    # selector/installer tests. This phase-scope harness has no Terraform state.
+    _write_exec(
+        root / "platform/scripts/agent_control_inputs.py",
+        "#!/usr/bin/env python3\nimport sys\nsys.stdin.read()\nprint('{\"feature_agent_control_enabled\": true}')\n",
+    )
+    # Product activation's image/schema/served-client checks have dedicated
+    # contracts. Keep this scope harness offline while checking its phase order.
+    _write_exec(
+        root / "platform/scripts/activate-product-profile.py",
+        """#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+checkpoint = Path(sys.argv[sys.argv.index("--checkpoint") + 1])
+state = json.loads(checkpoint.read_text())
+assert all(state["phases"][phase] == "complete" for phase in ("gateway", "frontend"))
+assert state["notes"]["product-profile-selection"] in ("true", "false")
+print("STUB-PRODUCT-ACTIVATION")
+""",
+    )
+    # L5 runtime selection and serving readback have dedicated deployment tests.
+    # This scope harness has no installed L5 resources or real Kubernetes objects.
+    for helper in ("l5-archive-config.py", "l5-transform-config.py"):
+        _write_exec(
+            root / "modules/gateway/scripts" / helper,
+            '#!/usr/bin/env python3\nimport sys\nprint("STUB-L5-READBACK" if sys.argv[1] == "verify" else "")\n',
+        )
     # This suite exercises deploy phase selection without cloud calls. The
     # retirement helper's queue, identity and drain guards have their own tests.
     _write_exec(
         root / "platform/scripts/upgrade-chat.py",
         '#!/usr/bin/env python3\nimport sys\nprint("STUB-CHAT-RETIREMENT-" + sys.argv[1])\n',
+    )
+    # Worker identity/admission and model bootstrap have dedicated runtime and
+    # wiring tests. Keep their cloud operations stubbed while exercising the
+    # launcher's full startup path, including its journal and resume handling.
+    _write_exec(
+        root / "platform/scripts/worker_installation.py",
+        """#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+stage = sys.argv[1]
+path = Path(sys.argv[sys.argv.index("--directory") + 1]) / "worker-installation.json"
+if stage == "prepare":
+    # The webhook helper normally pins this image; that helper is also stubbed.
+    state = {"phase": "prepared", "worker_image": "111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-agent-runtime@sha256:" + "a" * 64}
+else:
+    state = json.loads(path.read_text())
+    state["phase"] = "ready" if stage == "complete" else stage
+path.write_text(json.dumps(state))
+print("STUB-WORKER-INSTALLATION-" + stage)
+""",
+    )
+    # Internal Task runtime checks/probes have dedicated contract suites. Keep
+    # these entrypoints offline too, while requiring proof before admission and
+    # preserving the engine hold until Task startup finishes in this fake repo.
+    _write_exec(
+        root / "platform/scripts/internal_tasks.py",
+        """#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("stage", choices=("prepare", "prepare_destination", "verify", "admit", "complete", "engine_ready"))
+parser.add_argument("--directory", required=True, type=Path)
+args = parser.parse_args()
+path = args.directory / "worker-installation.json"
+state = json.loads(path.read_text())
+task = state.setdefault("human_tasks", {})
+if args.stage == "engine_ready":
+    raise SystemExit(0 if task.get("phase") == "ready" else 1)
+print("STUB-INTERNAL-TASK-" + args.stage)
+if os.environ.get("TEST_INTERNAL_TASK_FAIL") == args.stage:
+    raise SystemExit(17)
+if args.stage == "prepare":
+    task["phase"] = "prepared"
+elif args.stage == "verify":
+    assert state["phase"] == "ready"
+elif args.stage == "admit":
+    assert task.get("model_proof", {}).get("status") == "ready"
+    task["phase"] = "admitting"
+elif args.stage == "complete":
+    assert task.get("phase") in ("admitting", "ready")
+    task["phase"] = "ready"
+path.write_text(json.dumps(state))
+""",
+    )
+    _write_exec(
+        root / "platform/scripts/task_model_readiness.py",
+        """#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+parser = argparse.ArgumentParser()
+parser.add_argument("--directory", required=True, type=Path)
+args = parser.parse_args()
+path = args.directory / "worker-installation.json"
+state = json.loads(path.read_text())
+assert state["phase"] == "ready"
+print("STUB-SUPERVISOR-MODEL-PROOF")
+if os.environ.get("TEST_MODEL_PROOF_FAIL") == "true":
+    raise SystemExit(17)
+state["human_tasks"]["model_proof"] = {"status": "ready"}
+path.write_text(json.dumps(state))
+""",
+    )
+    _write_exec(
+        root / "platform/scripts/bootstrap-model-defaults.py",
+        '#!/usr/bin/env python3\nprint("STUB-BOOTSTRAP-MODEL-DEFAULTS")\n',
     )
 
     # Use the real offline configuration validator before the stubbed cloud phases.
@@ -274,6 +432,8 @@ def harness(tmp_path):
     adapter_config_helper = Path("modules/gateway/scripts/tool-adapter-config.py")
     _write_exec(root / adapter_config_helper, (_REPO_ROOT / adapter_config_helper).read_text())
     for helper in (
+        Path("modules/gateway/scripts/live-explanation-config.py"),
+        Path("modules/gateway/scripts/tools-gateway-config.py"),
         Path("modules/gateway/scripts/platform-operator-roles.py"),
         Path("modules/gateway/src/l5_consumer_config.py"),
     ):
@@ -529,6 +689,19 @@ class TestNativeCredentialConfiguration:
         assert "Step 5/11" not in result.stdout
 
 
+class TestLiveExplanationConfiguration:
+    @pytest.mark.parametrize(
+        "error_variable,setting",
+        [("TEST_LISTENER_CIDRS_ERROR", "cidrs"), ("TEST_EXPLANATIONS_ERROR", "feature")],
+    )
+    def test_unreadable_configuration_stops_before_migration(self, harness, error_variable, setting):
+        result = harness("--gateway-only", env={error_variable: "AccessDeniedException"})
+        assert result.returncode != 0
+        assert f"Cannot resolve live explanation {setting}" in result.stderr
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
+        assert "Step 5/11" not in result.stdout
+
+
 class TestInsightsResultsConfiguration:
     @pytest.mark.parametrize("bucket", [None, "", "example-insights-results"])
     def test_optional_or_valid_bucket_allows_gateway_deployment(self, harness, bucket):
@@ -544,6 +717,22 @@ class TestInsightsResultsConfiguration:
         assert "Invalid Insights results bucket setting" in result.stdout
         assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
         assert "Step 5/11" not in result.stdout
+
+
+class TestOptionalDevLakeConfiguration:
+    @pytest.mark.parametrize("mode", [None, "false"])
+    def test_uninstalled_or_disabled_connectors_allow_gateway_deployment(self, harness, mode):
+        env = {} if mode is None else {"TEST_DEVLAKE_MODE": mode}
+        result = harness("--gateway-only", env=env)
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" in result.stdout
+
+    @pytest.mark.parametrize("mode", ["None", "enabled"])
+    def test_invalid_connector_mode_stops_before_migration(self, harness, mode):
+        result = harness("--gateway-only", env={"TEST_DEVLAKE_MODE": mode})
+        assert result.returncode != 0
+        assert "Invalid DevLake Gateway mode" in result.stdout + result.stderr
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
 
 
 class TestGatewayCapacityIntegration:
@@ -576,12 +765,16 @@ class TestSuperplaneModuleBoundary:
         assert result.returncode == 2
         assert "modules/domain-apps/superplane" in result.stderr
         assert "Step 1/11" not in result.stdout
+        assert "STUB-WORKER-INSTALLATION-" not in result.stdout
+        assert "STUB-BOOTSTRAP-MODEL-DEFAULTS" not in result.stdout
 
     def test_old_environment_opt_in_refuses_before_any_phase(self, harness):
         result = harness(env={"SUPERPLANE_ENABLED": "true"})
         assert result.returncode != 0
         assert "modules/domain-apps/superplane" in result.stdout
         assert "Step 1/11" not in result.stdout
+        assert "STUB-WORKER-INSTALLATION-" not in result.stdout
+        assert "STUB-BOOTSTRAP-MODEL-DEFAULTS" not in result.stdout
 
 
 class TestDefaultDeployIsUnchanged:
@@ -628,6 +821,36 @@ class TestDefaultDeployIsUnchanged:
     def test_gateway_admission_check_runs_with_the_gateway_phase(self, output):
         assert "STUB-RESTRICTED-ADMISSION" in phase_section(output, "gateway_deploy")
 
+    def test_full_deploy_finishes_worker_startup_before_success(self, output):
+        markers = (
+            "STUB-WORKER-INSTALLATION-prepare",
+            "STUB-WEBHOOK-INGRESS",
+            "STUB-WORKER-INSTALLATION-configure",
+            "STUB-WORKER-INSTALLATION-tick",
+            "STUB-INTERNAL-TASK-prepare",
+            "STUB-INTERNAL-TASK-prepare_destination",
+            "STUB-BOOTSTRAP-MODEL-DEFAULTS",
+            "STUB-WORKER-INSTALLATION-admit",
+            "STUB-WORKER-INSTALLATION-complete",
+            "STUB-INTERNAL-TASK-verify",
+            "STUB-SUPERVISOR-MODEL-PROOF",
+            "STUB-INTERNAL-TASK-admit",
+            "STUB-INTERNAL-TASK-complete",
+            "Deployment complete",
+        )
+        positions = [output.index(marker) for marker in markers]
+        assert positions == sorted(positions)
+
+    @pytest.mark.parametrize("env", [{"TEST_INTERNAL_TASK_FAIL": "verify"}, {"TEST_MODEL_PROOF_FAIL": "true"}])
+    def test_task_readiness_failure_stops_full_deploy_before_admission_or_success(self, harness, env):
+        result = harness(env=env)
+        assert result.returncode == 17, result.stdout[-2000:] + result.stderr
+        assert "STUB-WORKER-INSTALLATION-complete" in result.stdout
+        assert "STUB-INTERNAL-TASK-verify" in result.stdout
+        assert "STUB-INTERNAL-TASK-admit" not in result.stdout
+        assert "STUB-INTERNAL-TASK-complete" not in result.stdout
+        assert "Deployment complete" not in result.stdout
+
 
 class TestSiblingScopeFlagsUnaffected:
     """The pre-existing scope flags must behave exactly as they did before this change."""
@@ -639,6 +862,10 @@ class TestSiblingScopeFlagsUnaffected:
         assert_ran(result.stdout, "gateway_deploy")
         assert_skipped(result.stdout, "webhook_ingress")
         assert_skipped(result.stdout, "agent_factory")
+        assert "STUB-WORKER-INSTALLATION-" not in result.stdout
+        assert "STUB-BOOTSTRAP-MODEL-DEFAULTS" not in result.stdout
+        assert "STUB-INTERNAL-TASK-" not in result.stdout
+        assert "STUB-SUPERVISOR-MODEL-PROOF" not in result.stdout
 
     def test_agent_factory_only_skips_gateway_and_superplane(self, harness):
         result = harness("--agent-factory-only")
@@ -646,6 +873,8 @@ class TestSiblingScopeFlagsUnaffected:
         assert_skipped(result.stdout, "gateway_infra")
         assert_skipped(result.stdout, "gateway_deploy")
         assert_ran(result.stdout, "agent_factory")
+        assert "STUB-INTERNAL-TASK-" not in result.stdout
+        assert "STUB-SUPERVISOR-MODEL-PROOF" not in result.stdout
 
     def test_agent_context_only_skips_everything_else(self, harness):
         result = harness("--agent-context-only")
@@ -653,6 +882,8 @@ class TestSiblingScopeFlagsUnaffected:
         assert_skipped(result.stdout, "gateway_infra")
         assert_skipped(result.stdout, "agent_factory")
         assert_ran(result.stdout, "agent_context")
+        assert "STUB-INTERNAL-TASK-" not in result.stdout
+        assert "STUB-SUPERVISOR-MODEL-PROOF" not in result.stdout
 
 
 class TestLegacyDestroy:
@@ -779,7 +1010,13 @@ class TestChatRolloutMode:
         # The decision is in the checkpoint journal.
         journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))
         notes = json.loads(journal.read_text())["notes"]
-        assert notes == {"chat-mode": "delegated", "chat-exception": "#6937-evidence-7"}
+        assert notes == {
+            "chat-mode": "delegated",
+            "chat-exception": "#6937-evidence-7",
+            "gitlab-mode": "off",
+            "product-profile-selection": "false",
+            "product-onboarding-selection": "false",
+        }
 
     def test_delegated_refuses_before_the_chat_build_when_model_probing_is_off_under_enforced(self, harness):
         """Under chat_model_policy_posture=enforced every turn without probe evidence is 503 probing_disabled (#7967)."""
@@ -861,7 +1098,12 @@ class TestChatRolloutMode:
         assert "STUB-DEPLOY-CHAT-SCALEDJOB" not in section
         assert "legacy credentialed chat worker" in out and "remain" in out
         journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))
-        assert json.loads(journal.read_text())["notes"] == {"chat-mode": "keep-legacy"}
+        assert json.loads(journal.read_text())["notes"] == {
+            "chat-mode": "keep-legacy",
+            "gitlab-mode": "off",
+            "product-profile-selection": "false",
+            "product-onboarding-selection": "false",
+        }
 
 
 @pytest.mark.parametrize("flags", [(), ("--gateway-only",)])

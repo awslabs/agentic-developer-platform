@@ -47,6 +47,9 @@ export const OUTPUT_TOKEN_CEILING = 4096;
  * without spawning a process or reaching a model.
  */
 export interface HostBridge {
+  /** Only the L5 setup specialization uses this prepared Product read tool. */
+  executeSetup?(query: Record<string, unknown>): Promise<{ evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }>;
+  inspectSetup?(query: Record<string, unknown>): Promise<{ evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }>;
   /** Emit an authored progress update. Must reach the host before the run ends. */
   progress(message: string, stage: Stage): Promise<void>;
   /**
@@ -70,7 +73,7 @@ export interface HostBridge {
  * as zero cost or resent. So the engine cannot treat it as "try again".
  */
 export type ModelOutcome =
-  | { status: 'confirmed'; text: string }
+  | { status: 'confirmed'; text: string; content?: unknown[] }
   | { status: 'unknown' }
   | { status: 'rejected'; code: string; message: string };
 

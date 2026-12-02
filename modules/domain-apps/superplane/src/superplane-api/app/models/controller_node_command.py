@@ -19,7 +19,9 @@ from app.database import Base
 class ControllerNodeCommand(Base):
     __tablename__ = "controller_node_commands"
     __table_args__ = (
-        CheckConstraint("purpose IN ('node-bootstrap','node-api-dns-tls')"),
+        CheckConstraint(
+            "purpose IN ('node-bootstrap','node-api-dns-tls','hybrid-bootstrap')"
+        ),
         CheckConstraint(
             "state IN ('prepared','dispatching','accepted','running','succeeded','failed','uncertain')"
         ),

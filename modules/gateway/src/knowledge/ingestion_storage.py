@@ -8,6 +8,7 @@ import os
 from urllib.parse import urlsplit
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
@@ -17,7 +18,10 @@ MAX_OBJECT_BYTES = 512 * 1024 * 1024
 
 
 def client(service):
-    return boto3.client(service, region_name=os.environ.get("AWS_REGION", "us-east-1"))
+    # KMS-encrypted objects reject legacy SigV2 presigned requests in us-east-1.
+    # Keep the same object-scoped capabilities and enforce SigV4 at the signer.
+    options = {"config": Config(signature_version="s3v4")} if service == "s3" else {}
+    return boto3.client(service, region_name=os.environ.get("AWS_REGION", "us-east-1"), **options)
 
 
 def bucket_name():
@@ -84,7 +88,7 @@ def object_command(authority: IngestionAuthority, command: str, args: dict, *, s
         }
     if command == "head":
         result = head or s3.head_object(**params)
-        return {k: result[k] for k in ("ContentLength", "ContentType", "ETag") if k in result}
+        return {k: result[k] for k in ("ContentLength", "ContentType", "ETag", "VersionId") if k in result}
     if command == "get":
         return {"url": s3.generate_presigned_url("get_object", Params=params, ExpiresIn=300)}
     if command == "put":
@@ -169,16 +173,18 @@ def vector_command(authority: IngestionAuthority, command: str, args: dict):
         query = args.get("query_vector")
         if not isinstance(query, list) or len(query) != 1024 or any(type(n) not in (float, int) or not math.isfinite(n) for n in query):
             raise deny()
-        result = vectors.query_vectors(
-            **base,
-            queryVector={"float32": query},
-            topK=1,
-            filter={"$and": [{k: {"$eq": v}} for k, v in binding.items()]},
-            returnMetadata=False,
-            returnDistance=False,
-        )
-        # Read-back needs a count, never another document or raw vector.
-        return len(result.get("vectors", []))
+        # A filtered QueryVectors also requires GetVectors, even when metadata
+        # is not returned. Verify existence through the already-authorized key
+        # listing instead. Server-owned put validation binds every matching key
+        # to this asset/attempt and overwrites its ownership metadata.
+        token = None
+        while True:
+            page = vectors.list_vectors(**base, returnData=False, returnMetadata=False, **({"nextToken": token} if token else {}))
+            if any(value.get("key", "").startswith(prefix) for value in page.get("vectors", [])):
+                return 1  # Preserve the prior topK=1 existence result.
+            token = page.get("nextToken")
+            if not token:
+                return 0
     if command in {"clear", "prepare"}:
         # Retry output is namespaced by the current attempt. No old-generation
         # or other-asset records may be deleted by clear. Prepare removes only

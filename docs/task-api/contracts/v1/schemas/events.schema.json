@@ -43,6 +43,10 @@
       },
       "allOf": [
         {
+          "if": { "properties": { "type": { "const": "board.item.updated" } }, "required": ["type"] },
+          "then": { "properties": { "data": { "required": ["board_revision", "board_items"] } } }
+        },
+        {
           "if": { "properties": { "type": { "enum": ["task.accepted", "task.queued", "run.started"] } }, "required": ["type"] },
           "then": { "properties": { "data": { "required": ["status", "version"] } } }
         },
@@ -103,6 +107,7 @@
         "task.queued",
         "run.started",
         "progress.updated",
+        "board.item.updated",
         "artifact.created",
         "input.required",
         "input.accepted",
@@ -124,6 +129,8 @@
       "additionalProperties": false,
       "description": "Allowlisted data object. No free-form passthrough, no private model reasoning, no fabricated completion percentage.",
       "properties": {
+        "board_revision": { "type": "integer", "minimum": 1 },
+        "board_items": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "task-board.schema.json#/$defs/BoardProgressItem" } },
         "status": { "$ref": "common.schema.json#/$defs/task_status" },
         "version": { "$ref": "common.schema.json#/$defs/task_version" },
         "message": {
@@ -133,8 +140,8 @@
           "description": "Authored progress text naming evidence inspected or findings so far."
         },
         "stage": {
-          "enum": ["evidence_inventory", "analysis", "clarification", "synthesis"],
-          "description": "Investigator v1 stages from design section 3."
+          "enum": ["evidence_inventory", "analysis", "clarification", "synthesis", "implementation", "validation", "publication"],
+          "description": "Reported Task activity; semantic tool stages do not assert validation or delivery success."
         },
         "command_id": { "$ref": "common.schema.json#/$defs/command_id" },
         "command_status": { "$ref": "common.schema.json#/$defs/command_status" },
@@ -168,6 +175,9 @@
       "additionalProperties": false,
       "required": ["schema_version", "frame", "task_id", "version", "status", "high_water_cursor", "oldest_event_cursor"],
       "properties": {
+        "task_board": { "$ref": "task-board.schema.json#/$defs/BoardSnapshot" },
+        "validation_results": { "$ref": "validation-results.schema.json#/$defs/snapshot" },
+        "publication_status": { "$ref": "publication-status.schema.json#/$defs/snapshot" },
         "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
         "frame": { "const": "snapshot" },
         "task_id": { "$ref": "common.schema.json#/$defs/task_id" },
@@ -175,6 +185,8 @@
         "status": { "$ref": "common.schema.json#/$defs/task_status" },
         "high_water_cursor": { "$ref": "common.schema.json#/$defs/nullable_event_cursor" },
         "oldest_event_cursor": { "$ref": "common.schema.json#/$defs/nullable_event_cursor" },
+        "input_artifact_refs": { "type": "array", "maxItems": 4, "items": { "$ref": "public-api.schema.json#/$defs/attached_artifact_ref" } },
+        "consumed_artifact_refs": { "type": "array", "maxItems": 4, "items": { "$ref": "public-api.schema.json#/$defs/attached_artifact_ref" } },
         "advances_last_event_id": {
           "const": false,
           "description": "Fixed false. A snapshot frame must never be treated as a durable event cursor."

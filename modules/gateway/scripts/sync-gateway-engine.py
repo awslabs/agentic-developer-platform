@@ -32,6 +32,7 @@ def admission_settings(environment):
     # Product-bound delivery is a separate rollout decision. It must agree on
     # the reader and dispatcher, but need not equal the authority migration.
     settings['ADP_PRODUCT_STORY_DISPATCH_ENABLED'] = setting('ADP_PRODUCT_STORY_DISPATCH_ENABLED')
+    settings['ADP_GITLAB_FLOW_ENABLED'] = setting('ADP_GITLAB_FLOW_ENABLED')
     return settings
 
 
@@ -157,7 +158,7 @@ def synchronize(*, image, account, region, environment, namespace, verify_only=F
                     'kubectl', 'exec', 'pod/' + pod_name, '-n', namespace,
                     '-c', 'bedrockgateway', '--', 'python', '-S', '-c',
                     'import json,os; print(json.dumps({k:os.environ.get(k,"false") for k in '
-                    '["AGENT_AUTHORITY_ENABLED","ADP_WORK_CLAIMS_ENABLED","ADP_PRODUCT_STORY_DISPATCH_ENABLED"]}))',
+                    '["AGENT_AUTHORITY_ENABLED","ADP_WORK_CLAIMS_ENABLED","ADP_PRODUCT_STORY_DISPATCH_ENABLED","ADP_GITLAB_FLOW_ENABLED"]}))',
                 ]))
                 break
             except subprocess.CalledProcessError:

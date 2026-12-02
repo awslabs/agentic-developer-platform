@@ -53,11 +53,10 @@ def test_postgres_upgrade_installs_all_metering_tables(pg_url):
         assert cursor.fetchall() == [("product_scope_product_guard",)]
 
 
-def test_postgres_constraints_keep_receipts_and_tenant_links_intact(pg_url):
+def test_postgres_constraints_keep_receipts_and_tenant_links_intact(pg_head_url):
     import psycopg2
 
-    upgrade(pg_url, "head")
-    with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
+    with psycopg2.connect(pg_head_url) as connection, connection.cursor() as cursor:
         cursor.execute("INSERT INTO metering_scope_gates (scope_key, scope_kind, tenant_id) VALUES ('org:tenant-1', 'org', 'tenant-1')")
         cursor.execute(
             "INSERT INTO metering_attempts "

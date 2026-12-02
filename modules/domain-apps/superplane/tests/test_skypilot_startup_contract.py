@@ -335,24 +335,25 @@ def test_the_config_mount_does_not_make_the_home_directory_read_only(
     )
 
 
-def test_the_writable_home_volume_is_not_a_persistent_claim(api_container, pod_spec):
-    """Durable state lives in Postgres (U2 pinned `state_backend: postgres`).
+def test_the_writable_home_volume_has_an_explicit_state_class(api_container, pod_spec):
+    """Postgres retains cluster state, but this home also holds SQLite requests.
 
-    A PVC here would be a second, node-bound copy of state that disagrees with the database
-    after a reschedule — and StorageClasses are platform-owned in any case.
+    The current emptyDir discards request IDs on pod replacement. A candidate
+    upgrade cannot claim request continuity from the Postgres check alone.
     """
     env = _env(api_container)
     sky_dir = f"{env['HOME']['value']}/.sky"
     mounts = {m["mountPath"]: m for m in api_container.get("volumeMounts") or []}
     volume_name = mounts[sky_dir]["name"]
     volume = next(v for v in pod_spec["volumes"] if v["name"] == volume_name)
-    assert "persistentVolumeClaim" not in volume, (
-        f"{sky_dir} is backed by a PVC; SkyPilot's durable state belongs in Postgres"
-    )
-    assert "emptyDir" in volume
-    assert volume["emptyDir"].get("sizeLimit"), (
-        "the writable home volume is unbounded, so a log or lock leak fills the node's disk"
-    )
+    if "emptyDir" in volume:
+        assert volume["emptyDir"].get("sizeLimit"), (
+            "the writable home volume is unbounded, so a log or lock leak fills the node's disk"
+        )
+    else:
+        assert volume.get("persistentVolumeClaim", {}).get("claimName"), (
+            f"{sky_dir} needs an explicit volume for the SQLite request store"
+        )
 
 
 def test_the_database_reference_uses_the_env_var_the_package_reads(

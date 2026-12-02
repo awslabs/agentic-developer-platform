@@ -578,6 +578,18 @@ class BudgetEnforcementService:
         row here would let an agent pin its spend on an arbitrary human, which is
         exactly the forgery surface #4187/AD-1 closed.
         """
+        if context.auth_source == "iam" and context.requires_host_identity:
+            binding = context._protected_run_binding
+            if (
+                binding is None
+                or context._dev_box_host_run_id != binding.run_id
+                or run_id != binding.run_id
+                or context.attributed_org_id != binding.tenant_id
+                or context.attributed_user_id != binding.root_human_id
+            ):
+                raise RunBindingError("unverified_host", "Verified host budget identity is unavailable or mismatched.")
+            return binding
+
         if context.auth_source == "iam" and (
             context.agent_registry_id == "authority-worker"
             or (context.agent_registry_id == "scaledjob-worker" and context._protected_run_binding is not None)
@@ -1254,7 +1266,14 @@ class BudgetEnforcementService:
         context._run_scope_reservations = scopes
         context._budget_admission_targets = [*targets, *scopes]
         store = self._get_reservations()
-        if not store.enabled or not await store.observe(request_id, targets + scopes):
+        # Turning off cap checks must not discard a trustworthy request ceiling.
+        # A missing/expired quote still creates an explicitly unknown observation.
+        maximum = None
+        if context._policy_quote is not None and await self._confirm_policy_quote(context) is None:
+            maximum = context._policy_quote.maximum_cost_usd
+        observed = store.enabled and await store.observe(request_id, targets + scopes, maximum_usd=maximum)
+        context._budget_observation_bounded = bool(observed and maximum is not None)
+        if not observed:
             # Persist missing observation so a later ON cannot trust stale totals.
             # This records no amount and changes no existing reservation.
             key = flow_key(binding.tenant_id, binding.flow_id) if binding and binding.flow_id else "global"
@@ -1417,6 +1436,11 @@ class BudgetEnforcementService:
         already stopped.
         """
         if not context._budget_enforcement_enabled and (not usage_known or (context._policy_flow_target is not None and actual_cost_usd is None)):
+            if context._budget_observation_bounded:
+                # The entire provider ceiling was retained atomically at admission.
+                # Keep it on cancellation, upstream error or missing final usage;
+                # a subsequent trusted receipt can replace it with the actual cost.
+                return
             # Preserve all unbounded markers. No missing receipt becomes $0.
             async with self._get_session(accounting=True) as session:
                 if await session.get(BudgetAccountingGap, request_id) is None:
@@ -2489,7 +2513,7 @@ class BudgetEnforcementService:
         """
         return self._pricing.estimate_request_cost(model_id, request_body)
 
-    def estimate_cost_from_payload_size(self, model_id: str, content_length: int) -> Decimal:
+    def estimate_cost_from_payload_size(self, model_id: str, content_length: int, *, max_output_tokens: int | None = None) -> Decimal:
         """
         Estimate the cost of a request from its model and serialized size.
 
@@ -2500,11 +2524,12 @@ class BudgetEnforcementService:
         Args:
             model_id: Model ID for the request
             content_length: Value of the request's ``content-length`` header
+            max_output_tokens: Validated output ceiling from a bounded host request
 
         Returns:
             Estimated cost in USD
         """
-        return self._pricing.estimate_cost_from_payload_size(model_id, content_length)
+        return self._pricing.estimate_cost_from_payload_size(model_id, content_length, max_output_tokens=max_output_tokens)
 
     async def check_agent_budget(
         self,

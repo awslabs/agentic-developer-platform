@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import Response, APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +26,7 @@ from app.schemas.workspace import (
     WorkspaceListResponse,
     WorkspaceResponse,
 )
+from app.services.external_ownership import is_external_cluster
 from app.services.provisioning import (
     ProvisioningError,
     ProvisioningRefused,
@@ -63,6 +64,8 @@ def _effective_health_status(cluster: Cluster) -> str:
     If the last heartbeat is older than HEARTBEAT_STALE_THRESHOLD, the cluster
     is considered Degraded regardless of the last reported health status.
     """
+    if is_external_cluster(cluster):
+        return "Unknown"
     if cluster.last_heartbeat is None:
         return cluster.health_status or "Unknown"
 
@@ -85,6 +88,7 @@ def _workspace_to_response(
 ) -> WorkspaceResponse:
     """Convert a Workspace model + optional Cluster to a response schema."""
     cluster_health = None
+    external = is_external_cluster(cluster)
     if cluster:
         cluster_health = _effective_health_status(cluster)
 
@@ -97,13 +101,17 @@ def _workspace_to_response(
         cluster_id=cluster.id if cluster else None,
         cluster_name=cluster.name if cluster else None,
         cluster_region=observed_region,
-        cloud_provider=cluster.cloud_provider if cluster else (account.provider if account else None),
+        cloud_provider=cluster.cloud_provider
+        if cluster
+        else (account.provider if account else None),
         id=ws.id,
         org_id=ws.org_id,
         name=ws.name,
         isolation_mode=ws.isolation_mode,
         display_name=_make_display_name(ws.name, ws.isolation_mode),
-        status=ws.status,
+        status="registered"
+        if external and ws.status in {"Ready", "Active", "active"}
+        else ws.status,
         provisioning_operation_id=ws.provisioning_operation_id,
         is_default=ws.is_default,
         budget_max_daily_usd=ws.budget_max_daily_usd,
@@ -111,7 +119,7 @@ def _workspace_to_response(
         budget_max_gpus=ws.budget_max_gpus,
         agent_iam_role_arn=ws.agent_iam_role_arn,
         cluster_health=cluster_health,
-        last_heartbeat=cluster.last_heartbeat if cluster else None,
+        last_heartbeat=cluster.last_heartbeat if cluster and not external else None,
         created_at=ws.created_at,
         updated_at=ws.updated_at,
     )
@@ -319,6 +327,12 @@ async def create_workspace(
     from workspace_provisioning.shared_membership import approved_membership
 
     body = normalized_request(body)
+    from app.services.external_ownership import reject_external_adoption
+
+    try:
+        await reject_external_adoption(db, org_id, body)
+    except ProvisioningRefused as error:
+        raise HTTPException(409, str(error)) from None
     operation_request = _operation_request(body)
     existing = await _workspace_for_operation(db, org_id, body, operation_request)
     if existing is not None:
@@ -455,6 +469,8 @@ async def create_workspace(
 async def list_workspaces(
     request: Request,
     view: Literal["workspaces", "eligible-clusters"] = "workspaces",
+    product_id: str | None = None,
+    project_id: str | None = None,
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
 ) -> WorkspaceListResponse | EligibleClusterListResponse:
@@ -470,17 +486,102 @@ async def list_workspaces(
         .order_by(Workspace.created_at.desc())
     )
     workspaces = result.scalars().all()
+    product_scope = None
+    if product_id is not None:
+        from app.adapters.product_context import product_context
+        from app.auth import authorized_workspace_ids
+        from superplane_auth.policy import Permission
+
+        product_scope = getattr(request.state, "product_context", None)
+        if (
+            not product_scope
+            or product_scope.get("product_id") != product_id
+            or (
+                project_id is not None and product_scope.get("project_id") != project_id
+            )
+        ):
+            product_scope = await product_context(
+                request.headers.get("authorization"), product_id, project_id
+            )
+        caller = getattr(request.state, "caller", None)
+        if caller is None:
+            raise HTTPException(403, "Verified Product workspace identity required")
+        allowed = await authorized_workspace_ids(db, caller, Permission.READ)
+
+        def matches(ws):
+            try:
+                receipt = json.loads(ws.operation_request_json or "{}")
+                return (
+                    isinstance(receipt, dict)
+                    and ws.id in allowed
+                    and all(receipt.get(k) == v for k, v in product_scope.items())
+                )
+            except (ValueError, TypeError):
+                return False
+
+        from app.services.management_authorization import managed_binding
+
+        visible = []
+        for ws in workspaces:
+            binding = await managed_binding(db, ws)
+            if (
+                binding is not None
+                and all(binding.get(k) == v for k, v in product_scope.items())
+            ) or matches(ws):
+                visible.append(ws)
+        workspaces = visible
+    pending = [
+        ws
+        for ws in workspaces
+        if ws.status == "registering" and ws.shared_cluster_id is not None
+    ]
+    if pending:
+        from app.services.management_registration import observe_registration
+
+        for ws in pending:
+            await observe_registration(db, ws)
+        await db.commit()
+        for ws in pending:
+            await db.refresh(ws)
     cluster_ids = {ws.cluster_id for ws in workspaces if ws.cluster_id}
     account_ids = {ws.aws_account_id for ws in workspaces if ws.aws_account_id}
-    clusters = {c.id: c for c in (await db.scalars(
-        select(Cluster).where(Cluster.org_id == org_id, Cluster.id.in_(cluster_ids))
-    )).all()} if cluster_ids else {}
-    accounts = {c.id: c for c in (await db.scalars(
-        select(CloudAccount).where(CloudAccount.org_id == org_id, CloudAccount.id.in_(account_ids))
-    )).all()} if account_ids else {}
+    clusters = (
+        {
+            c.id: c
+            for c in (
+                await db.scalars(
+                    select(Cluster).where(
+                        Cluster.org_id == org_id, Cluster.id.in_(cluster_ids)
+                    )
+                )
+            ).all()
+        }
+        if cluster_ids
+        else {}
+    )
+    accounts = (
+        {
+            c.id: c
+            for c in (
+                await db.scalars(
+                    select(CloudAccount).where(
+                        CloudAccount.org_id == org_id, CloudAccount.id.in_(account_ids)
+                    )
+                )
+            ).all()
+        }
+        if account_ids
+        else {}
+    )
     return WorkspaceListResponse(
-        workspaces=[_workspace_to_response(ws, clusters.get(ws.cluster_id), accounts.get(ws.aws_account_id)) for ws in workspaces],
+        workspaces=[
+            _workspace_to_response(
+                ws, clusters.get(ws.cluster_id), accounts.get(ws.aws_account_id)
+            )
+            for ws in workspaces
+        ],
         total=len(workspaces),
+        **(product_scope or {}),
     )
 
 
@@ -503,7 +604,9 @@ async def list_eligible_clusters(
 
     try:
         eligible = await resolve_eligible_clusters(
-            db, org_id, caller=getattr(request.state, "caller", None),
+            db,
+            org_id,
+            caller=getattr(request.state, "caller", None),
             identity_reader=getattr(request.app.state, "current_identity_reader", None),
         )
     except ProvisioningRefused as exc:
@@ -542,31 +645,55 @@ async def get_workspace(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
         )
 
-    await _reconcile_workspace_teardown(workspace, org_id, db, open_if_missing=False)
+    if workspace.shared_cluster_id is not None and workspace.status == "registering":
+        from app.services.management_registration import observe_registration
+
+        await observe_registration(db, workspace)
+        await db.commit()
+        # Registration expires the database-generated updated_at value.
+        # Load it asynchronously before the synchronous response serializer.
+        await db.refresh(workspace)
+    elif workspace.shared_cluster_id is None:
+        await _reconcile_workspace_teardown(
+            workspace, org_id, db, open_if_missing=False
+        )
 
     # Fetch associated cluster health if available
     cluster: Cluster | None = None
     if workspace.cluster_id:
         cluster_result = await db.execute(
-            select(Cluster).where(Cluster.id == workspace.cluster_id, Cluster.org_id == org_id)
+            select(Cluster).where(
+                Cluster.id == workspace.cluster_id, Cluster.org_id == org_id
+            )
         )
         cluster = cluster_result.scalar_one_or_none()
 
-    account = await db.scalar(select(CloudAccount).where(
-        CloudAccount.id == workspace.aws_account_id, CloudAccount.org_id == org_id
-    )) if workspace.aws_account_id else None
+    account = (
+        await db.scalar(
+            select(CloudAccount).where(
+                CloudAccount.id == workspace.aws_account_id,
+                CloudAccount.org_id == org_id,
+            )
+        )
+        if workspace.aws_account_id
+        else None
+    )
     response = _workspace_to_response(workspace, cluster, account)
-    composition = getattr(request.app.state, "trust_composition", None) if request else None
+    composition = (
+        getattr(request.app.state, "trust_composition", None) if request else None
+    )
     if composition is not None and workspace.provisioning_operation_id:
         from app.services.provisioning_progress import read_progress
         from app.schemas.workspace import ProvisioningProgress
 
         try:
             response.provisioning_progress = ProvisioningProgress.model_validate(
-                await read_progress(composition, workspace)
+                await read_progress(composition, workspace, cluster=cluster)
             )
         except Exception:
-            logger.exception("Workspace provisioning progress unavailable for %s", workspace.id)
+            logger.exception(
+                "Workspace provisioning progress unavailable for %s", workspace.id
+            )
     return response
 
 
@@ -578,19 +705,30 @@ async def workspace_provider_authority(
     request: Request = None,
 ):
     """Workspace-authorized metadata; Gateway resolves live provider evidence."""
-    workspace = await db.scalar(select(Workspace).where(
-        Workspace.id == workspace_id, Workspace.org_id == org_id
-    ))
+    workspace = await db.scalar(
+        select(Workspace).where(
+            Workspace.id == workspace_id, Workspace.org_id == org_id
+        )
+    )
     if workspace is None:
         raise HTTPException(404, "Workspace not found")
-    account = await db.scalar(select(CloudAccount).where(
-        CloudAccount.id == workspace.aws_account_id, CloudAccount.org_id == org_id
-    )) if workspace.aws_account_id else None
+    account = (
+        await db.scalar(
+            select(CloudAccount).where(
+                CloudAccount.id == workspace.aws_account_id,
+                CloudAccount.org_id == org_id,
+            )
+        )
+        if workspace.aws_account_id
+        else None
+    )
     handles = json.loads(account.adp_credential_ids_json or "[]") if account else []
     if workspace.provisioning_operation_id:
         from app.services.workspace_provider_reading import provisioning_credential
 
-        composition = getattr(request.app.state, "trust_composition", None) if request else None
+        composition = (
+            getattr(request.app.state, "trust_composition", None) if request else None
+        )
         if composition is None:
             raise HTTPException(503, "Workspace provider observation is unavailable")
         # Multiple workspaces can share one account, but their installation-owned
@@ -600,8 +738,10 @@ async def workspace_provider_authority(
     if managed and (len(managed) != 1 or len(handles) != 1):
         raise HTTPException(409, "Workspace provider authority is ambiguous")
     return {
-        "workspace_id": str(workspace_id), "org_id": str(org_id),
-        "managed": bool(managed), "credential_id": managed[0] if managed else None,
+        "workspace_id": str(workspace_id),
+        "org_id": str(org_id),
+        "managed": bool(managed),
+        "credential_id": managed[0] if managed else None,
         "account_id": account.account_identifier if account else None,
     }
 
@@ -629,17 +769,6 @@ async def delete_workspace(
     from app.config import settings
     from app.operation_activation import require_admission_enabled
 
-    try:
-        require_admission_enabled(
-            lifecycle=settings.superplane_paid_worker_mode != "legacy"
-        )
-    except ProvisioningError as error:
-        raise HTTPException(503, str(error)) from None
-    if settings.superplane_paid_worker_mode != "legacy":
-        raise HTTPException(
-            503, "native worker has no approved teardown phase; review retirement first"
-        )
-
     result = await db.execute(
         select(Workspace)
         .where(Workspace.id == workspace_id, Workspace.org_id == org_id)
@@ -653,12 +782,36 @@ async def delete_workspace(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
         )
 
+    if (
+        workspace.shared_cluster_id is not None
+        and workspace.provisioning_operation_id is None
+    ):
+        from app.services.management_removal import remove_workspace
+
+        return await remove_workspace(db, workspace, expected_revision)
+
+    try:
+        require_admission_enabled(
+            lifecycle=settings.superplane_paid_worker_mode != "legacy"
+        )
+    except ProvisioningError as error:
+        raise HTTPException(503, str(error)) from None
+    if settings.superplane_paid_worker_mode != "legacy":
+        raise HTTPException(
+            503, "native worker has no approved teardown phase; review retirement first"
+        )
+
     if expected_revision is not None:
         from app.services.cli_lifecycle import workspace_snapshot
 
         _, snapshot = await workspace_snapshot(db, org_id, workspace_id, lock=True)
         if snapshot["revision"] != expected_revision:
             raise HTTPException(409, "Workspace lifecycle changed; review again")
+
+    from app.services.external_ownership import workspace_has_external_cluster
+
+    if await workspace_has_external_cluster(db, workspace, lock=True):
+        raise HTTPException(409, "Externally managed cluster cannot be torn down")
 
     # Prevent deletion of the platform's default workspace
     if workspace.is_default:
@@ -741,15 +894,16 @@ async def delete_workspace(
 @router.post("/{workspace_id}/kubeconfig", response_model=KubeconfigResponse)
 async def generate_kubeconfig(
     workspace_id: uuid.UUID,
+    response: Response,
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
 ) -> KubeconfigResponse:
     """Generate a scoped kubeconfig for direct cluster access.
 
-    Exceptional path: brokered API operations are the default for workload access. The
-    exported config carries no credential — it uses an ``aws eks get-token`` exec plugin,
-    so the holder must still be authorized to assume the workspace role — and it always
-    pins the cluster's CA so clients verify the cluster's identity.
+    Registered namespace workspaces export their verified, short-lived member
+    credential. Dedicated exports require full execution activation and use an
+    ``aws eks get-token`` exec plugin under the caller's workspace role authority.
+    Both paths pin the cluster CA.
     """
     from app.services.eks_auth import EksAuthError, describe_cluster_ca
     from app.services.kubeconfig import KubeconfigError
@@ -767,6 +921,21 @@ async def generate_kubeconfig(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
         )
+
+    if (
+        workspace.shared_cluster_id is not None
+        and workspace.provisioning_operation_id is None
+    ):
+        from app.services.management_access import kubeconfig
+
+        result = await kubeconfig(db, workspace)
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    from app.management import management_only
+
+    if management_only():
+        raise HTTPException(503, "Workspace execution is not activated")
 
     if workspace.status not in {STATUS_ACTIVE, "Active"}:
         raise HTTPException(

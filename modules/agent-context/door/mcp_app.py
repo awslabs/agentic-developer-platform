@@ -240,6 +240,10 @@ async def mcp_understand(
     target: str,
     depth: str = "overview",
     project: str = "",
+    product_id: str = "",
+    asset_id: str = "",
+    max_depth: int = 3,
+    max_nodes: int = 200,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> str:
     """Get deep understanding of a specific repo, directory, or file."""
@@ -248,6 +252,8 @@ async def mcp_understand(
     arguments: dict[str, Any] = {"target": target, "depth": depth}
     if project:
         arguments["project"] = project
+    if product_id:
+        arguments.update(product_id=product_id, asset_id=asset_id, max_depth=max_depth, max_nodes=max_nodes)
     dispatch = _get_dispatch_tool()
     result = await dispatch("understand", arguments, headers, caller)
     return json.dumps(result, default=str)
@@ -255,9 +261,16 @@ async def mcp_understand(
 
 @mcp_server.tool(name="impact")
 async def mcp_impact(
-    target: str,
+    target: str = "",
     cross_repo: bool = False,
     project: str = "",
+    product_id: str = "",
+    source_binding_id: str = "",
+    base_revision: str = "",
+    head_revision: str = "",
+    diff: str = "",
+    max_depth: int = 3,
+    max_nodes: int = 200,
     ctx: Context = None,  # type: ignore[assignment]
 ) -> str:
     """Analyse blast radius before editing or deleting a symbol."""
@@ -266,9 +279,21 @@ async def mcp_impact(
     arguments: dict[str, Any] = {"target": target, "cross_repo": cross_repo}
     if project:
         arguments["project"] = project
+    if product_id:
+        arguments.update(product_id=product_id, source_binding_id=source_binding_id,
+                         base_revision=base_revision, head_revision=head_revision, diff=diff,
+                         max_depth=max_depth, max_nodes=max_nodes)
     dispatch = _get_dispatch_tool()
     result = await dispatch("impact", arguments, headers, caller)
-    return json.dumps(result, default=str)
+    text = json.dumps(result, default=str)
+    if product_id:
+        envelope = json.dumps({"jsonrpc": "2.0", "id": "x" * 128, "result": {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": {"result": text}, "isError": False}}).encode("utf-8")
+        if len(envelope) + 1024 >= 65536:
+            return json.dumps({"error": "Qualified impact exceeds MCP response limit",
+                               "code": "invalid_mcp_envelope"})
+    return text
 
 
 @mcp_server.tool(name="browse")

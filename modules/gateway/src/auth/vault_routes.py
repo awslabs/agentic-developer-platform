@@ -639,7 +639,8 @@ async def update_credential_metadata_endpoint(
     response_model=None,
     summary="Delete a credential",
     description=(
-        "Synchronously deletes the database row and the AWS Secrets Manager secret. The secret is deleted WITH AWS's recovery window "
+        "Revokes access, schedules the AWS Secrets Manager secret for deletion, and retains credential metadata when Profile history "
+        "references it. The secret is deleted WITH AWS's recovery window "
         "(7-30 days), not force-deleted. Returns 204 on success, 404 if not found or not owned by caller, 403 when deleting a shared "
         "(org/team) credential without an organization administrator role."
     ),

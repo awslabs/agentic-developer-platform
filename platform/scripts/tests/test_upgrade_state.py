@@ -21,6 +21,42 @@ def resource(kind, name, attributes, module=""):
 
 
 class PreservationTests(unittest.TestCase):
+    def test_internal_task_owners_survive_direct_and_portable_updates(self):
+        for portable in ('false', 'true'):
+            for module, selected in [('gateway', {'task_api_prerequisites_enabled': True,
+                    'task_api_artifact_bucket_name': 'owned', 'task_api_flags': {'admission': True, 'worker': True},
+                    'task_api_runtime_bindings': {'queue_url': 'owned'}}),
+                    ('webhook-ingress', {'internal_human_tasks_enabled': False, 'internal_human_tasks_admission_ready': False,
+                     'internal_task_artifact_bucket_name': 'owned', 'task_api_worker_enabled': True, 'task_api_recovery_enabled': True})]:
+                with self.subTest(portable=portable, module=module), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                    actual = state.release_settings({'outputs': {'release_configuration': {'value': selected}}}, module)
+                    self.assertEqual(actual, selected)
+
+    def test_old_probe_scheduler_preserves_suspend_and_bounds(self):
+        fixture = {'outputs': {'release_configuration': {'value': {}}}, 'resources': [
+            resource('kubernetes_cron_job_v1', 'persona_model_probe', {'spec': [{'suspend': True, 'schedule': '3 1 * * *',
+                'job_template': [{'spec': [{'active_deadline_seconds': 120}]}]}]})]}
+        for portable in ('false', 'true'):
+            with self.subTest(portable=portable), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                self.assertEqual(state.release_settings(fixture, 'webhook-ingress'), {
+                    'persona_model_probe_enabled': False, 'persona_model_probe_schedule': '3 1 * * *',
+                    'persona_model_probe_deadline_seconds': 120})
+        fixture['outputs']['release_configuration']['value']['persona_model_probe_enabled'] = True
+        self.assertNotIn('persona_model_probe_enabled', state.probe_scheduler_settings(fixture, fixture['outputs']['release_configuration']['value']))
+
+    def test_worker_explanation_opt_out_survives_source_and_release_upgrades(self):
+        for portable in ("false", "true"):
+            for enabled in (False, True):
+                with self.subTest(portable=portable, enabled=enabled), patch.dict(
+                    os.environ, {"ADP_PORTABLE_RELEASE_CONFIG": portable}
+                ):
+                    retained = {"outputs": {"release_configuration": {"value": {
+                        "agent_explanations_enabled": enabled,
+                    }}}}
+                    self.assertIs(state.release_settings(retained, "webhook-ingress")["agent_explanations_enabled"], enabled)
+                    missing = {"outputs": {"release_configuration": {"value": {}}}}
+                    self.assertNotIn("agent_explanations_enabled", state.release_settings(missing, "webhook-ingress"))
+
     def test_resume_does_not_resubmit_completed_eks_access_update(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -256,6 +292,296 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
 
+class MarkerInitializationUpgradeTests(unittest.TestCase):
+    account = "123456789012"
+    region = "us-east-1"
+    name = "adp/dev/webhook-ingress/marker-signing-key"
+    arn = f"arn:aws:secretsmanager:{region}:{account}:secret:{name}-AbCd12"
+    version = "12345678-1234-4234-8234-123456789012"
+    other_version = "87654321-1234-4234-8234-123456789012"
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.original = {"lineage": "original-webhook-lineage", "resources": [
+            resource("aws_secretsmanager_secret", "marker_signing_key", {
+                "arn": self.arn, "name": self.name,
+                "kms_key_id": f"arn:aws:kms:{self.region}:{self.account}:key/original",
+                "tags_all": {"ManagedBy": "terraform", "Purpose": "marker-signing"}})]}
+        self.current = copy.deepcopy(self.original)
+        self.metadata = {"ARN": self.arn, "Name": self.name,
+                         "KmsKeyId": self.original["resources"][0]["instances"][0]["attributes"]["kms_key_id"],
+                         "Tags": [{"Key": "ManagedBy", "Value": "terraform"}]}
+        self.versions = []
+        self.version_pages = None
+        self.version_requests = []
+        self.scm = {"adp/dev/github-app/key": ["github-current"],
+                    "adp/dev/webhook-ingress/secret": ["webhook-current"]}
+        self.calls = []
+        self.receipt = {"phase": "verified", "secret_arn": self.arn,
+                        "state_lineage": self.original["lineage"], "version_id": self.version,
+                        "operation_id": self.version, "payload_sha256": "a" * 64}
+
+    def aws(self, *args):
+        self.calls.append(args[:2])
+        if args[:2] == ("sts", "get-caller-identity"):
+            return {"Account": self.account}
+        if args[:2] == ("s3api", "get-object"):
+            Path(args[-1]).write_text(json.dumps(self.current))
+            return {}
+        if args[:2] == ("secretsmanager", "list-secrets"):
+            return {"SecretList": [{"Name": name, "ARN": "arn:" + name} for name in self.scm]}
+        if args[:2] == ("secretsmanager", "describe-secret"):
+            if args[-1] == self.arn:
+                return copy.deepcopy(self.metadata)
+            name = args[-1].removeprefix("arn:")
+            return {"VersionIdsToStages": {version: ["AWSCURRENT"] for version in self.scm[name]}}
+        if args[:2] == ("secretsmanager", "list-secret-version-ids"):
+            self.assertEqual(args[:5], ("secretsmanager", "list-secret-version-ids", "--secret-id", self.arn, "--include-deprecated"))
+            self.assertIn(len(args), (5, 7))
+            token = None
+            if len(args) == 7:
+                self.assertEqual(args[5], "--next-token")
+                token = args[6]
+            self.version_requests.append(token)
+            if self.version_pages is not None:
+                return {"ARN": self.arn, "Name": self.name, **copy.deepcopy(self.version_pages[token])}
+            return {"ARN": self.arn, "Name": self.name, "Versions": copy.deepcopy(self.versions)}
+        self.fail(f"Unexpected API operation (secret values and writes are forbidden): {args[:2]}")
+
+    def prepare(self):
+        with patch.object(state, "aws", self.aws):
+            baseline = state.integration_snapshot({"webhook-ingress": self.original}, "dev")
+        baseline.update(account=self.account, environment="dev", modules=["webhook-ingress"],
+                        outputs={"webhook-ingress": {}}, broker_function=None)
+        (self.root / "integration-before.json").write_text(json.dumps(baseline))
+        (self.root / "webhook-ingress-before.tfstate").write_text(json.dumps(self.original))
+        return baseline
+
+    def initialize(self):
+        self.versions = [{"VersionId": self.version, "VersionStages": ["AWSCURRENT"]}]
+        self.save_receipt()
+
+    def save_receipt(self):
+        (self.root / "marker-initialization.json").write_text(json.dumps(self.receipt))
+
+    def verify(self):
+        with patch.object(state, "aws", self.aws):
+            state.verify(SimpleNamespace(directory=str(self.root), require_module=[]))
+        return json.loads((self.root / "integration-verification.json").read_text())
+
+    def test_canonical_first_initialization_passes_using_metadata_only(self):
+        before = self.prepare()
+        self.assertEqual(before["secrets"][self.arn], [])
+        self.assertEqual(before["marker_key"]["versions"], [])
+        self.initialize()
+        result = self.verify()
+        self.assertEqual(result["status"], "passed")
+        self.assertTrue(result["preserved"])
+        self.assertEqual(result["first_marker_initialization"], {"secret_arn": self.arn, "version_id": self.version})
+        self.assertNotIn(("secretsmanager", "get-secret-value"), self.calls)
+        self.assertEqual(json.loads((self.root / "integration-before.json").read_text()), before)
+
+    def test_unchanged_populated_marker_is_not_reinitialized(self):
+        self.initialize()
+        self.prepare()
+        self.receipt.update(phase="reused")
+        self.save_receipt()
+        result = self.verify()
+        self.assertTrue(result["preserved"])
+        self.assertNotIn("first_marker_initialization", result)
+
+    def test_existing_marker_rotation_fails_even_with_verified_receipt(self):
+        self.versions = [{"VersionId": self.other_version, "VersionStages": ["AWSCURRENT"]}]
+        self.prepare()
+        self.initialize()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_marker_with_historical_version_cannot_be_recovered_as_first_initialization(self):
+        self.versions = [{"VersionId": self.other_version, "VersionStages": []}]
+        self.prepare()
+        self.initialize()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_unexpected_additional_marker_version_fails(self):
+        self.prepare()
+        self.initialize()
+        self.versions.append({"VersionId": self.other_version, "VersionStages": []})
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_no_receipt_cannot_authorize_a_new_marker_version(self):
+        self.prepare()
+        self.initialize()
+        (self.root / "marker-initialization.json").unlink()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_receipt_must_bind_verified_original_owner_and_exact_operation(self):
+        self.prepare()
+        self.initialize()
+        valid = copy.deepcopy(self.receipt)
+        for key, value in (("phase", "pending"), ("phase", "reused"), ("secret_arn", "other-arn"),
+                           ("state_lineage", "different-lineage"), ("operation_id", self.other_version),
+                           ("version_id", self.other_version), ("payload_sha256", "invalid")):
+            with self.subTest(field=key, value=value):
+                self.receipt = dict(valid, **{key: value})
+                self.save_receipt()
+                with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+                    self.verify()
+
+    def test_marker_ownership_and_kms_changes_still_fail(self):
+        self.prepare()
+        self.initialize()
+        for kind in ("lineage", "state-kms", "live-kms", "tags"):
+            with self.subTest(kind=kind):
+                old_state, old_meta = copy.deepcopy(self.current), copy.deepcopy(self.metadata)
+                if kind == "lineage":
+                    self.current["lineage"] = "other-lineage"
+                elif kind == "state-kms":
+                    self.current["resources"][0]["instances"][0]["attributes"]["kms_key_id"] = "other-key"
+                elif kind == "live-kms":
+                    self.metadata["KmsKeyId"] = "other-key"
+                else:
+                    self.metadata["Tags"] = [{"Key": "ManagedBy", "Value": "another-owner"}]
+                with self.assertRaisesRegex(ValueError, "Worker marker ownership, KMS or metadata changed"):
+                    self.verify()
+                self.current, self.metadata = old_state, old_meta
+
+    def test_github_and_webhook_credential_rotations_still_fail_with_valid_marker_receipt(self):
+        self.prepare()
+        self.initialize()
+        for name in self.scm:
+            with self.subTest(secret=name):
+                original = self.scm[name]
+                self.scm[name] = ["unexpected-rotation"]
+                with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+                    self.verify()
+                self.scm[name] = original
+
+    def test_failed_followup_preserves_old_success_but_marks_current_receipts_failed(self):
+        self.prepare()
+        self.verify()
+        names = ("integration-verification.json", "module-verification.json")
+        originals = {name: (self.root / name).read_bytes() for name in names}
+        self.initialize()
+        self.versions[0]["VersionId"] = self.other_version
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+        result = json.loads((self.root / names[0]).read_text())
+        attempt = self.root / result["attempt"]
+        for name in names:
+            latest = json.loads((self.root / name).read_text())
+            self.assertEqual(latest["status"], "failed")
+            self.assertFalse(latest["preserved"])
+            self.assertIn("Protected credential version changed", latest["error"])
+            self.assertEqual((attempt / ("previous-" + name)).read_bytes(), originals[name])
+
+    def test_current_receipt_is_running_before_first_aws_read(self):
+        self.prepare()
+        self.verify()
+        def interrupted(*args):
+            result = json.loads((self.root / "integration-verification.json").read_text())
+            self.assertEqual(result["status"], "running")
+            self.assertFalse(result["preserved"])
+            raise RuntimeError("Metadata read failed")
+        with patch.object(state, "aws", interrupted), self.assertRaisesRegex(RuntimeError, "Metadata read failed"):
+            state.verify(SimpleNamespace(directory=str(self.root), require_module=[]))
+        self.assertEqual(json.loads((self.root / "integration-verification.json").read_text())["status"], "failed")
+
+    def assert_failed_receipts(self):
+        for name in ("integration-verification.json", "module-verification.json"):
+            current = json.loads((self.root / name).read_text())
+            self.assertEqual(current["status"], "failed")
+            self.assertFalse(current["preserved"])
+
+    def test_complete_marker_inventory_follows_explicit_tokens_through_empty_pages(self):
+        self.version_pages = {
+            None: {"Versions": [{"VersionId": self.version, "VersionStages": ["AWSCURRENT"]}], "NextToken": "page-2"},
+            "page-2": {"Versions": [], "NextToken": "page-3"},
+            "page-3": {"Versions": [{"VersionId": self.other_version, "VersionStages": ["AWSPREVIOUS"]},
+                                    {"VersionId": "deprecated-version", "VersionStages": []}]},
+        }
+        before = self.prepare()
+        self.assertEqual(self.version_requests, [None, "page-2", "page-3"])
+        self.assertEqual(before["secrets"][self.arn], [self.version])
+        self.assertEqual(before["marker_key"]["versions"], [
+            {"version_id": self.version, "stages": ["AWSCURRENT"]},
+            {"version_id": self.other_version, "stages": ["AWSPREVIOUS"]},
+            {"version_id": "deprecated-version", "stages": []},
+        ])
+        self.version_requests.clear()
+        self.assertTrue(self.verify()["preserved"])
+        self.assertEqual(self.version_requests, [None, "page-2", "page-3"])
+        self.assertNotIn(("secretsmanager", "get-secret-value"), self.calls)
+
+    def test_historical_version_on_later_page_prevents_first_initialization_exception(self):
+        self.version_pages = {
+            None: {"Versions": [], "NextToken": "page-2"},
+            "page-2": {"Versions": [{"VersionId": self.other_version, "VersionStages": []}]},
+        }
+        self.prepare()
+        self.version_pages = None
+        self.initialize()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+        self.assert_failed_receipts()
+
+    def test_repeated_and_cyclic_inventory_tokens_stop_before_replaying_a_page(self):
+        self.prepare()
+        for cyclic in (False, True):
+            with self.subTest(cyclic=cyclic):
+                self.version_requests.clear()
+                self.version_pages = {
+                    None: {"Versions": [], "NextToken": "page-2"},
+                    "page-2": {"Versions": [], "NextToken": "page-3" if cyclic else "page-2"},
+                    "page-3": {"Versions": [], "NextToken": "page-2"},
+                }
+                with self.assertRaisesRegex(ValueError, "pagination is invalid"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None, "page-2", "page-3"] if cyclic else [None, "page-2"])
+                self.assert_failed_receipts()
+
+    def test_malformed_inventory_continuation_tokens_fail_closed(self):
+        self.prepare()
+        for token in (None, "", "  ", 123, [], {}):
+            with self.subTest(token=token):
+                self.version_requests.clear()
+                self.version_pages = {None: {"Versions": [], "NextToken": token}}
+                with self.assertRaisesRegex(ValueError, "pagination is invalid"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None])
+                self.assert_failed_receipts()
+
+    def test_duplicate_versions_within_or_across_inventory_pages_fail_closed(self):
+        self.prepare()
+        row = {"VersionId": self.version, "VersionStages": ["AWSCURRENT"]}
+        for across_pages in (False, True):
+            with self.subTest(across_pages=across_pages):
+                self.version_requests.clear()
+                self.version_pages = ({None: {"Versions": [row], "NextToken": "page-2"},
+                                       "page-2": {"Versions": [row]}} if across_pages else {None: {"Versions": [row, row]}})
+                with self.assertRaisesRegex(ValueError, "duplicate versions"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None, "page-2"] if across_pages else [None])
+                self.assert_failed_receipts()
+
+    def test_every_inventory_page_must_preserve_owner_and_complete_rows(self):
+        self.prepare()
+        for bad_page in ({"ARN": "other-arn", "Versions": []}, {"Name": "other-key", "Versions": []},
+                         {}, {"Versions": None}, {"Versions": [{"VersionStages": []}]}):
+            with self.subTest(page=bad_page):
+                self.version_requests.clear()
+                self.version_pages = {None: {"Versions": [], "NextToken": "page-2"}, "page-2": bad_page}
+                with self.assertRaisesRegex(ValueError, "inventory is incomplete or invalid"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None, "page-2"])
+                self.assert_failed_receipts()
+
+
 class RetainedEndpointTests(unittest.TestCase):
     account = "123456789012"
     old_url = "https://old.example.com/dev/github"
@@ -435,7 +761,7 @@ class EnginePreservationTests(unittest.TestCase):
 
     def exported(self, gateway, webhook):
         platform = {"outputs": {"eks_cluster_name": {"value": "adp-test-eks-cluster"}},
-                    "resources": [resource("aws_eks_cluster", "main", {"name": "adp-test-eks-cluster"})]}
+                    "resources": [resource("aws_eks_cluster", "main", {"name": "adp-test-eks-cluster", "version": "1.35"})]}
         states = {"test/platform/terraform.tfstate": platform,
                   "test/modules/gateway/terraform.tfstate": gateway,
                   "test/modules/webhook-ingress/terraform.tfstate": webhook}
@@ -492,6 +818,78 @@ class EnginePreservationTests(unittest.TestCase):
         }))
         with self.assertRaisesRegex(ValueError, "Multiple CloudFront aliases"):
             self.exported(gateway, webhook)
+
+    def api_routing_resources(self):
+        return [resource("aws_cloudfront_vpc_origin", "api", {
+            "id": "vo-owned-api", "vpc_origin_endpoint_config": [{
+                "arn": f"arn:aws:elasticloadbalancing:{self.region}:{self.account}:loadbalancer/app/gateway/abc123"}],
+        }, "module.cloudfront"), resource("aws_cloudfront_distribution", "frontend", {
+            "origin": [{"origin_id": "frontend", "domain_name": "frontend.s3.amazonaws.com"}, {
+                "origin_id": "gateway-vpc-api", "domain_name": f"internal-gateway.{self.region}.elb.amazonaws.com",
+                "vpc_origin_config": [{"vpc_origin_id": "vo-owned-api", "origin_read_timeout": 47, "origin_keepalive_timeout": 29}],
+            }],
+            "ordered_cache_behavior": [{"path_pattern": path, "target_origin_id": "gateway-vpc-api"}
+                                       for path in ("/api/*", "/.well-known/*")],
+        }, "module.cloudfront")]
+
+    def test_prepare_retains_runtime_api_origin_when_release_configuration_omits_it(self):
+        for portable in ("false", "true"):
+            with self.subTest(portable=portable), patch.dict(os.environ, {"ADP_PORTABLE_RELEASE_CONFIG": portable}):
+                gateway, webhook = self.states()
+                gateway["resources"].extend(self.api_routing_resources())
+                exported = self.exported(gateway, webhook)
+                expected = {"enable_vpc_origin": True,
+                            "internal_alb_arn": f"arn:aws:elasticloadbalancing:{self.region}:{self.account}:loadbalancer/app/gateway/abc123",
+                            "internal_alb_dns": f"internal-gateway.{self.region}.elb.amazonaws.com",
+                            "vpc_origin_read_timeout": 47, "vpc_origin_keepalive_timeout": 29}
+                self.assertEqual({name: exported[name] for name in expected}, expected)
+
+    def test_unwired_gateway_does_not_gain_an_api_origin(self):
+        self.assertEqual(state.gateway_api_origin_settings({}, self.account, self.region), {})
+        self.assertEqual(state.gateway_api_origin_settings({"resources": [
+            resource("aws_cloudfront_vpc_origin", "gitlab", {"id": "vo-gitlab"}, "module.cloudfront")
+        ]}, self.account, self.region), {})
+
+    def test_legacy_public_api_cannot_be_projected_into_vpc_only_gateway_inputs(self):
+        # The child CloudFront module supports this shape, but gateway root
+        # deliberately exposes no public ALB input. Do not silently drop it.
+        owned = self.api_routing_resources()[1:]
+        origin = owned[0]["instances"][0]["attributes"]["origin"][1]
+        origin.pop("vpc_origin_config")
+        origin["custom_origin_config"] = [{"origin_protocol_policy": "https-only"}]
+        with self.assertRaisesRegex(ValueError, "Cannot preserve gateway API routing"):
+            state.gateway_api_origin_settings({"resources": owned}, self.account, self.region)
+
+    def test_api_origin_recovery_refuses_missing_ambiguous_or_foreign_bindings(self):
+        for case in ("missing_origin", "missing_route", "wrong_target", "wrong_vpc_origin", "duplicate_origin",
+                     "duplicate_frontend", "wrong_owner", "foreign_account", "foreign_region", "wrong_dns", "invalid_timeout"):
+            with self.subTest(case=case):
+                owned = self.api_routing_resources()
+                api, frontend = [r["instances"][0]["attributes"] for r in owned]
+                if case == "missing_origin":
+                    owned.pop(0)
+                elif case == "missing_route":
+                    frontend["ordered_cache_behavior"].pop()
+                elif case == "wrong_target":
+                    frontend["ordered_cache_behavior"][1]["target_origin_id"] = "frontend"
+                elif case == "wrong_vpc_origin":
+                    frontend["origin"][1]["vpc_origin_config"][0]["vpc_origin_id"] = "vo-gitlab"
+                elif case == "duplicate_origin":
+                    owned.append(copy.deepcopy(owned[0]))
+                elif case == "duplicate_frontend":
+                    owned.append(copy.deepcopy(owned[1]))
+                elif case == "wrong_owner":
+                    owned[0]["module"] = "module.unrelated"
+                elif case == "foreign_account":
+                    api["vpc_origin_endpoint_config"][0]["arn"] = api["vpc_origin_endpoint_config"][0]["arn"].replace(self.account, "999999999999")
+                elif case == "foreign_region":
+                    api["vpc_origin_endpoint_config"][0]["arn"] = api["vpc_origin_endpoint_config"][0]["arn"].replace(self.region, "us-east-1")
+                elif case == "wrong_dns":
+                    frontend["origin"][1]["domain_name"] = "localhost"
+                elif case == "invalid_timeout":
+                    frontend["origin"][1]["vpc_origin_config"][0]["origin_read_timeout"] = True
+                with self.assertRaisesRegex(ValueError, "Cannot preserve gateway API routing"):
+                    state.gateway_api_origin_settings({"resources": owned}, self.account, self.region)
 
     def test_unwired_tick_does_not_gain_optional_integration(self):
         gateway, webhook = self.states()
@@ -673,7 +1071,10 @@ class RequiredFactoryTests(unittest.TestCase):
 
     def test_required_factory_is_checked_even_when_absent_from_original_snapshot(self):
         result = self.verify({"resources": [resource("aws_sqs_queue", "input", {"name": "factory-queue"})]})
-        self.assertEqual(result, {"required": ["agent-factory"], "verified": ["agent-factory"]})
+        self.assertEqual(result["required"], ["agent-factory"])
+        self.assertEqual(result["verified"], ["agent-factory"])
+        self.assertEqual(result["status"], "passed")
+        self.assertTrue(result["attempt"].startswith("verification-attempt-"))
 
     def test_missing_or_empty_required_state_cannot_report_success(self):
         with self.assertRaisesRegex(RuntimeError, "NoSuchKey"):

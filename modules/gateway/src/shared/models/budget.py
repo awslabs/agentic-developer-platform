@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, BigInteger, CheckConstraint, Date, DateTime, Index, Numeric, String, UniqueConstraint, text
+from sqlalchemy import JSON, BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, TenantMixin, new_uuid, utcnow
@@ -246,6 +246,7 @@ class BudgetSettlementReceipt(Base):
     user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(14, 6), nullable=False)
     total_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP"))
 
 
 class BudgetPricingCorrection(Base):
@@ -262,3 +263,21 @@ class BudgetPricingCorrection(Base):
     source_key: Mapped[str] = mapped_column(String(1024), nullable=False)
     actor: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class UsageExportSnapshot(Base):
+    __tablename__ = "usage_export_snapshots"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    scope: Mapped[list] = mapped_column(JSON, nullable=False)
+    high_watermark: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class UsageExportSnapshotLine(Base):
+    __tablename__ = "usage_export_snapshot_lines"
+
+    snapshot_id: Mapped[str] = mapped_column(String(36), ForeignKey("usage_export_snapshots.id", ondelete="CASCADE"), primary_key=True)
+    source_sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source_event_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    item: Mapped[dict] = mapped_column(JSON, nullable=False)

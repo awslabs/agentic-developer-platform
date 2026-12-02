@@ -55,7 +55,7 @@ class SourceSnapshotRequest(BaseModel):
     delegation_id: str = Field(min_length=1, max_length=255)
     delegation_revision: int = Field(ge=1)
     source_ref: SourceRef
-    exclusions: list[str] = Field(max_length=100)
+    exclusions: list[str] = Field(max_length=512)
     max_bytes: int = Field(ge=1, le=1073741824)
     max_files: int = Field(ge=1, le=100000)
     retain_until: AwareDatetime
@@ -79,7 +79,7 @@ class CapturedSource(BaseModel):
     content: ArtifactRef
     file_manifest: ArtifactRef
     file_count: int = Field(ge=1, le=100000)
-    exclusions: list[str] = Field(max_length=100)
+    exclusions: list[str] = Field(max_length=512)
     expires_at: AwareDatetime
 
     _valid_exclusions = field_validator("exclusions")(validate_exclusions)

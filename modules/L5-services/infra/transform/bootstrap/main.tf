@@ -253,6 +253,7 @@ resource "aws_iam_role_policy" "gateway_artifact_reads" {
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect = "Allow", Action = ["s3:GetObjectVersion"], Resource = [
       "${aws_s3_bucket.executor[each.key].arn}/l5/transform/qualification/catalog.json",
+      "${aws_s3_bucket.executor[each.key].arn}/l5/transform/qualification/operator-candidate.json",
       "${aws_s3_bucket.executor[each.key].arn}/l5/transform/artifacts/*"
     ]
   }] })

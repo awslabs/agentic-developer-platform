@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readTaskEvents, getMyTaskActivity } from '@/services/taskActivity';
+import { readTaskEvents, getMyTaskActivity, parseTaskEvidence } from '@/services/taskActivity';
+import { taskBoard } from '../fixtures/taskBoard';
+import { validation } from '../fixtures/taskValidation';
 vi.mock('@/services/auth', () => ({ getAccessToken: () => 'test-token' }));
 const task = 'tsk_12345678-1234-4123-8123-123456789abc';
 const snapshot = { schema_version: '1.0', frame: 'snapshot', task_id: task, status: 'running', advances_last_event_id: false };
@@ -39,4 +41,30 @@ describe('canonical Task activity', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(text)));
     await expect(readTaskEvents(task, undefined, new AbortController().signal, vi.fn())).rejects.toThrow();
   });
+  it('hydrates an optional board from the authenticated snapshot without advancing the cursor', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(`event: snapshot\ndata: ${JSON.stringify({ ...snapshot, task_board: taskBoard })}\n\n`)));
+    const update = vi.fn();
+    await readTaskEvents(task, undefined, new AbortController().signal, update);
+    expect(update).toHaveBeenCalledWith({ kind: 'snapshot', status: 'running', taskBoard });
+  });
+  it('hydrates verified validation outcomes from a reconnect snapshot without manufacturing an event', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(`event: snapshot\ndata: ${JSON.stringify({ ...snapshot, validation_results: validation })}\n\n`)));
+    const update = vi.fn();
+    await readTaskEvents(task, undefined, new AbortController().signal, update);
+    expect(update).toHaveBeenCalledWith({ kind: 'snapshot', status: 'running', validationResults: validation });
+  });
+  it('rejects an unsupported board snapshot instead of displaying misleading progress', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(`event: snapshot\ndata: ${JSON.stringify({ ...snapshot, task_board: { ...taskBoard, schema_version: '9.0' } })}\n\n`)));
+    await expect(readTaskEvents(task, undefined, new AbortController().signal, vi.fn())).rejects.toThrow();
+  });
+});
+
+it('matches cited artifacts to exact supplied versions and digests', () => {
+  const ref = { artifact_id: 'artifact', version: 1, content_sha256: 'a'.repeat(64) };
+  expect(parseTaskEvidence([ref], undefined)).toEqual({ supplied: [ref], cited: null });
+  expect(parseTaskEvidence([ref], [])).toEqual({ supplied: [ref], cited: [] });
+  expect(parseTaskEvidence([ref], [ref]).cited).toEqual([ref]);
+  expect(() => parseTaskEvidence([ref], [{ ...ref, version: 2 }])).toThrow();
+  expect(() => parseTaskEvidence([ref], [{ ...ref, content_sha256: 'b'.repeat(64) }])).toThrow();
+  expect(() => parseTaskEvidence([ref], [{ ...ref, artifact_id: 'foreign' }])).toThrow();
 });

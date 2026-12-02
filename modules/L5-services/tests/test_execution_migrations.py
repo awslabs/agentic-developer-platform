@@ -13,6 +13,7 @@ from l5_services import migrations
 from l5_services.migrations.versions import (
     l5_admission_recovery, l5_bindings_and_setup, l5_configurations, l5_devops_integration_observation,
     l5_devops_resource_observation, l5_devops_knowledge_publication, l5_devops_native_runs,
+    l5_devops_operational_reviews,
     l5_devops_prevention_observation, l5_finops_retained_scope, l5_finops_setup_receipts,
     l5_finops_publication_merge, l5_finops_wa_merge, l5_finops_retry_merge, l5_wa_retry_merge,
     l5_finops_inquiry_attempt, l5_finops_inquiry_retry_merge, l5_wa_finops_inquiry_merge,
@@ -24,7 +25,7 @@ from l5_services.migrations.versions import (
     l5_wa_generation_request, l5_wa_generation_collection, l5_wa_collection_details,
     l5_wa_collection_exclusions, l5_wa_usage, l5_wa_reuse_authorization, l5_wa_qualification,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
-    l5_wa_profile_claims, l5_setup_work_fences, l5_setup_wa_merge, l5_setup_authority_continuations, l5_schedule_dispatch, l5_wa_periodic_evidence, l5_knowledge_effects,
+    l5_wa_profile_claims, l5_setup_work_fences, l5_setup_wa_merge, l5_setup_authority_continuations, l5_schedule_dispatch, l5_wa_periodic_evidence, l5_knowledge_effects, l5_security_remediation, l5_security_repair_attempts, l5_setup_autofill,
 )
 from l5_services.models.base import Base
 from tests.migrations.conftest_postgres import pg_server as pg_server
@@ -33,7 +34,8 @@ from tests.migrations.conftest_postgres import pg_url as pg_url
 
 def test_execution_migrations_have_one_head():
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_knowledge_effects"
+    assert scripts.get_current_head() == "l5_devops_operational_reviews"
+    assert l5_devops_operational_reviews.down_revision == l5_setup_autofill.revision
     assert l5_setup_authority_continuations.down_revision == l5_wa_qualification.revision
     assert l5_wa_qualification.down_revision == l5_wa_reuse_authorization.revision
     assert l5_setup_wa_merge.down_revision == (l5_setup_work_fences.revision, l5_wa_usage.revision)
@@ -186,6 +188,10 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_schedule_dispatch.upgrade()
             l5_wa_periodic_evidence.upgrade()
             l5_knowledge_effects.upgrade()
+            l5_security_remediation.upgrade()
+            l5_security_repair_attempts.upgrade()
+            l5_setup_autofill.upgrade()
+            l5_devops_operational_reviews.upgrade()
             assert json.loads(connection.scalar(text(
                 "SELECT excluded FROM l5_service_generation_collections"))) == excluded
             assert tuple(connection.execute(text(
@@ -206,6 +212,10 @@ def test_execution_recovery_upgrade_and_downgrade():
             )).one()
             assert pending[:3] == ("finops", "running", "accepted")
             assert json.loads(pending[3])["native_turn_id"] == "turn-example"
+            l5_devops_operational_reviews.downgrade()
+            l5_setup_autofill.downgrade()
+            l5_security_repair_attempts.downgrade()
+            l5_security_remediation.downgrade()
             l5_knowledge_effects.downgrade()
             l5_wa_periodic_evidence.downgrade()
             l5_schedule_dispatch.downgrade()
@@ -290,6 +300,7 @@ def test_execution_recovery_upgrade_and_downgrade():
     "l5_source_retention", "l5_wa_generation_request", "l5_wa_generation_collection",
     "l5_wa_collection_details", "l5_wa_collection_exclusions", "l5_wa_usage",
     "l5_setup_work_fences", "l5_setup_wa_merge", "l5_wa_reuse_authorization", "l5_wa_qualification", "l5_setup_authority_continuations", "l5_schedule_dispatch",
+    "l5_setup_autofill", "l5_devops_operational_reviews",
 ])
 def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revision):
     _assert_migration_round_trip(create_engine("sqlite:///:memory:"), initial_revision)
@@ -311,6 +322,7 @@ def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revi
     "l5_source_retention", "l5_wa_generation_request", "l5_wa_generation_collection",
     "l5_wa_collection_details", "l5_wa_collection_exclusions", "l5_wa_usage",
     "l5_setup_work_fences", "l5_setup_wa_merge", "l5_wa_reuse_authorization", "l5_wa_qualification", "l5_setup_authority_continuations", "l5_schedule_dispatch",
+    "l5_setup_autofill", "l5_devops_operational_reviews",
 ])
 def test_migration_graph_upgrades_and_downgrades_postgres(request, initial_revision):
     _assert_migration_round_trip(create_engine(request.getfixturevalue("pg_url")), initial_revision)
@@ -326,7 +338,7 @@ def test_migration_revisions_fit_alembic_version_column():
 
 def _assert_migration_round_trip(engine, initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_knowledge_effects"
+    assert scripts.get_current_head() == "l5_devops_operational_reviews"
     assert l5_transform_cleanup.down_revision == l5_publication_prevention_merge.revision
     try:
         with engine.begin() as connection:
@@ -336,7 +348,7 @@ def _assert_migration_round_trip(engine, initial_revision):
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_knowledge_effects",)
+            assert context.get_current_heads() == ("l5_devops_operational_reviews",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }

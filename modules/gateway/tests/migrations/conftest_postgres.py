@@ -13,8 +13,8 @@ The server is provided by the `pgserver` package: a real PostgreSQL 16 binary ru
 against a temporary data directory, requiring no root, no Docker and no listening
 port on the host. It is a test-only dependency.
 
-Tests that need a database take the `pg_url` fixture (a fresh, empty database per
-test) or `migrated_url` (upgraded to a given revision).
+Migration tests take `pg_url`, a fresh empty database. Functional tests take
+`pg_head_url`, an isolated clone of a schema built by real Alembic migrations.
 """
 
 from __future__ import annotations
@@ -259,10 +259,12 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess:
             )
             if path.is_dir()
         )
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", *args],
+    command = [sys.executable, "-m", "alembic", *args]
+    process = subprocess.Popen(
+        command,
         cwd=GATEWAY_ROOT,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env={
             **runtime_env,
@@ -271,8 +273,20 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess:
             "BG_RDS_IAM_AUTH": "false",
             "PYTHONPATH": os.pathsep.join(map(str, python_paths)),
         },
-        check=False,
     )
+    try:
+        stdout, stderr = process.communicate()
+    except BaseException:
+        # pytest-timeout interrupts communicate with a BaseException. Preserve
+        # the active revision/error and reap this child before re-raising it.
+        if process.poll() is None:
+            process.kill()
+        stdout, stderr = process.communicate()
+        from tests.subprocess_diagnostics import report_child_failure
+
+        report_child_failure("Interrupted Alembic " + " ".join(args), stdout, stderr, secrets=(url, to_async_url(url)))
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def upgrade(url: str, revision: str = "head") -> None:
@@ -288,22 +302,37 @@ def downgrade(url: str, revision: str) -> None:
         raise AssertionError(f"alembic downgrade {revision} failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}")
 
 
-@pytest.fixture
-def connect(pg_url):
-    """Factory for psycopg2 connections to the test database."""
+@contextmanager
+def postgres_connections(url):
+    """Track connections so they close before their owned database is dropped."""
     psycopg2 = _require_psycopg2()
     opened = []
 
     def _connect(autocommit: bool = True):
-        connection = psycopg2.connect(pg_url)
+        connection = psycopg2.connect(url)
         connection.autocommit = autocommit
         opened.append(connection)
         return connection
 
-    yield _connect
+    try:
+        yield _connect
+    finally:
+        for connection in opened:
+            try:
+                connection.close()
+            except Exception:  # noqa: BLE001 - cleanup must not mask a test failure
+                pass
 
-    for connection in opened:
-        try:
-            connection.close()
-        except Exception:  # noqa: BLE001 - cleanup must not mask a test failure
-            pass
+
+@pytest.fixture
+def connect(pg_url):
+    """Connections to the empty database used by migration tests."""
+    with postgres_connections(pg_url) as factory:
+        yield factory
+
+
+@pytest.fixture
+def pg_head_connect(pg_head_url):
+    """Connections to the same isolated migrated clone as pg_head_url."""
+    with postgres_connections(pg_head_url) as factory:
+        yield factory

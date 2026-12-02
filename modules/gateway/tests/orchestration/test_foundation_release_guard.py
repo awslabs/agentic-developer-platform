@@ -67,7 +67,7 @@ class Opener:
         self.authorized = authorized
 
     def open(self, request, timeout):
-        assert timeout == (15 if not self.calls else 45)
+        assert timeout == (15 if not self.calls else 60)
         self.calls.append(request)
         return Response({"value": "header.body.signature"} if len(self.calls) == 1 else {"authorized": self.authorized})
 
@@ -139,7 +139,9 @@ def test_workflow_guards_foundation_before_mutation_and_leaves_ordinary_runs_unc
     loader = next(step for step in steps if step.get("name") == "Load maintained deployment guards")
     assert steps.index(loader) < steps.index(guard_step)
     for path in ("modules/gateway/scripts/guard-foundation-release.py", "modules/tools/adapters/guard_release.py"):
-        assert f'git show "$ADP_WORKFLOW_REVISION:{path}"' in loader["run"]
+        assert "prepare-gateway-control.sh" in loader["run"]
+        staging = (ROOT / "modules/gateway/scripts/prepare-gateway-control.sh").read_text()
+        assert f'git show "$ADP_WORKFLOW_REVISION:{path}"' in staging
     trusted = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
     assert steps.index(guard_step) < steps.index(trusted)
     assert "(inputs.release_group == '' || inputs.release_group == 'none')" in workflow["jobs"]["deploy-frontend"]["if"]

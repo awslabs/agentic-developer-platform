@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -71,7 +72,9 @@ def live_wire(monkeypatch):
             state["calls"].append(packet)
             if packet["method"] == "tools/list":
                 assert claims["tool"] == "tools/list"
-                index = 1 if arguments.get("cursor") else 0
+                cursor = arguments.get("cursor")
+                index = next(i + 1 for i, page in enumerate(state["pages"])
+                             if page.get("nextCursor") == cursor) if cursor else 0
                 result = {**state["pages"][index], "_meta": {"adp_receipt_id": claims["receipt_id"]}}
                 if state.get("bad_receipt"):
                     result["_meta"]["adp_receipt_id"] = "wrong-receipt"
@@ -119,6 +122,67 @@ def test_live_discovery_hashes_raw_pages_without_exposing_unauthorized_tools(liv
             [SEARCH, OTHER], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest(),
     }
     assert [call["params"] for call in live_wire["calls"]] == [{}, {"cursor": "second"}]
+
+
+def discovery_pages(count):
+    return [{"tools": [SEARCH if i == 0 else {
+        "name": f"connector_{i}___read", "inputSchema": {"type": "object"},
+    }], **({"nextCursor": f"page-{i + 1}"} if i + 1 < count else {})} for i in range(count)]
+
+
+def test_empty_disabled_target_does_not_block_later_knowledge_discovery(live_wire):
+    knowledge = {"name": "knowledge___search", "inputSchema": {"type": "object"}}
+    live_wire["pages"] = [
+        {"tools": [SEARCH], "nextCursor": "disabled-target"},
+        {"tools": [], "nextCursor": "knowledge-target"},
+        {"tools": [knowledge]},
+    ]
+    response = TestClient(server.create_app(gateway=Authority())).get(
+        "/api/agent/tools?live=true", headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["discovery"]["tools_list_sha256"] == hashlib.sha256(
+        server.canonical([SEARCH, knowledge])).hexdigest()
+    assert [call["params"] for call in live_wire["calls"]] == [
+        {}, {"cursor": "disabled-target"}, {"cursor": "knowledge-target"},
+    ]
+    # Raw provider metadata cannot grant Knowledge permission to this fixture.
+    assert [tool["name"] for tool in response.json()["tools"]] == [SEARCH["name"]]
+
+
+@pytest.mark.parametrize("count", [6, server.ORDINARY_DISCOVERY_PAGE_LIMIT])
+def test_dynamic_target_pages_complete_beyond_five(live_wire, count):
+    live_wire["pages"] = discovery_pages(count)
+    response = TestClient(server.create_app(gateway=Authority())).get(
+        "/api/agent/tools?live=true", headers=HEADERS)
+    assert response.status_code == 200
+    assert [tool["name"] for tool in response.json()["tools"]] == [SEARCH["name"]]
+    assert response.json()["discovery"]["tools_list_sha256"] == hashlib.sha256(server.canonical(
+        [tool for page in live_wire["pages"] for tool in page["tools"]])).hexdigest()
+    assert len(live_wire["calls"]) == count
+
+
+def test_unfinished_discovery_still_fails_at_page_limit(live_wire):
+    live_wire["pages"] = discovery_pages(server.ORDINARY_DISCOVERY_PAGE_LIMIT + 1)
+    response = TestClient(server.create_app(gateway=Authority())).get(
+        "/api/agent/tools?live=true", headers=HEADERS)
+    assert response.status_code == 503
+    assert "discovery" not in response.json()
+    assert len(live_wire["calls"]) == server.ORDINARY_DISCOVERY_PAGE_LIMIT
+
+
+def test_native_discovery_keeps_single_request_allowance(monkeypatch):
+    calls = []
+
+    async def request(self, method, tool, arguments, decision):
+        calls.append(arguments)
+        return {"result": {"tools": [SEARCH], "nextCursor": "second",
+                           "_meta": {"adp_receipt_id": decision.receipt_id}}}
+
+    monkeypatch.setattr(server.AgentCoreClient, "_request", request)
+    decision = SimpleNamespace(native_admission=object(), receipt_id="native-receipt")
+    with pytest.raises(ValueError, match="page limit exceeded"):
+        asyncio.run(server.AgentCoreClient().discover(decision))
+    assert calls == [{}]
 
 
 @pytest.mark.parametrize("headers,allowed", [({}, True), ({"Authorization": "Bearer foreign"}, True),

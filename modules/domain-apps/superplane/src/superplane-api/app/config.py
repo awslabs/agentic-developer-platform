@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     # Deployment-owned tenant/target policy; never accepted from HTTP input.
     superplane_lifecycle_config_file: str = ""
     superplane_controller_profiles_file: str = ""
+    superplane_management_workspace_config_file: str = ""
+    # Trusted API transport for the original issue agent's finite capacity calls.
+    superplane_direct_execution_enabled: bool = False
+    superplane_direct_skypilot_url: str = ""
+    superplane_direct_skypilot_token_file: str = ""
+    superplane_management_api_server: str = ""
+    superplane_workspace_credentials_dir: str = ""
     superplane_operation_gateway_url: str = ""
     superplane_operation_gateway_region: str = ""
     # Omission preserves existing operation hosts; staged installs set false.
@@ -44,7 +51,11 @@ class Settings(BaseSettings):
     ] = "legacy"
     superplane_paid_worker_binding_file: str = ""
 
-    @field_validator("superplane_operation_dispatch_enabled", mode="before")
+    @field_validator(
+        "superplane_operation_dispatch_enabled",
+        "superplane_direct_execution_enabled",
+        mode="before",
+    )
     @classmethod
     def strict_dispatch_enabled(cls, value):
         if type(value) is bool:
@@ -188,6 +199,15 @@ class Settings(BaseSettings):
     adp_gateway_evidence_auth: str = ""
     adp_gateway_internal_url: str = ""
     adp_gateway_internal_api_key: str = ""
+    adp_gateway_public_url: str = ""
+    superplane_registration_timeout_seconds: float = 30.0
+
+    @field_validator("superplane_registration_timeout_seconds")
+    @classmethod
+    def _registration_timeout_must_be_bounded(cls, value: float) -> float:
+        if not 1 <= value <= 120:
+            raise ValueError("registration timeout must be between 1 and 120 seconds")
+        return value
 
     # How long a credential-evidence read may take before it is abandoned
     # (issue #5535). Configurable because the acceptable bound is a property of the

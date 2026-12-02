@@ -11,7 +11,8 @@ class ScopeError(ValueError):
 
 
 def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
-                        allowed_actions: dict[str, set[str]], *, inline_only=False) -> dict:
+                        allowed_actions: dict[str, set[str]], *, inline_only=False, conditions=None,
+                        managed_spec=None) -> dict:
     """Inspect every identity grant; an additional allow cannot hide behind a scoped grant."""
     role_name = role_arn.rsplit("/", 1)[-1]
     role = iam.get_role(RoleName=role_name).get("Role") or {}
@@ -45,13 +46,26 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
                 raise ScopeError("role_policy_discovery_incomplete")
             visited.add(marker)
 
+    documents = {}
+
     def policy_document(policy_arn):
+        if policy_arn in documents:
+            return documents[policy_arn]
         version = iam.get_policy(PolicyArn=policy_arn)["Policy"]["DefaultVersionId"]
         document = iam.get_policy_version(PolicyArn=policy_arn, VersionId=version)["PolicyVersion"]["Document"]
-        return {"arn": policy_arn, "version_id": version, "document": document}
+        documents[policy_arn] = {"arn": policy_arn, "version_id": version, "document": document}
+        return documents[policy_arn]
 
     attached = list(pages(iam.list_attached_role_policies, "AttachedPolicies"))
-    if inline_only and (attached or role.get("PermissionsBoundary")):
+    if managed_spec and (
+        role_arn != managed_spec["role_arn"]
+        or sorted(role.get("Tags", []), key=lambda tag: tag["Key"]) != managed_spec["tags"]
+        or role.get("PermissionsBoundary") != {
+            "PermissionsBoundaryType": "Policy", "PermissionsBoundaryArn": managed_spec["policy_arn"]}
+        or attached != [{"PolicyName": managed_spec["policy_name"], "PolicyArn": managed_spec["policy_arn"]}]
+    ):
+        raise ScopeError("managed_resource_boundary_mismatch")
+    if inline_only and not managed_spec and (attached or role.get("PermissionsBoundary")):
         raise ScopeError("resource_role_requires_inline_policy")
     managed = sorted((policy_document(policy["PolicyArn"])
                       for policy in attached),
@@ -59,6 +73,8 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
     inline = [{"name": name, "document": iam.get_role_policy(
         RoleName=role_name, PolicyName=name)["PolicyDocument"]}
         for name in sorted(pages(iam.list_role_policies, "PolicyNames"))]
+    if managed_spec and (inline or managed[0]["document"] != managed_spec["policy"]):
+        raise ScopeError("managed_resource_policy_mismatch")
     policies = [item["document"] for item in [*managed, *inline]]
     if not policies:
         raise ScopeError("role_permissions_unknown")
@@ -67,7 +83,8 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
     boundary_policy = boundary_snapshot["document"] if boundary_snapshot else None
     granted = set()
     boundary_granted = set()
-    for policy in [*policies, *([boundary_policy] if boundary_policy else [])]:
+    for policy, is_boundary in [*((item, False) for item in policies),
+                                *([(boundary_policy, True)] if boundary_policy else [])]:
         if not isinstance(policy, dict) or "Statement" not in policy:
             raise ScopeError("role_permissions_unknown")
         statements = policy["Statement"]
@@ -80,8 +97,6 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
                 raise ScopeError("role_permission_deny_requires_review")
             if statement.get("Effect") != "Allow" or "NotAction" in statement or "NotResource" in statement:
                 raise ScopeError("role_permissions_unknown")
-            if statement.get("Condition"):
-                raise ScopeError("role_permission_condition_requires_review")
             actions = statement.get("Action")
             resources = statement.get("Resource")
             actions = [actions] if isinstance(actions, str) else actions
@@ -91,11 +106,13 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
             for action in actions:
                 if action not in allowed_actions:
                     raise ScopeError("unselected_policy_action")
+                if statement.get("Condition", {}) != (conditions or {}).get(action, {}):
+                    raise ScopeError("role_permission_condition_requires_review")
                 if not isinstance(resources, list) or not resources or any(
                     resource not in allowed_actions[action] for resource in resources
                 ):
                     raise ScopeError("unselected_policy_resource")
-                if policy is boundary_policy:
+                if is_boundary:
                     boundary_granted.add(action)
                 else:
                     granted.add(action)
@@ -106,7 +123,10 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
     for action, resources in allowed_actions.items():
         for resource in resources:
             result = iam.simulate_principal_policy(PolicySourceArn=role_arn, ActionNames=[action],
-                                                   ResourceArns=[resource])
+                                                   ResourceArns=[resource], **({"ContextEntries": [{
+                                                       "ContextKeyName": "aws:RequestedRegion", "ContextKeyType": "string",
+                                                       "ContextKeyValues": [conditions[action]["StringEquals"]["aws:RequestedRegion"]],
+                                                   }]} if (conditions or {}).get(action) else {}))
             evaluations = result.get("EvaluationResults") or []
             if len(evaluations) != 1 or evaluations[0].get("EvalDecision") != "allowed":
                 raise ScopeError("effective_permission_not_allowed")
@@ -115,6 +135,8 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
                 "permissions_boundary": boundary_snapshot,
                 "selected_resources": {action: sorted(resources)
                                        for action, resources in sorted(allowed_actions.items())}}
+    if conditions:
+        snapshot["selected_conditions"] = conditions
     return {"trust": "selected_space", "policy_documents": len(policies) + bool(boundary_policy),
             "selected_actions": sorted(granted), "policy_snapshot": snapshot,
             "policy_sha256": policy_digest(snapshot)}
@@ -137,8 +159,52 @@ class ResourceSelection:
     namespace: str | None = None
     resource_arn: str | None = None
     telemetry_arn: str | None = None
+    manage_role: bool = False
+    diagnostic_access: bool = False
+    replace_association: dict | None = None
+
+    def document(self):
+        """Keep historical selections byte-compatible when provisioning is absent."""
+        result = asdict(self)
+        if not self.manage_role:
+            result.pop("manage_role")
+        if not self.diagnostic_access:
+            result.pop("diagnostic_access")
+        if self.replace_association is None:
+            result.pop("replace_association")
+        return result
+
+    def allowed_actions(self):
+        additional = {"cloudtrail:LookupEvents": {"*"}} if self.diagnostic_access else {}
+        if self.workload_kind == "ecs":
+            return {**additional, "ecs:DescribeServices": {self.resource_arn},
+                    "ecs:DescribeClusters": {self.cluster_arn},
+                    "logs:FilterLogEvents": {self.telemetry_arn}}
+        if self.workload_kind == "lambda":
+            return {**additional,
+                    **({"lambda:GetFunctionEventInvokeConfig": {self.resource_arn}} if self.diagnostic_access else {}),
+                    "lambda:GetFunction": {self.resource_arn},
+                    "logs:FilterLogEvents": {self.telemetry_arn}}
+        return {"eks:DescribeCluster": {
+            f"arn:aws:eks:{self.region}:{self.account_id}:cluster/{self.cluster_name}"}}
+
+    def conditions(self):
+        return {"cloudtrail:LookupEvents": {"StringEquals": {"aws:RequestedRegion": self.region}}} if self.diagnostic_access else {}
+
+    def policy_statements(self):
+        return [{"Effect": "Allow", "Action": action, "Resource": sorted(resources),
+                 **({"Condition": self.conditions()[action]} if action in self.conditions() else {})}
+                for action, resources in sorted(self.allowed_actions().items())]
+
+    @property
+    def cluster_arn(self):
+        return f"arn:aws:ecs:{self.region}:{self.account_id}:cluster/{self.cluster_name}"
 
     def fingerprint(self) -> str:
+        if type(self.diagnostic_access) is not bool or (self.diagnostic_access and self.workload_kind not in {"ecs", "lambda"}):
+            raise ValueError("unsupported diagnostic access selection")
+        if type(self.manage_role) is not bool or (self.manage_role and self.workload_kind not in {"ecs", "lambda"}):
+            raise ValueError("unsupported managed resource role selection")
         if not (isinstance(self.account_id, str) and self.account_id.isascii()
                 and self.account_id.isdigit() and len(self.account_id) == 12):
             raise ValueError("selected resource account is invalid")
@@ -163,6 +229,15 @@ class ResourceSelection:
                     or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", self.namespace)
                     or self.resource_arn or self.telemetry_arn):
                 raise ValueError("EKS verification requires a selected cluster and namespace")
+        elif self.workload_kind == "ecs":
+            if (not isinstance(self.cluster_name, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", self.cluster_name)
+                    or self.namespace is not None
+                    or not isinstance(self.resource_arn, str)
+                    or not re.fullmatch(rf"arn:aws:ecs:{re.escape(self.region)}:{self.account_id}:service/{re.escape(self.cluster_name)}/[A-Za-z0-9_-]{{1,255}}", self.resource_arn)
+                    or not isinstance(self.telemetry_arn, str)
+                    or not re.fullmatch(rf"arn:aws:logs:{re.escape(self.region)}:{self.account_id}:log-group:[.\-_/#A-Za-z0-9]+:\*", self.telemetry_arn)):
+                raise ValueError("ECS requires one selected service, cluster and log group")
         elif self.workload_kind == "lambda":
             function_prefix = f"arn:aws:lambda:{self.region}:{self.account_id}:function:"
             log_prefix = f"arn:aws:logs:{self.region}:{self.account_id}:log-group:"
@@ -176,4 +251,40 @@ class ResourceSelection:
                 raise ValueError("Lambda requires a selected function and log group without Kubernetes fields")
         else:
             raise ValueError("unsupported DevOps workload kind")
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+        if self.replace_association is not None:
+            prior = self.replace_association
+            if (not self.manage_role or not isinstance(prior, dict) or set(prior) != {"association_id", "role_arn"}
+                    or not isinstance(prior["association_id"], str) or not re.fullmatch(r"[A-Za-z0-9-]{1,255}", prior["association_id"])
+                    or not isinstance(prior["role_arn"], str)
+                    or not re.fullmatch(rf"arn:aws:iam::{self.account_id}:role/[A-Za-z0-9+=,.@_/-]+", prior["role_arn"])
+                    or prior["role_arn"] in {self.role_arn, self.setup_role_arn}):
+                raise ValueError("invalid previous resource association")
+        return hashlib.sha256(json.dumps(self.document(), sort_keys=True).encode()).hexdigest()
+
+
+def managed_role_spec(selection, space_arn):
+    """Deterministic, workload-specific IAM intent bound to the native space."""
+    selected = selection.document()
+    selected.pop("role_arn")
+    selected.pop("manage_role", None)
+    selected.pop("replace_association", None)
+    trust = {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": "sts:AssumeRole",
+        "Principal": {"Service": "aidevops.amazonaws.com"},
+        "Condition": {"StringEquals": {"aws:SourceAccount": selection.account_id},
+                      "ArnEquals": {"aws:SourceArn": space_arn}}}]}
+    policy = {"Version": "2012-10-17", "Statement": selection.policy_statements()}
+    # A permissions change invalidates the old role selection and its consent.
+    digest = policy_digest({"space_arn": space_arn, "selection": selected, "trust": trust, "policy": policy,
+                            "provisioning": "immutable-boundary-v1"})
+    role_name = f"adp-devops-reader-{digest[:32]}"
+    policy_name = f"{role_name}-reads"
+    policy_arn = f"arn:aws:iam::{selection.account_id}:policy/adp/l5/{policy_name}"
+    return {"role_name": role_name,
+            "role_arn": f"arn:aws:iam::{selection.account_id}:role/{role_name}",
+            "tags": [{"Key": "adp:scope", "Value": digest}],
+            "trust": trust,
+            "policy_name": policy_name,
+            "policy_arn": policy_arn,
+            "permissions_boundary_arn": policy_arn,
+            "policy": policy}

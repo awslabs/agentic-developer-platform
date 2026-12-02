@@ -59,6 +59,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from tests.e2e.cli_uplift.operation_keys import project_operation_key
 from tests.e2e.product_onboarding.test_v06 import (
     LIVE_SURFACES,
     RECOVERY_PHASES,
@@ -221,7 +222,9 @@ def checked_binding_id(binding):
     return identifier
 
 
-def idempotency_key(run_id, suffix):
+def idempotency_key(run_id, suffix, *, project_id=None):
+    if project_id is not None:
+        return project_operation_key(run_id, project_id, suffix)
     key = str(run_id) + "-" + suffix
     if not IDEMPOTENCY_KEY.fullmatch(key):
         raise ValueError("The run cannot form a bounded idempotency key for " + suffix)
@@ -532,6 +535,7 @@ def build_source_ports(provider, fixture, directory, *, page=None, environ=None,
     from tests.e2e.product_onboarding.product_v02_record import private_json
 
     environ = os.environ if environ is None else environ
+    identity = identity or fixture.get("source_identity")
     base = provider.base_url + project_path(fixture)
     owner, directory = fixture["owner"], Path(directory)
     record = fixture.get("evidence_record")
@@ -558,7 +562,7 @@ def build_source_ports(provider, fixture, directory, *, page=None, environ=None,
         return revision
 
     def mutation_headers(suffix):
-        return {"Idempotency-Key": idempotency_key(fixture["run_id"], suffix),
+        return {"Idempotency-Key": idempotency_key(fixture["run_id"], suffix, project_id=fixture["project_id"]),
                 "If-Profile-Revision": str(profile_revision())}
 
     def sources(connection=None, resource_cursor=None):
@@ -579,11 +583,15 @@ def build_source_ports(provider, fixture, directory, *, page=None, environ=None,
             for kind in SELECTION_KINDS:
                 if kind in selections or kind not in capabilities:
                     continue
+                reference = fixture.get("environment_connection_ref")
+                if kind == "environment" and reference is not None and reference != {"kind": connection["kind"], "id": connection["id"]}:
+                    continue
                 item, resource = selected_resource(
                     sources(connection), kind,
                     (lambda found: found.get("native_id") == identities["repository_native_id"]) if kind == "repository"
                     else (lambda found: found.get("namespace") == identities["environment_namespace"]
-                          and found.get("native_id") == identities["environment_native_id"]),
+                          and found.get("native_id") == identities["environment_native_id"]
+                          and found.get("verified_environment", {}).get("role_ref") == identities["environment_role_ref"]),
                 )
                 if resource is None:
                     continue

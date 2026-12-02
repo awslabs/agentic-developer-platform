@@ -1,0 +1,50 @@
+name: DevLake POC / controlled policy-realm source
+on:
+  workflow_dispatch:
+    inputs:
+      criterion_id:
+        description: Controlled authority criterion to observe
+        type: choice
+        options: [S12-AC-01, S12-AC-02, S12-AC-03]
+        default: S12-AC-02
+        required: true
+      launch_manifest:
+        description: Private campaign manifest on the protected runner
+        type: string
+        required: true
+      source_revision:
+        description: Full accepted source commit
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'aws-e/adp' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: arc-runner-org
+    environment: adp-devlake-campaign
+    timeout-minutes: 15
+    env:
+      LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      CRITERION_ID: ${{ inputs.criterion_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install './modules/gateway[dev]' './modules/L5-services[dev]' './libs/python/adp-common[l5-consumers]' -r modules/insights/schemas/requirements.txt
+      - run: |
+          python3 modules/insights/poc/devlake/policy_realm_source.py \
+            --criterion-id "$CRITERION_ID" \
+            --manifest "$LAUNCH_MANIFEST" \
+            --output "$RUNNER_TEMP/observation.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devlake-policy-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7

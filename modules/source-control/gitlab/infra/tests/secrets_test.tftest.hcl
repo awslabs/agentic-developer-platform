@@ -41,7 +41,7 @@ run "gitlab_root_password_secret_description" {
   command = plan
 
   assert {
-    condition     = aws_secretsmanager_secret.gitlab_root_password.description == "Break-glass root password for GitLab instance. Rotate before internet exposure."
+    condition     = aws_secretsmanager_secret.gitlab_root_password.description == "Break-glass root password for GitLab instance; populated by the private host bootstrap."
     error_message = "Secret must have the correct description"
   }
 }

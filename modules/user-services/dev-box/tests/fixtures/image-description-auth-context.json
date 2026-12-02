@@ -1,0 +1,11 @@
+{
+  "action": "ec2:ModifyImageAttribute",
+  "resource": "arn:aws:ec2:us-east-1::image/ami-00000000000000000",
+  "context": {
+    "aws:userid": "AROATESTBUILDER:AWSCodeBuild-current-build",
+    "aws:ResourceTag/adp:builder-caller": "AROATESTBUILDER:AWSCodeBuild-current-build",
+    "aws:ResourceTag/adp:image-builder": "adp-example-dev-box-image",
+    "ec2:Attribute": "Description",
+    "ec2:Attribute/Description": "Clean Dev Box Linux base, source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

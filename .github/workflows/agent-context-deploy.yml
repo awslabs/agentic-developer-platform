@@ -14,7 +14,8 @@ name: Agent Context Deploy
 run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 
 on:
-  # Auto-deploy service images after a successful build on main. Single-image
+  # The reviewed deployment-policy.json can hold automatic full deployment.
+  # Builds continue during a grouped release. Single-image
   # ingestion or DeepWiki builds require explicit guarded image promotion and
   # must not rewrite Door or other service configuration.
   # (Previously deploy was manual-only, so new images sat in ECR un-deployed.)
@@ -43,6 +44,11 @@ on:
         type: string
       manual_source_revision:
         description: 'Reviewed main commit for an uncorrelated full deployment; Door image must exist at this exact source.'
+        required: false
+        default: ''
+        type: string
+      release_receipt_sha256:
+        description: 'Approved SHA-256 of the private grouped release receipt; required for full deployment while Context is held.'
         required: false
         default: ''
         type: string
@@ -91,7 +97,11 @@ on:
         type: boolean
         default: false
       ingestion_expected_image:
-        description: 'Required for ingestion_only: exact current full ingestion digest reference'
+        description: 'For ingestion_only: common current digest; mutually exclusive with ingestion_expected_images'
+        type: string
+        default: ''
+      ingestion_expected_images:
+        description: 'For drift reconciliation only: exact JSON map of ingestion-refresh, vuln-scan, ingestion-worker to their current digest references'
         type: string
         default: ''
       deepwiki_only:
@@ -133,19 +143,129 @@ jobs:
       full_deployment: ${{ steps.select.outputs.full_deployment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
       - name: Select actual built services
         id: select
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 modules/agent-context/scripts/select-auto-deployment.py
 
+  verify-ingestion-gateway:
+    name: Verify ingestion prerequisite through Gateway authority
+    needs: select-deployment
+    if: needs.select-deployment.outputs.full_deployment == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: arc-runner-deploy
+    environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      source: ${{ steps.readiness.outputs.source }}
+      observed_at: ${{ steps.readiness.outputs.observed_at }}
+      run: ${{ steps.readiness.outputs.run }}
+    steps:
+      - name: Guard engine delivery inputs
+        env:
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision || '' }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
+          ADP_SOURCE: ${{ inputs.adp_source_revision || '' }}
+          ADP_DEFINITION: ${{ inputs.adp_definition_revision || '' }}
+          ACTUAL_DEFINITION: ${{ github.workflow_sha }}
+          ADP_DEEPWIKI_ONLY: ${{ inputs.deepwiki_only || false }}
+          ADP_INGESTION_ONLY: ${{ inputs.ingestion_only || false }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ADP_MANUAL_SOURCE:-}" ]; then
+            [[ "$ADP_MANUAL_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+            test -z "$ADP_CORRELATION$ADP_SOURCE$ADP_DEFINITION"
+            test "${ADP_DEEPWIKI_ONLY:-false}" = false
+            test "${ADP_INGESTION_ONLY:-false}" = false
+          fi
+          if [ -n "$ADP_CORRELATION$ADP_SOURCE$ADP_DEFINITION" ]; then
+            # Same correlation vocabulary as modules/tools/platform/scripts/guard_dispatch.sh:
+            # the engine's operations dispatch correlates runs by run id ("orch:<uuid>"),
+            # legacy callers by a 64-hex digest.
+            [[ "$ADP_CORRELATION" =~ ^([0-9a-f]{64}|orch:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$ ]]
+            [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+            # The pinned definition need not be the exact dispatch revision: the
+            # "Verify source belongs to reviewed main history" step below proves it is
+            # an ancestor of the dispatched revision AND that this workflow file is
+            # byte-identical at both, which is the reviewed-definition guarantee the
+            # pin exists for (same rule as the tools workflows, #7740). Exact
+            # equality refused every engine dispatch made after any unrelated commit
+            # landed on main.
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify source belongs to reviewed main history
+        env:
+          ADP_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          ADP_DEFINITION: ${{ github.workflow_sha }}
+          ADP_EXPECTED_DEFINITION: ${{ inputs.adp_definition_revision || '' }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$ADP_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$ADP_DEFINITION"
+          git merge-base --is-ancestor "$ADP_SOURCE" "origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$ADP_DEFINITION" "$GITHUB_SHA"
+          git show "$ADP_DEFINITION:.github/workflows/agent-context-deploy.yml" | cmp - .github/workflows/agent-context-deploy.yml
+          if [ -n "${ADP_EXPECTED_DEFINITION:-}" ]; then
+            [[ "$ADP_EXPECTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+            git fetch --no-tags origin "$ADP_EXPECTED_DEFINITION"
+            git merge-base --is-ancestor "$ADP_EXPECTED_DEFINITION" "$ADP_DEFINITION"
+            git show "$ADP_EXPECTED_DEFINITION:.github/workflows/agent-context-deploy.yml" | cmp - .github/workflows/agent-context-deploy.yml
+          fi
+
+      - name: Establish trusted Gateway deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+
+      - name: Load deployment config
+        uses: ./.github/actions/load-deploy-config
+        with:
+          account_id: ${{ inputs.customer_account_id }}
+          environment: ${{ inputs.environment }}
+          customer_account_id: ${{ inputs.customer_account_id }}
+          customer_aws_label: ${{ inputs.customer_aws_label }}
+          customer_user_id: ${{ inputs.customer_user_id }}
+
+      - name: Verify ingestion control without changing Gateway
+        id: readiness
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
+          source modules/agent-context/scripts/_common.sh
+          verify_ingestion_control_ready
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "observed_at=$(date +%s)" >> "$GITHUB_OUTPUT"
+          echo "run=${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
   deploy:
     name: Deploy Services
-    needs: select-deployment
+    needs: [select-deployment, verify-ingestion-gateway]
     runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 30
-    # Manual dispatch always runs; auto (workflow_run) only on a successful build.
+    env:
+      ADP_INGESTION_PREFLIGHT_SOURCE: ${{ needs.verify-ingestion-gateway.outputs.source }}
+      ADP_INGESTION_PREFLIGHT_AT: ${{ needs.verify-ingestion-gateway.outputs.observed_at }}
+      ADP_INGESTION_PREFLIGHT_RUN: ${{ needs.verify-ingestion-gateway.outputs.run }}
+    # Selection enforces the Context hold; reviewed manual/scoped releases remain available.
     if: needs.select-deployment.outputs.full_deployment == 'true' && github.ref == 'refs/heads/main' && (inputs.manual_source_revision != '' || (inputs.deepwiki_only != true && inputs.ingestion_only != true)) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
 
     permissions:
@@ -250,6 +370,66 @@ jobs:
             echo "::error::Wrong AWS account! Expected ${{ env.ACCOUNT_ID }}, got $ACCOUNT"
             exit 1
           fi
+
+      - name: Resolve cluster DNS before activation
+        run: |
+          set -euo pipefail
+          DNS_CIDR=$(python3 modules/agent-context/scripts/ingestion-cluster-dns.py --cluster "$EKS_CLUSTER" --region "$AWS_REGION")
+          echo "INGESTION_CLUSTER_DNS_CIDR=$DNS_CIDR" >> "$GITHUB_ENV"
+
+      - name: Verify fresh Gateway ingestion prerequisite before activation
+        run: python3 modules/agent-context/scripts/verify-ingestion-preflight.py
+
+      - name: Verify exact grouped release before migrations or writers
+        if: github.event_name == 'workflow_dispatch' && inputs.release_receipt_sha256 != ''
+        env:
+          RECEIPT_SHA256: ${{ inputs.release_receipt_sha256 }}
+          RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
+          SELECTED_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision }}
+          ADP_SKIP_MIGRATIONS: ${{ inputs.skip_migrations }}
+          ADP_INGESTION_TAG: ${{ inputs.ingestion_image_tag }}
+          ADP_DEEPWIKI_TAG: ${{ inputs.deepwiki_image_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SELECTED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SELECTED_SOURCE"
+          test "$ADP_SKIP_MIGRATIONS" != true
+          test -z "$ADP_INGESTION_TAG"
+          test -z "$ADP_DEEPWIKI_TAG"
+          [[ "$RECEIPT_URI" =~ ^s3://[a-z0-9.-]+/[a-zA-Z0-9/_-]+\.json$ ]]
+          RECEIPT_FILE="$RUNNER_TEMP/product-context-release.json"
+          trap 'rm -f "$RECEIPT_FILE"' EXIT
+          aws s3 cp "$RECEIPT_URI" "$RECEIPT_FILE" --only-show-errors
+          python3 modules/agent-context/scripts/product-context-release.py \
+            --receipt "$RECEIPT_FILE" --sha256 "$RECEIPT_SHA256"
+
+      - name: Reserve grouped activation before migrations or writers
+        if: github.event_name == 'workflow_dispatch' && inputs.release_receipt_sha256 != ''
+        env:
+          RECEIPT_SHA256: ${{ inputs.release_receipt_sha256 }}
+          RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
+          LEDGER_URI: ${{ vars.ADP_CONTEXT_ACTIVATION_LEDGER_URI }}
+          ACTIVATION_RUN_ID: ${{ github.run_id }}/${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          RECEIPT_FILE="$RUNNER_TEMP/product-context-release.json"
+          trap 'rm -f "$RECEIPT_FILE"' EXIT
+          aws s3 cp "$RECEIPT_URI" "$RECEIPT_FILE" --only-show-errors
+          python3 modules/agent-context/scripts/product-context-release.py \
+            --receipt "$RECEIPT_FILE" --sha256 "$RECEIPT_SHA256" \
+            --reserve-ledger-uri "$LEDGER_URI" --receipt-uri "$RECEIPT_URI" \
+            --namespace "$NAMESPACE" --run-id "$ACTIVATION_RUN_ID"
+
+      - name: Record retained components before grouped promotion
+        if: github.event_name == 'workflow_dispatch' && inputs.release_receipt_sha256 != ''
+        env:
+          SKIP_DEEPWIKI: ${{ inputs.skip_deepwiki == true || vars.DEEPWIKI_ENABLED == 'false' }}
+        run: |
+          args=()
+          if [ "$SKIP_DEEPWIKI" = true ]; then args+=(--skip-deepwiki); fi
+          python3 modules/agent-context/scripts/product-context-retained.py \
+            --namespace "$NAMESPACE" --record "$RUNNER_TEMP/product-context-retained.json" "${args[@]}"
 
       - name: Verify existing context storage
         run: |
@@ -356,7 +536,9 @@ jobs:
           # Determine ingestion image (same logic as CronJob step)
           INGESTION_REPO="adp-${{ env.ENVIRONMENT }}-agent-context-ingestion"
           INPUT_TAG="${ADP_INPUT_146F27724A}"
-          if [ -n "${ADP_RESOLVED_INGESTION_IMAGE:-}" ]; then
+          if [ -n "${ADP_RELEASE_INGESTION_IMAGE:-}" ]; then
+            MIGRATION_IMAGE="$ADP_RELEASE_INGESTION_IMAGE"
+          elif [ -n "${ADP_RESOLVED_INGESTION_IMAGE:-}" ]; then
             MIGRATION_IMAGE="$ADP_RESOLVED_INGESTION_IMAGE"
           elif [ -n "$INPUT_TAG" ]; then
             if [[ "$INPUT_TAG" == sha256:* ]]; then
@@ -457,6 +639,7 @@ jobs:
           fi
 
       - name: Deploy Zoekt (code search)
+        if: github.event_name != 'workflow_dispatch' || inputs.release_receipt_sha256 == ''
         run: |
           cd modules/agent-context
           source scripts/_common.sh
@@ -468,6 +651,7 @@ jobs:
           echo "Zoekt webserver deployed (image: ${ZOEKT_IMAGE})"
 
       - name: Deploy LiteLLM Proxy
+        if: github.event_name != 'workflow_dispatch' || inputs.release_receipt_sha256 == ''
         run: |
           cd modules/agent-context
           source scripts/_common.sh
@@ -493,14 +677,13 @@ jobs:
 
           template_file manifests/litellm-config.yaml | kubectl apply -f -
           template_file manifests/litellm-proxy.yaml | kubectl apply -f -
-          # The image is pinned to the mutable ":latest" tag, so `kubectl apply`
-          # sees no manifest diff on a rebuild and would leave the old pod
-          # running. Force a rollout so the new image is actually pulled.
+          # Also reload the just-applied model configuration when the selected
+          # immutable image tag itself has not changed.
           kubectl rollout restart deploy/litellm-proxy -n ${NAMESPACE} || true
           echo "LiteLLM proxy deployed"
 
       - name: Deploy DeepWiki ConfigMap
-        if: ${{ inputs.skip_deepwiki != true }}
+        if: inputs.skip_deepwiki != true && (github.event_name != 'workflow_dispatch' || inputs.release_receipt_sha256 == '')
         run: |
           cd modules/agent-context
           source scripts/_common.sh
@@ -515,7 +698,7 @@ jobs:
           fi
 
       - name: Deploy DeepWiki
-        if: ${{ inputs.skip_deepwiki != true }}
+        if: inputs.skip_deepwiki != true && (github.event_name != 'workflow_dispatch' || inputs.release_receipt_sha256 == '')
         env:
           ADP_INPUT_DEEPWIKI_IMAGE_TAG: ${{ inputs.deepwiki_image_tag }}
         run: |
@@ -549,7 +732,9 @@ jobs:
           # Resolve context-mcp image from ECR (same pattern as LiteLLM)
           CONTEXT_MCP_REPO="adp-${ENVIRONMENT}-agent-context-context-mcp"
           CONTEXT_MCP_ECR="${ECR_REGISTRY}/${CONTEXT_MCP_REPO}"
-          if [ -n "$ADP_DOOR_SOURCE" ]; then
+          if [ -n "${ADP_RELEASE_DOOR_IMAGE:-}" ]; then
+            export CONTEXT_MCP_IMAGE="$ADP_RELEASE_DOOR_IMAGE"
+          elif [ -n "$ADP_DOOR_SOURCE" ]; then
             DIGEST=$(aws ecr describe-images --repository-name "$CONTEXT_MCP_REPO" \
               --image-ids "imageTag=$ADP_DOOR_SOURCE" --region "$AWS_REGION" \
               --query 'imageDetails[0].imageDigest' --output text)
@@ -572,10 +757,9 @@ jobs:
           export DOOR_VERIFICATION_KEYS_SHA256
           export NAMESPACE SERVICE_ACCOUNT CONTEXT_MCP_IMAGE
           template_file manifests/context-mcp.yaml | kubectl apply -f -
-          # The image is pinned to the mutable ":latest" tag, so `kubectl apply`
-          # sees no manifest diff on a rebuild and would leave the old pod
-          # running. Force a rollout so the new image is actually pulled.
-          kubectl rollout restart deploy/context-mcp -n ${NAMESPACE} || true
+          if [ -z "${ADP_RELEASE_DOOR_IMAGE:-}" ]; then
+            kubectl rollout restart deploy/context-mcp -n ${NAMESPACE} || true
+          fi
           echo "Context MCP Server deployed"
 
           # Restrict who can reach the Door (#4073 finding #8). Defence in depth
@@ -602,7 +786,9 @@ jobs:
           # Determine ingestion image
           INGESTION_REPO="adp-${ENVIRONMENT}-agent-context-ingestion"
           INPUT_TAG="${ADP_INPUT_146F27724A}"
-          if [ -n "${ADP_RESOLVED_INGESTION_IMAGE:-}" ]; then
+          if [ -n "${ADP_RELEASE_INGESTION_IMAGE:-}" ]; then
+            INGESTION_IMAGE="$ADP_RELEASE_INGESTION_IMAGE"
+          elif [ -n "${ADP_RESOLVED_INGESTION_IMAGE:-}" ]; then
             INGESTION_IMAGE="$ADP_RESOLVED_INGESTION_IMAGE"
           elif [ -n "$INPUT_TAG" ]; then
             if [[ "$INPUT_TAG" == sha256:* ]]; then
@@ -634,7 +820,9 @@ jobs:
           # Deploy CronJob
           export NAMESPACE SERVICE_ACCOUNT INGESTION_REFRESH_SCHEDULE SQS_QUEUE_URL DYNAMO_TABLE
           resolve_ingestion_authority_config
-          verify_ingestion_control_ready
+          # The existing Gateway identity owns the cross-namespace readiness probe.
+          # This job can only consume its fresh result from this exact workflow attempt.
+          python3 scripts/verify-ingestion-preflight.py
           template_file manifests/ingestion-serviceaccounts.yaml | kubectl apply -f -
           template_file manifests/ingestion-networkpolicy.yaml | kubectl apply -f -
           template_file manifests/repo-refresh-cronjob.yaml | kubectl apply -f -
@@ -685,6 +873,30 @@ jobs:
             echo "::error::Agent Context deployment did not become ready."
             exit 1
           fi
+
+      - name: Verify retained components after grouped promotion
+        if: github.event_name == 'workflow_dispatch' && inputs.release_receipt_sha256 != ''
+        env:
+          SKIP_DEEPWIKI: ${{ inputs.skip_deepwiki == true || vars.DEEPWIKI_ENABLED == 'false' }}
+        run: |
+          args=()
+          if [ "$SKIP_DEEPWIKI" = true ]; then args+=(--skip-deepwiki); fi
+          python3 modules/agent-context/scripts/product-context-retained.py \
+            --namespace "$NAMESPACE" --record "$RUNNER_TEMP/product-context-retained.json" --verify "${args[@]}"
+
+      - name: Verify installed Context engines before Gateway declaration
+        if: github.event_name == 'workflow_dispatch' && inputs.release_receipt_sha256 != ''
+        env:
+          RECEIPT_SHA256: ${{ inputs.release_receipt_sha256 }}
+          RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
+        run: |
+          set -euo pipefail
+          RECEIPT_FILE="$RUNNER_TEMP/product-context-release.json"
+          trap 'rm -f "$RECEIPT_FILE"' EXIT
+          aws s3 cp "$RECEIPT_URI" "$RECEIPT_FILE" --only-show-errors
+          python3 modules/agent-context/scripts/product-context-gateway.py \
+            --receipt "$RECEIPT_FILE" --sha256 "$RECEIPT_SHA256" \
+            --verify-context
 
       - name: Verify deployment
         run: |
@@ -771,9 +983,81 @@ jobs:
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" release knowledge-door "$RUNNER_TEMP/adp-release-knowledge-door/release.json"
 
+  activate-gateway-engines:
+    name: Declare verified Product engines through Gateway authority
+    needs: deploy
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.release_receipt_sha256 != '' && needs.deploy.result == 'success'
+    runs-on: arc-runner-deploy
+    environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        env:
+          SELECTED_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SELECTED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SELECTED_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
+          git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
+          git show "$WORKFLOW_REVISION:.github/workflows/agent-context-deploy.yml" | cmp - .github/workflows/agent-context-deploy.yml
+      - name: Establish trusted Gateway deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Load Gateway target configuration
+        uses: ./.github/actions/load-deploy-config
+        with:
+          account_id: ${{ inputs.customer_account_id }}
+          environment: ${{ inputs.environment }}
+          customer_account_id: ${{ inputs.customer_account_id }}
+          customer_aws_label: ${{ inputs.customer_aws_label }}
+          customer_user_id: ${{ inputs.customer_user_id }}
+      - name: Apply and verify Gateway engine declaration
+        env:
+          RECEIPT_SHA256: ${{ inputs.release_receipt_sha256 }}
+          RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
+          AVAILABLE_ENGINES: ${{ vars.ADP_CONTEXT_AVAILABLE_ENGINES }}
+          PARSER_QUALIFICATION_URI: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_URI }}
+          PARSER_QUALIFICATION_SHA256: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_SHA256 }}
+          ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
+          RECEIPT_FILE="$RUNNER_TEMP/product-context-release.json"
+          PARSER_RECEIPT_FILE="$RUNNER_TEMP/product-parser-qualification.json"
+          trap 'rm -f "$RECEIPT_FILE" "$PARSER_RECEIPT_FILE"' EXIT
+          aws s3 cp "$RECEIPT_URI" "$RECEIPT_FILE" --only-show-errors
+          PARSER_ARGS=()
+          if [[ ",$AVAILABLE_ENGINES," == *",scip-v1,"* ]]; then
+            RECEIPT_BUCKET="${RECEIPT_URI#s3://}"
+            RECEIPT_BUCKET="${RECEIPT_BUCKET%%/*}"
+            [[ "$PARSER_QUALIFICATION_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            [[ "$PARSER_QUALIFICATION_URI" == "s3://${RECEIPT_BUCKET}/product-context/parser/"*.json ]]
+            aws s3 cp "$PARSER_QUALIFICATION_URI" "$PARSER_RECEIPT_FILE" --only-show-errors
+            PARSER_ARGS=(--parser-qualification "$PARSER_RECEIPT_FILE" --parser-qualification-sha256 "$PARSER_QUALIFICATION_SHA256")
+          fi
+          python3 modules/agent-context/scripts/product-context-gateway.py \
+            --receipt "$RECEIPT_FILE" --sha256 "$RECEIPT_SHA256" --engines "$AVAILABLE_ENGINES" "${PARSER_ARGS[@]}"
+
   promote-deepwiki:
     name: Promote DeepWiki image only
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deepwiki_only == true && inputs.ingestion_only != true && inputs.manual_source_revision == '' && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == ''
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deepwiki_only == true && inputs.ingestion_only != true && inputs.manual_source_revision == '' && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == '' && inputs.release_receipt_sha256 == ''
     runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 15
@@ -823,7 +1107,7 @@ jobs:
 
   promote-ingestion:
     name: Promote ingestion image only
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ingestion_only == true && inputs.deepwiki_only != true && inputs.manual_source_revision == '' && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == ''
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ingestion_only == true && inputs.deepwiki_only != true && inputs.manual_source_revision == '' && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == '' && inputs.release_receipt_sha256 == ''
     runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 15
@@ -855,6 +1139,7 @@ jobs:
         env:
           ADP_INPUT_INGESTION_IMAGE_TAG: ${{ inputs.ingestion_image_tag }}
           INGESTION_EXPECTED_IMAGE: ${{ inputs.ingestion_expected_image }}
+          INGESTION_EXPECTED_IMAGES: ${{ inputs.ingestion_expected_images }}
         run: |
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"

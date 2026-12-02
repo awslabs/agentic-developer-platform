@@ -17,6 +17,7 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.internal.service_authorization import service_tenant
 from src.product_onboarding.discovery import PAGE_LIMIT, connection_fence, connector_enabled, safe_candidate, valid_page
+from src.product_onboarding.discovery_evidence import record_broker
 from src.product_onboarding.routes import scoped_session
 from src.product_onboarding.source_discovery import DEVLAKE_CREDENTIAL_TYPES, connector_credential, github_resources
 from src.products.jira_context_contract import jira_board_in_project
@@ -137,7 +138,12 @@ async def resolve_profile_discovery_work(
     connection = await collection_connection_access(db, owner, binding, body.product_id, lock=True)
     if connection is None or binding_view(binding, True, now)["status"] != "healthy":
         _refuse()
-    if binding.provider in DEVLAKE_CREDENTIAL_TYPES and (
+    from src.gitlab.managed_source import ManagedGitlabConnection
+
+    if isinstance(connection, ManagedGitlabConnection):
+        if connection.id != body.product_id or (binding.observed or {}).get("managed_home_revision") != connection.revision:
+            _refuse()
+    elif binding.provider in DEVLAKE_CREDENTIAL_TYPES and (
         not isinstance(connection, UserCredential) or not connector_credential(binding.provider, connection)
     ):
         _refuse()
@@ -200,19 +206,48 @@ async def read_profile_provider_page(body: ProviderPageWork, request: Request, d
     method, path, query, payload = expected(work["provider"], binding.namespace, body.cursor, body.limit)
     if (body.method, body.path, body.query or {}, body.body) != (method, path, query, payload):
         _refuse()
+    if binding.managed_gitlab_product_id:
+        from src.gitlab.managed_source import read as read_managed
+        from src.gitlab.managed_source import resolve as resolve_managed
+
+        operation = await db.get(ProductOperation, (body.tenant_id, body.operation_id))
+        owner = service_actor(request).model_copy(
+            update={"org_id": body.tenant_id, "user_id": operation.actor_id, "account_type": "human", "is_admin": False}
+        )
+        connection = await resolve_managed(db, owner, body.product_id, project_id=body.project_id)
+        if connection is None or connection.revision != (binding.observed or {}).get("managed_home_revision"):
+            _refuse()
+        # Release locks while GitLab responds so membership/unlink changes can commit.
+        await db.rollback()
+        db.expire_all()
+        data, headers = await read_managed(connection, method, path, query, payload)
+        current = await resolve_profile_discovery_work(
+            ResolveProfileWork.model_validate(body.model_dump(exclude={"method", "path", "query", "body"})), request, db
+        )
+        binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
+        if current != work or binding is None or selection_pin(binding) != pinned_selection:
+            _refuse()
+        return {"contract_version": 1, "work": work, "data": data, "headers": headers}
     credential = await db.get(UserCredential, work["connection_id"], populate_existing=True)
     if credential is None or credential.id != binding.credential_id or not isinstance((binding.observed or {}).get("credential_version"), str):
         _refuse()
-    secrets = get_secrets_manager()
-    personal_instance = None
-    if work["provider"] == "gitlab" and binding.namespace.startswith("user:"):
-        base, _, _ = await material(credential, secrets, expected_version=binding.observed["credential_version"])
-        personal_instance = base.removesuffix("/api/v4")
-        if not await gitlab_personal_identity(db, body.tenant_id, body.operation_id, binding.namespace, personal_instance):
-            _refuse()
-    data, headers, _ = await read(credential, secrets, method, path, query, payload, expected_version=binding.observed["credential_version"])
+    expected_version = binding.observed["credential_version"]
+    namespace = binding.namespace
+    # Revocation must be able to commit while the provider is responding.
+    # Keep only a detached credential until current authority is checked again.
+    db.expunge(credential)
     await db.rollback()
     db.expire_all()
+    secrets = get_secrets_manager()
+    personal_instance = None
+    if work["provider"] == "gitlab" and namespace.startswith("user:"):
+        base, _, _ = await material(credential, secrets, expected_version=expected_version)
+        personal_instance = base.removesuffix("/api/v4")
+        if not await gitlab_personal_identity(db, body.tenant_id, body.operation_id, namespace, personal_instance):
+            _refuse()
+        await db.rollback()
+        db.expire_all()
+    data, headers, _ = await read(credential, secrets, method, path, query, payload, expected_version=expected_version)
     current = await resolve_profile_discovery_work(
         ResolveProfileWork.model_validate(body.model_dump(exclude={"method", "path", "query", "body"})), request, db
     )
@@ -227,6 +262,8 @@ async def read_profile_provider_page(body: ProviderPageWork, request: Request, d
         )
     ):
         _refuse()
+    if work["provider"] in ("argocd", "sonarqube"):
+        await record_broker(db, work, data)
     return {"contract_version": 1, "work": work, "data": data, "headers": headers}
 
 
@@ -249,17 +286,21 @@ async def read_profile_jenkins_page(body: ResolveProfileWork, request: Request, 
         _refuse()
     pinned_selection = selection_pin(binding)
     credential = await db.get(UserCredential, work["connection_id"], populate_existing=True)
+    name = binding.native_id
+    expected_version = binding.observed["credential_version"]
+    # Do not hold the operation/binding locks across the external read.
+    db.expunge(credential)
+    await db.rollback()
+    db.expire_all()
     try:
         data, _ = await read_jenkins(
             credential,
             get_secrets_manager(),
-            name=binding.native_id,
-            expected_version=binding.observed["credential_version"],
+            name=name,
+            expected_version=expected_version,
         )
     except HTTPException:
         _refuse()
-    await db.rollback()
-    db.expire_all()
     if await resolve_profile_discovery_work(body, request, db) != work:
         _refuse()
     binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
@@ -267,6 +308,7 @@ async def read_profile_jenkins_page(body: ResolveProfileWork, request: Request, 
         _refuse()
     # Preserve the native job object in the envelope expected by the upstream
     # discovery helper. No parent inventory or sibling reads are authorized.
+    await record_broker(db, work, {"jobs": [data]})
     return {"contract_version": 1, "work": work, "data": {"jobs": [data]}}
 
 
@@ -315,6 +357,7 @@ async def read_profile_github_page(
     binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
     if binding is None or selection_pin(binding) != pinned_selection:
         _refuse()
+    await record_broker(db, work, candidates)
     return {
         "contract_version": 1,
         "work": work,
@@ -491,6 +534,7 @@ async def read_profile_jira_boards_page(
     if continuation is not None:
         encoded = base64.urlsafe_b64encode(continuation.encode()).decode().rstrip("=")
         next_cursor = f"v1:jira:{PAGE_LIMIT}:t{end}.{encoded}"
+    await record_broker(db, work, items)
     return {
         "contract_version": 1,
         "items": items,

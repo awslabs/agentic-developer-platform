@@ -1,3 +1,9 @@
+variable "product_context_storage_manage_gateway_broker_policy" {
+  type        = bool
+  default     = true
+  description = "Keep the native broker inline policy unless its exact grants are already owned by the Gateway data managed policy. Disabling requires configuring Gateway product_context_storage_session_role_arn first."
+}
+
 variable "product_context_storage_enabled" {
   type        = bool
   default     = false
@@ -18,17 +24,18 @@ variable "product_context_deny_gateway_direct_access" {
 }
 
 module "product_context_storage" {
-  count                      = var.product_context_storage_enabled ? 1 : 0
-  source                     = "./modules/product-context-storage"
-  name_prefix                = local.name_prefix
-  bucket_name                = local.bucket_name
-  gateway_role_name          = data.terraform_remote_state.platform.outputs.gateway_service_irsa_role_name
-  gateway_role_arn           = "arn:${data.aws_partition.ingestion.partition}:iam::${var.account_id}:role/${data.terraform_remote_state.platform.outputs.gateway_service_irsa_role_name}"
-  alias_prefix               = "adp-context-${var.environment}"
-  managed_product_keys       = var.product_context_managed_keys
-  upload_origins             = var.product_context_upload_origins
-  deny_gateway_direct_access = var.product_context_deny_gateway_direct_access
-  tags                       = var.tags
+  count                        = var.product_context_storage_enabled ? 1 : 0
+  source                       = "./modules/product-context-storage"
+  name_prefix                  = local.name_prefix
+  bucket_name                  = local.bucket_name
+  gateway_role_name            = data.terraform_remote_state.platform.outputs.gateway_service_irsa_role_name
+  gateway_role_arn             = "arn:${data.aws_partition.ingestion.partition}:iam::${var.account_id}:role/${data.terraform_remote_state.platform.outputs.gateway_service_irsa_role_name}"
+  alias_prefix                 = "adp-context-${var.environment}"
+  managed_product_keys         = var.product_context_managed_keys
+  upload_origins               = var.product_context_upload_origins
+  deny_gateway_direct_access   = var.product_context_deny_gateway_direct_access
+  manage_gateway_broker_policy = var.product_context_storage_manage_gateway_broker_policy
+  tags                         = var.tags
 }
 
 output "product_context_managed_key_arns" {

@@ -9,6 +9,29 @@ vi.mock('@/services/auth', () => ({ getAccessToken: vi.fn() }));
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 describe('Product GitLab home', () => {
+  it('offers existing repositories and creates within the Product UI', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ status: 'ready', can_create: true });
+    const browse = vi.fn();
+    const create = vi.fn();
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    render(<ProductGitlabHome productId="product-a" onBrowse={browse} onCreate={create} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create repository' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Add existing repository' }));
+    expect(browse).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Create repository' }));
+    expect(create).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps creation unavailable to viewers while allowing existing repositories', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ status: 'ready', can_create: false });
+    render(<ProductGitlabHome productId="product-a" onBrowse={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add existing repository' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Create repository' })).toBeDisabled();
+  });
+
   it('opens the selected Product through the authenticated launch endpoint', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ status: 'ready', message: 'Product repositories' });
     vi.mocked(apiClient.post).mockResolvedValue({ redirect_url: 'https://gitlab.example.test/users/auth/jwt/callback?jwt=fixture' });

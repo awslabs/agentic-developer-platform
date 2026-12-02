@@ -41,10 +41,12 @@ jobs:
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Establish reviewed source publisher identity
-        uses: ./.github/actions/trusted-build
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
+          profile: superplane-build
+          environment: dev
           region: ${{ inputs.region }}
+          account_id: ${{ inputs.account_id }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

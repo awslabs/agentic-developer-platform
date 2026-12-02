@@ -1,9 +1,11 @@
 import importlib.util
 import hashlib
+import io
 import json
 import os
 import shutil
 import socket
+import ssl
 import sys
 import subprocess
 import tarfile
@@ -80,6 +82,25 @@ class SourceLockTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("component sources must be committed", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_workspace_validation_precedes_shared_cli_preflight(self):
+        spec = importlib.util.spec_from_file_location(
+            "devlake_scenario", ROOT / "modules/insights/poc/devlake/scripts/verify_poc.py")
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        for status, message, preflight_calls in (
+            ("?? modules/connectors/devlake/dirty-source", "component sources must be committed", 0),
+            ("", "shared CLI preflight refused", 1),
+        ):
+            with self.subTest(status=status), \
+                    mock.patch.object(verifier, "read", side_effect=["a" * 40, status]), \
+                    mock.patch.object(verifier, "predecessor_preflight",
+                                      side_effect=ValueError("shared CLI preflight refused")) as preflight, \
+                    mock.patch.object(verifier.subprocess, "run") as build:
+                with self.assertRaisesRegex(ValueError, message):
+                    verifier.verify()
+                self.assertEqual(preflight.call_count, preflight_calls)
+                build.assert_not_called()
 
     def test_reject_missing_or_changed_patch(self):
         lock = json.loads(LOCK.read_text())
@@ -203,9 +224,17 @@ class CleanWorkspaceBuildTest(unittest.TestCase):
 
                         manifest = json.loads(read_blob(index["manifests"][0]))
                         self.assertEqual(manifest["mediaType"], "application/vnd.oci.image.manifest.v1+json")
-                        self.assertEqual(len(manifest["layers"]), 2)
+                        self.assertGreaterEqual(len(manifest["layers"]), 2)
+                        ca_bundle = None
                         for descriptor in manifest["layers"]:
-                            read_blob(descriptor)
+                            with tarfile.open(fileobj=io.BytesIO(read_blob(descriptor)), mode="r:*") as layer:
+                                for member in layer.getmembers():
+                                    if member.name.removeprefix("./") == "etc/ssl/certs/ca-certificates.crt":
+                                        ca_bundle = layer.extractfile(member).read()
+                        self.assertIsNotNone(ca_bundle, "Runtime must trust HTTPS providers and STS")
+                        trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                        trust.load_verify_locations(cadata=ca_bundle.decode())
+                        self.assertGreater(trust.cert_store_stats()["x509_ca"], 0)
                         config = json.loads(read_blob(manifest["config"]))
                         self.assertEqual(config["architecture"], "amd64")
                         self.assertEqual(config["config"]["Entrypoint"], ["/usr/local/bin/" +
@@ -301,6 +330,68 @@ class RecoveryScenarioTest(unittest.TestCase):
             self.assertIn("finalization_complete", fixture.record)
         finally:
             fixture.doCleanups()
+
+
+SCENARIO_CASES = {
+    "source_build": (
+        (SourceLockTest, "test_audited_source_and_base_images_are_pinned"),
+        (SourceLockTest, "test_component_recipes_are_independent_and_default_off"),
+        (CleanWorkspaceBuildTest, "test_patch_conflict_aborts_before_image_and_recovers_with_clean_source"),
+        (CleanWorkspaceBuildTest, "test_source_build"),
+    ),
+    "publication": (
+        (SourceLockTest, "test_audited_source_and_base_images_are_pinned"),
+        (PublicationScenarioTest, "test_publication"),
+    ),
+    "failed_build_retry": (
+        (SourceLockTest, "test_reject_moving_ref_and_mutable_image"),
+        (SourceLockTest, "test_reject_missing_or_changed_patch"),
+        (RecoveryScenarioTest, "test_failed_build_retry"),
+    ),
+}
+
+
+def _scenario(name):
+    if name == "source_build" and (os.environ.get("DEVLAKE_SOURCE_INTEGRATION") != "1" or not shutil.which("go")):
+        raise unittest.SkipTest("S09 clean source build requires Go 1.26 and explicit integration opt-in")
+    cases = SCENARIO_CASES[name]
+    suite = unittest.TestSuite(case(method) for case, method in cases)
+    result = unittest.TestResult()
+    suite.run(result)
+    if (result.testsRun != len(cases) or result.failures or result.errors or result.skipped or
+            result.expectedFailures or result.unexpectedSuccesses):
+        raise AssertionError("S09 scenario did not pass every required assertion")
+
+
+def test_source_build():
+    _scenario("source_build")
+
+
+def test_publication():
+    _scenario("publication")
+
+
+def test_failed_build_retry():
+    _scenario("failed_build_retry")
+
+
+class S09SelectorContractTest(unittest.TestCase):
+    def test_local_publication_and_failure_retry_selectors_run_without_build_tools(self):
+        test_publication()
+        test_failed_build_retry()
+
+    def test_clean_source_build_is_not_silently_passed_without_prerequisites(self):
+        with mock.patch.dict(os.environ, {"DEVLAKE_SOURCE_INTEGRATION": ""}), \
+                self.assertRaisesRegex(unittest.SkipTest, "Go 1.26"):
+            test_source_build()
+
+    def test_missing_or_skipped_named_assertion_refuses_publication(self):
+        for replacement in (lambda self: self.fail("changed oracle"),
+                            lambda self: self.skipTest("not executed")):
+            with (self.subTest(replacement=replacement),
+                  mock.patch.object(PublicationScenarioTest, "test_publication", replacement),
+                  self.assertRaisesRegex(AssertionError, "did not pass every required assertion")):
+                test_publication()
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ from src.products.source_capture import capture_source, get_snapshot_objects
 from src.products.source_routes import connection_access, service_visible_bindings, source_ref_authorized
 from src.products.source_snapshots import ArtifactRef, SourceSnapshotRequest, store_snapshot, stored_receipt
 from src.shared.identity.product_scope import current_l5_parent
-from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
+from src.shared.models.vault import CredentialServiceDelegation
 
 
 def _aware(value):
@@ -61,7 +61,7 @@ class GatewayAdmissionSourceClient:
                 populate_existing=True,
             )
             if (
-                self.service_id not in {"well_architected", "transform", "security"}
+                self.service_id not in {"well_architected", "transform", "security", "finops"}
                 or self.verified.get("actor_type") != "service"
                 or receipt is None
                 or receipt.state not in {"pending", "admitted"}
@@ -187,7 +187,9 @@ class GatewayAdmissionSourceClient:
             return await prepare_capture(self, body, binding, preparation, idempotency_key)
         if self.capture_fence is not None:
             await self.capture_fence(self.db, seal=False)
-        mapping = await self.db.get(ChannelTenantMap, binding.installation_id) if binding.installation_id else None
+        from src.products.gitlab_snapshots import capture_connection
+
+        mapping = await capture_connection(self.db, binding, grant=grant)
         selected_state = (binding.revision, binding.generation, binding.status, binding.desired, binding.observed)
         captured = await capture_source(binding, mapping, body, get_snapshot_objects())
         await self.db.refresh(grant)

@@ -117,6 +117,11 @@ _IMPLICIT_SELF_ACTIONS: frozenset[AgentAction] = frozenset({AgentAction.MONITOR}
 AUTHORITY_GATE_DECISION = "gate_decision"
 #: A webhook delivery from a verified GitHub installation event.
 AUTHORITY_GITHUB_EVENT = "github_event"
+#: A registered GitLab event with live Product membership and project attribution.
+#: Model access revalidates that binding; this kind grants no GitHub credentials
+#: or generic child-agent authority. Registered root PM runs may receive the
+#: separately bounded GitLab child-issue dispatch grant.
+AUTHORITY_GITLAB_EVENT = "gitlab_event"
 #: An accepted service policy (scheduled / operator-launched coordination).
 AUTHORITY_SERVICE_POLICY = "service_policy"
 #: A verified human `replan:` request, rooting ONE bounded AI-DLC authoring job
@@ -134,6 +139,7 @@ RECOGNIZED_AUTHORITY_KINDS: frozenset[str] = frozenset(
     {
         AUTHORITY_GATE_DECISION,
         AUTHORITY_GITHUB_EVENT,
+        AUTHORITY_GITLAB_EVENT,
         AUTHORITY_SERVICE_POLICY,
         AUTHORITY_REPLAN_REQUEST,
         AUTHORITY_PAID_DOMAIN_OPERATION,

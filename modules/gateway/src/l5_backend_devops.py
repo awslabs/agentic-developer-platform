@@ -19,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
 from src.auth.l5_delegation import issue_l5_work_delegation
+from src.auth.product_aws_authority import credential_owner_access, product_session_tags
 from src.internal.l5_devops_policy import space_arn
 from src.internal.sts_assume_service import assume_role
 from src.l5_devops_reads import association_readback, github_source, unavailable
@@ -107,7 +108,7 @@ class DevopsService:
             raise HTTPException(404, detail={"code": "not_found"})
         return configuration, version
 
-    async def binding(self, configuration, version, binding_id=None):
+    async def binding(self, configuration, version, binding_id=None, *, allow_blocked=False):
         rows = (
             await self.backend.db.scalars(
                 select(Binding)
@@ -117,7 +118,7 @@ class DevopsService:
                     Binding.product_id == configuration.product_id,
                     Binding.project_id == configuration.project_id,
                     Binding.service_id == "devops",
-                    Binding.state == "ready",
+                    Binding.state.in_(("ready", "blocked") if allow_blocked else ("ready",)),
                 )
                 .execution_options(populate_existing=True)
             )
@@ -126,7 +127,7 @@ class DevopsService:
             row
             for row in rows
             if (binding_id is None or row.binding_id == binding_id)
-            and not row.gaps
+            and (not row.gaps or allow_blocked and row.state == "blocked")
             and row.connection_ref == version.settings["devops"]["hosting_connection_ref"]
             and row.scope == view(configuration, version)["scope"]
             and (row.provider_identity or {}).get("region") == version.settings["devops"].get("region")
@@ -150,7 +151,7 @@ class DevopsService:
             credential is None
             or credential.id != connection.get("source_connection_id")
             or credential.org_id != backend.actor.org_id
-            or credential.user_id != backend.actor.user_id
+            or not await credential_owner_access(backend.db, credential, backend.actor.user_id, binding.project_id)
             or credential.service != "aws"
             or credential.credential_type != "aws_role"
             or credential.aws_verified_version_id != connection.get("record_revision")
@@ -177,6 +178,7 @@ class DevopsService:
                 user_id=backend.actor.user_id,
                 agent_id="l5-devops-readiness",
                 task_id=action_id or backend.admission_key or "provider-readback",
+                **product_session_tags(credential, binding.project_id, action_id),
                 label=credential.label,
                 session_policy=session_policy
                 if session_policy is not None
@@ -363,6 +365,10 @@ class DevopsService:
             or not backend.admission_key
         ):
             raise unavailable("stale_revision", "Refresh the current release configuration before retrying.")
+        if run_input["devops_input"].get("code_review") is not None:
+            from src.l5_devops_code_review import admit
+
+            return await admit(self, run_input, verified, version)
         binding = await self.binding(configuration, current, verified["binding_id"])
         options = run_input["devops_input"]
         if any(not re.fullmatch(r"[a-f0-9]{40}", str(options.get(key, ""))) for key in ("base_revision", "head_revision")):

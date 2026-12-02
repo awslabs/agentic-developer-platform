@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Thread, ThreadEvent, RunResult, TurnOptions } from '@openai/codex-sdk';
-import { interruptedTransport } from './turn.js';
 
 export interface DeveloperReporter {
+  recoveryContext?: string;
   control?: { signal: AbortSignal; socket: string };
   observeEvent?(event: ThreadEvent): void;
   progress?(text: string, detail: { id: string; category: 'message' | 'tool' | 'plan'; state: 'running' | 'completed' | 'failed'; plan_scope?: 'assignment' | 'inspection' }): void;
@@ -53,40 +53,42 @@ export async function runDeveloperStream(
   /** Structured turns end in a JSON outcome; the controller publishes its summary after validation. */
   structured = false,
 ): Promise<RunResult> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      verifyInstructions();
-      const { events } = await thread.runStreamed(attempt === 0 ? prompt :
-        'The transport interrupted. Continue the same assignment from the current working tree. Preserve completed work and prior instructions; inspect before repeating commands.', options);
-      const items: RunResult['items'] = [];
-      let finalResponse = '';
-      let usage: RunResult['usage'] = null;
-      const streamReporter = scopedProgress(reporter);
-      for await (const event of events) {
-        if (structured && 'item' in event && event.item.type === 'agent_message') {
-          // Buffer structured-turn messages until complete so fragments of the
-          // final JSON never leak, while ordinary human explanations stay visible.
-          if (event.type === 'item.completed' && !/^\s*(?:[\[{]|```)/.test(event.item.text)) publishDeveloperEvent(event, streamReporter);
-          else streamReporter.observeEvent?.(event);
-        } else if (structured && 'item' in event && event.item.type === 'todo_list') {
-          // Native scratch plans must not replace the durable assignment board.
-          publishDeveloperEvent(event, { ...streamReporter, progress: (text, detail) =>
-            streamReporter.progress?.(text, { ...detail, plan_scope: 'inspection' }) });
-        } else publishDeveloperEvent(event, streamReporter);
-        if (event.type === 'item.completed') {
-          items.push(event.item);
-          if (event.item.type === 'agent_message') finalResponse = event.item.text;
-        }
-        if (event.type === 'turn.completed') usage = event.usage;
-        if (event.type === 'turn.failed') throw new Error(event.error.message);
-        // SDK `error` events include native reconnect notifications. Like
-        // Thread.run(), consume them; only turn.failed is terminal.
+  verifyInstructions();
+  options.signal?.throwIfAborted();
+  const { events } = await thread.runStreamed(prompt, options);
+  const items: RunResult['items'] = [];
+  let finalResponse = '';
+  let usage: RunResult['usage'] = null;
+  const streamReporter = scopedProgress(reporter);
+  for await (const event of events) {
+    if (structured && 'item' in event && event.item.type === 'agent_message') {
+      // An incomplete schema response can fill its output budget with whitespace
+      // and retry inside the CLI without ending the turn. Stop that loop while
+      // the event iterator still owns (and closes) the SDK process. Never repair
+      // the JSON locally or turn an arbitrary last message into completion.
+      const text = event.item.text;
+      if (/^\s*\{/.test(text) && text.length - text.trimEnd().length > 16_384) {
+        reporter.activity('Structured checkpoint stalled in excessive whitespace; stopping this SDK turn. Committed work and task history remain available for engine recovery.');
+        throw new Error('Codex structured checkpoint exceeded the trailing-whitespace bound; no completed outcome was accepted. Preserve the branch and recover through the existing engine policy.');
       }
-      if (!usage) throw new Error('stream disconnected before completion: missing turn.completed');
-      return { items, finalResponse, usage };
-    } catch (error) {
-      if (attempt || !thread.id || options.signal?.aborted || !interruptedTransport(error)) throw error;
-      reporter.activity('Connection interrupted; resuming the same SDK session once.');
+      // Buffer structured-turn messages until complete so fragments of the
+      // final JSON never leak, while ordinary human explanations stay visible.
+      if (event.type === 'item.completed' && !/^\s*(?:[\[{]|```)/.test(event.item.text)) publishDeveloperEvent(event, streamReporter);
+      else streamReporter.observeEvent?.(event);
+    } else if (structured && 'item' in event && event.item.type === 'todo_list') {
+      // Native scratch plans must not replace the durable assignment board.
+      publishDeveloperEvent(event, { ...streamReporter, progress: (text, detail) =>
+        streamReporter.progress?.(text, { ...detail, plan_scope: 'inspection' }) });
+    } else publishDeveloperEvent(event, streamReporter);
+    if (event.type === 'item.completed') {
+      items.push(event.item);
+      if (event.item.type === 'agent_message') finalResponse = event.item.text;
     }
+    if (event.type === 'turn.completed') usage = event.usage;
+    if (event.type === 'turn.failed') throw new Error(event.error.message);
+    // SDK `error` events include native reconnect notifications. Like
+    // Thread.run(), consume them; only turn.failed is terminal.
   }
+  if (!usage) throw new Error('stream disconnected before completion: missing turn.completed');
+  return { items, finalResponse, usage };
 }

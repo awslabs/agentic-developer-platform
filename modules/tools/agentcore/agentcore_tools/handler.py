@@ -7,7 +7,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from agentcore_tools import websearch
+from agentcore_tools import webanswer, websearch
 from agentcore_tools.gateway_search import GatewaySearch
 from agentcore_tools.mcp_adapter import (
     dispatch_stateful,
@@ -35,10 +35,15 @@ def lambda_handler(event, context):
                     **({"assertion": event["adp_assertion"]} if target == "browser" else {}))
                 return {"result": result, "receipt_id": result.get("receipt_id", claims["receipt_id"]),
                         "tenant_id": claims["principal"]["tenant_id"], "user_id": claims["principal"]["user_id"]}
-            if tool not in {"websearch___search", "websearch___operation_get", "websearch___artifact_read"}:
+            if tool not in {"websearch___search", "websearch___answer", "websearch___operation_get", "websearch___artifact_read"}:
                 raise HTTPException(403, "Gateway tool unavailable")
             claims, arguments = verified_call(event, context, tool)
-            if tool == "websearch___search":
+            if tool == "websearch___answer":
+                if os.environ.get("ADP_WEBANSWER_ENABLED", "false").lower() != "true":
+                    raise HTTPException(503, "Web Answer unavailable")
+                result = GatewaySearch().answer(arguments, claims, webanswer.answer,
+                    revalidate=lambda: verified_call(event, context, tool))
+            elif tool == "websearch___search":
                 if os.environ.get("ADP_WEBSEARCH_ENABLED", "false").lower() != "true":
                     raise HTTPException(503, "Web Search unavailable")
                 result = GatewaySearch().search(arguments, claims, websearch.search,

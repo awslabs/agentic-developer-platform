@@ -25,7 +25,7 @@ the plan if `account_id` disagrees with the caller's real identity.
 It also refuses to plan against an *unavailable* target. `aws_region` and `cluster_version` are
 checked against a reviewed, dated allowlist (`scripts/region_version_policy.py`) rather than a
 regex, because a pattern describes the shape of an identifier while availability is a fact about
-the world on a date: `xx-fake-1` matches every regex for a region, `us-east-2` is real and not
+the world on a date: `xx-fake-1` matches every regex for a region, `us-west-1` is real and not
 reviewed for this platform, and `1.25` matches every version pattern while being retired. All
 three used to fail at apply, after the VPC and NAT gateway existed. See
 [Region and version support policy](#region-and-version-support-policy).
@@ -237,9 +237,9 @@ complete. `priced_for_region`, `region_price_multiplier`, `support_policy_review
 on trust.
 
 Regional multipliers in the policy are reference estimates, not authorization evidence.
-The required bounded-estimate step refuses every non-base region, including `us-west-2`
-whose reference multiplier is 1.0. Add verified per-service regional pricing before
-expanding the deployment lane beyond `us-east-1`.
+The required bounded-estimate step uses verified service-specific tables for `us-east-1`,
+`us-west-2` and `us-east-2`. It refuses other regions without those tables, regardless
+of their reference multiplier. See [regional cost evidence](REGIONAL-PRICING.md).
 
 ## Region and version support policy
 

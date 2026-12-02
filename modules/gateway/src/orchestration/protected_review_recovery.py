@@ -1,4 +1,4 @@
-"""Explicit owner recovery of a failed protected reviewer; never merge evidence."""
+"""Explicit owner recovery of a failed or operator-aborted protected reviewer; never merge evidence."""
 
 import json
 from datetime import UTC, datetime
@@ -98,7 +98,7 @@ async def current(session, *, org_id, node_id, request, services, actor_id=None,
     require(bool(actions) and continuation_run_id(actions[-1].operation_key) == request.expected_run_id, "recovery_assignment_changed")
     context = RunnerContext(identity, execution, datetime.now(UTC))
     raw, _, inputs, principal, _ = await services.authorize(session, context, node, binding, request.expected_run_id, Action.REVIEW)
-    require(failed_review(raw), "reviewer_exit_unverified")
+    require(failed_review(raw, owner_recovery=True), "reviewer_exit_unverified")
     require(inputs.plan_version == request.expected_plan_version, "accepted_policy_changed_or_expired")
     if actor_id is not None:
         require(await policy_owner_matches(session, actor_id, inputs.policy), "recovery_policy_owner_required")
@@ -277,7 +277,7 @@ async def verified_decision(session, *, decision_id, context, node, binding, ser
     from .review_cycle_dispatch import failed_review
 
     require(
-        failed_review(raw)
+        failed_review(raw, owner_recovery=True)
         and digest(
             {key: raw.get(key) for key in ("status", "terminal_outcome", "current_attempt", "orchestration_continuation_receipt", "workload_binding")}
         )
@@ -319,7 +319,7 @@ async def recovery_snapshot(session, context, node, binding, services, dispatche
         prior_run_id=active,
         head_sha=head_sha,
     )
-    facts = await services.facts(session, context, node, binding, dispatches, budget_recovery_verified=True)
+    facts = await services.facts(session, context, node, binding, dispatches, owner_recovery_verified=True)
     require(facts["head_sha"] == head_sha, "current_pr_changed")
     return dict(
         **facts,

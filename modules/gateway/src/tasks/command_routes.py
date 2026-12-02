@@ -293,7 +293,10 @@ async def control(request: Request):
 @router.post("/internal/v1/agent/task/finalize", dependencies=[Depends(require_agent_transport)])
 @http.contract_errors
 async def finalize(request: Request, db: AsyncSession = Depends(get_db)):
+    from src.agentauth.task_background import provider_async_requested
     from src.agentauth.task_runtime_routes import authenticate_task_attempt
+
+    provider_async_requested(request)
 
     identity = await authenticate_task_attempt(request)
     body = await parse(request, Finalize, 65536)
@@ -302,13 +305,18 @@ async def finalize(request: Request, db: AsyncSession = Depends(get_db)):
     if body.outcome == "completed":
         from src.agentauth.github_operations import OperationRefusedError
         from src.agentauth.task_completion_service import completion_policy
-        from src.agentauth.task_tool_routes import verify_developer_completion
+        from src.agentauth.task_tool_routes import provider_response, verify_developer_completion
+        from src.tasks.records import payload_digest
         from src.tasks.store import TaskStoreError
 
         snapshot = await run_in_threadpool(repository.read_task, identity.task_id)
         if snapshot["state"] not in {"completed", "failed", "cancelled"} and completion_policy(repository, snapshot) == "validated-change":
             try:
-                await verify_developer_completion(request, identity, db)
+                completion = await verify_developer_completion(
+                    request, identity, db, operation="finalize", request_digest=payload_digest(body.model_dump(exclude_unset=True))
+                )
+                if completion.get("operation_status") == "pending":
+                    return provider_response(completion)
             except (TaskStoreError, OperationRefusedError):
                 raise errors.state_conflict("Developer completion could not be confirmed.") from None
     result = await run_in_threadpool(TaskCommands(repository).finalize, identity, body.model_dump(exclude_unset=True))

@@ -35,6 +35,7 @@ from src.orchestration.models import (
     OrchestrationPullRequestBinding,
     OrchestrationWorkClaim,
 )
+from src.orchestration.supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 from src.shared.models.base import Base
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Department, Organization, Team, TeamMembership, User
@@ -89,6 +90,9 @@ if os.environ.get("ADP_GRAPH_TEST_DATABASE_URL"):
             OrchestrationExecution.__table__,
             OrchestrationAction.__table__,
             OrchestrationPullRequestBinding.__table__,
+            FlowSupervisor.__table__,
+            SupervisorCheck.__table__,
+            SupervisorGuidance.__table__,
         ]
         async with database.begin() as connection:
             await connection.run_sync(lambda conn: Base.metadata.create_all(conn, tables=tables))
@@ -404,13 +408,14 @@ async def test_out_of_scope_repository_refused_before_child_creation(graph_conte
         await session.commit()
 
     await enroll(ctx)
-    if excluded_by == "policy":
-        ctx.store.client.update_item(
-            TableName=ctx.store.table,
-            Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": f"GRANT#{ctx.child.invocation}#1"}},
-            UpdateExpression="SET repo_scope = :scope",
-            ExpressionAttributeValues={":scope": {"SS": ["org/repo", target_repo]}},
-        )
+    # Enrollment now derives repository scope from the accepted graph. Model an
+    # explicit subsequent grant reduction for the parent-scope refusal case.
+    ctx.store.client.update_item(
+        TableName=ctx.store.table,
+        Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": f"GRANT#{ctx.child.invocation}#1"}},
+        UpdateExpression="SET repo_scope = :scope",
+        ExpressionAttributeValues={":scope": {"SS": ["org/repo", target_repo] if excluded_by == "policy" else ["org/repo"]}},
+    )
     body = {**ctx.body, "target": {"repo": target_repo, "issue": 43}, "request_id": "out-of-scope"}
     assert (await send(ctx, body)).status_code == 404
     reservation = envelope_digest({"principal": f"{ctx.child.invocation}#1", "request_id": body["request_id"]})
@@ -434,6 +439,70 @@ async def test_bootstrap_assigns_only_approved_intent_and_preserves_ceilings(gra
     assert after.revocation_epoch == before.revocation_epoch + 1
     assert after.expires_at <= before.expires_at
     assert (await enroll(ctx))["attempt"] == 1
+
+
+@pytest.mark.parametrize("persona", ["aidlc", "operations"])
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("policy_kind", ["native", "native_completed", "malformed", "coordinator"])
+async def test_native_acceptance_preserves_authoring_identity(graph_context, persona, refresh, policy_kind):
+    from src.orchestration.execution_policy import Action, CoordinationScope, ExecutionPolicy, PolicyLimits
+    from src.orchestration.runtime_policy import authorize_worker_credential
+
+    ctx = graph_context
+    ctx.store.client.update_item(
+        TableName=ctx.store.table,
+        Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": f"EXEC#{ctx.child.invocation}"}},
+        UpdateExpression="SET persona = :persona",
+        ExpressionAttributeValues={":persona": {"S": persona}},
+    )
+    before = ctx.store.authority.load_grant(principal=f"{ctx.child.invocation}#1", tenant_id="tenant")
+    if refresh:
+        # Start authoring before a plan exists, then accept it before refresh.
+        initial = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+        assert initial.status_code == 200, initial.text
+        assert verify_credential(initial.json()["credential"], env=ctx.runtime.env).flow_id == before.flow_id
+    await accept_launch(ctx)
+    policy = ExecutionPolicy(
+        schema_version=3 if policy_kind == "coordinator" else 1,
+        org_id="tenant",
+        repository_ids=["org/repo"],
+        allowed_actions=[Action.DEVELOP, Action.MERGE] + ([Action.COORDINATE] if policy_kind == "coordinator" else []),
+        coordination=CoordinationScope(
+            assigned_node_addresses=[f"{ctx.flow.slug}/epic-1/wave-1/eval"],
+            allowed_child_personas=["developer"],
+            allowed_child_actions=[Action.DEVELOP],
+        )
+        if policy_kind == "coordinator"
+        else None,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        limits=PolicyLimits(max_wall_clock_seconds=3600, max_spend_usd=Decimal("25"), max_attempts_per_node=3, max_concurrent_actions=2),
+    )
+    async with ctx.session_factory() as db:
+        plan = await db.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == ctx.flow.id))
+        plan.plan_document = {**plan.plan_document, "execution_policy": {} if policy_kind == "malformed" else policy.model_dump(mode="json")}
+        if policy_kind == "native_completed":
+            await db.execute(update(OrchestrationFlow).where(OrchestrationFlow.id == ctx.flow.id).values(state="passed"))
+        await db.commit()
+    result = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+    assert result.status_code == 200, result.text
+    caller = verify_credential(result.json()["credential"], env=ctx.runtime.env)
+    after = ctx.store.authority.load_grant(principal=f"{ctx.child.invocation}#1", tenant_id="tenant")
+    execution = ctx.store._read("TENANT#tenant", f"EXEC#{ctx.child.invocation}")
+    if policy_kind == "coordinator":
+        assert caller.flow_id == ctx.flow.id
+        assert after.authority.kind == "gate_decision"
+        assert TargetRelationship.FLOW_NODE in after.target_relationships
+    else:
+        assert caller.flow_id == before.flow_id
+        assert after == before
+        assert "coordinator_flow_id" not in execution
+        async with ctx.session_factory() as db:
+            decision = await authorize_worker_credential(db, execution=execution, grant=after, broker_path="model")
+        assert decision.permitted
+        # Retaining authoring identity does not grant out-of-band story dispatch.
+        ctx.headers["X-Adp-Run-Credential"] = result.json()["credential"]
+        assert (await send(ctx)).status_code != 202
+        assert messages(ctx) == []
 
 
 async def test_coordinator_dispatch_commit_retry_child_bootstrap_and_monitor(graph_context):
@@ -710,6 +779,54 @@ async def test_bound_flow_ignores_unrelated_global_repository(graph_context):
     envelope = json.loads(messages(ctx)[0]["Body"])
     assert envelope["source_ref"]["repo"] == "org/repo"
     assert envelope["orchestration"]["flow_id"] == ctx.flow.id
+
+
+@pytest.mark.parametrize("reference", ["origin", "tracker"])
+async def test_coordinator_selects_qualified_flow_before_detecting_ambiguity(graph_context, reference):
+    ctx = graph_context
+    async with ctx.session_factory() as db:
+        unrelated = await _make_flow(db, org_id="tenant", slug="same-number-other-repository")
+        unrelated.intent_ref = "42"
+        unrelated.origin_ref = {**ctx.flow.origin_ref, "repository": "another/repo", "repository_id": 789}
+        unrelated.state = "failed"
+        if reference == "tracker":
+            flow = await db.get(OrchestrationFlow, ctx.flow.id)
+            flow.tracker_refs = [{"issue": ctx.flow.origin_ref, "scope": "epic", "address": f"{flow.slug}/epic"}]
+            flow.origin_ref = None
+            ctx.flow.origin_ref = None
+            ctx.flow.tracker_refs = flow.tracker_refs
+        await db.commit()
+    await accept_launch(ctx)
+    if reference == "tracker":
+        async with ctx.session_factory() as db:
+            plan = await db.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == ctx.flow.id))
+            plan.plan_document = {**plan.plan_document, "tracker_refs": ctx.flow.tracker_refs}
+            await db.commit()
+    response = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+    assert response.status_code == 200, response.text
+    grant = ctx.store.authority.load_grant(principal=f"{ctx.child.invocation}#1", tenant_id="tenant")
+    assert grant.authority.kind == "gate_decision"
+    assert grant.flow_id == ctx.flow.id
+    assert messages(ctx) == []
+
+
+@pytest.mark.parametrize("conflict", ["duplicate", "failed"])
+async def test_matching_coordinator_flow_still_refuses_ambiguity_or_terminal_state(graph_context, conflict):
+    ctx = graph_context
+    await accept_launch(ctx)
+    async with ctx.session_factory() as db:
+        if conflict == "duplicate":
+            flow = await _make_flow(db, org_id="tenant", slug="same-qualified-intent")
+            flow.intent_ref = "42"
+            flow.origin_ref = ctx.flow.origin_ref
+        else:
+            flow = await db.get(OrchestrationFlow, ctx.flow.id)
+            flow.state = "failed"
+        await db.commit()
+    response = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+    assert response.status_code == 404
+    assert "coordinator_flow_id" not in ctx.store._read("TENANT#tenant", f"EXEC#{ctx.child.invocation}")
+    assert messages(ctx) == []
 
 
 async def test_mismatched_accepted_origin_cannot_enroll_even_with_global_repository(graph_context):

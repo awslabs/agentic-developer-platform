@@ -25,7 +25,31 @@ const scope = { run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'b
   private_ip: '10.2.3.4', lease_generation: 2, lease_expires_at: 4_000_000_000,
   checkpoint_id: 'checkpoint', manifest_sha256: 'a'.repeat(64), restore_manifest_version: 7,
   deployment_id: 'deployment', client_certificate: certificate, gateway_fingerprint: fingerprint,
-  verification_keys: { current: 'public-key' } };
+  verification_keys: { current: 'public-key' }, checkpoints_enabled: true };
+
+function scopeResponse(value: Record<string, unknown>): Response {
+  const { checkpoints_enabled, ...body } = value;
+  return new Response(JSON.stringify(body), { headers: { 'x-adp-crew-checkpoints-enabled': String(checkpoints_enabled) } });
+}
+
+test.each([true, false])('publishes run-bound checkpoint setting %s without changing model receipt', enabled => {
+  const root = mkdtempSync(join(tmpdir(), 'crew-checkpoint-config-'));
+  try {
+    mkdirSync(join(root, 'crew-host'), { mode: 0o750 });
+    writeFileSync(join(root, 'crew-host', 'server.key'), 'private-on-box', { mode: 0o640 });
+    const uid = lstatSync(root).uid;
+    publishCrewHostScope({ ...scope, checkpoints_enabled: enabled }, gatewayExecuteArn, 'model-x', 'profile-r1', root, uid);
+    const path = join(root, 'crew-checkpoints.json');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ run_id: runId, lease_generation: 2, enabled });
+    expect(lstatSync(path).uid).toBe(uid);
+    expect(lstatSync(path).mode & 0o022).toBe(0);
+    expect(JSON.parse(readFileSync(join(root, 'crew-model.json'), 'utf8'))).toEqual({
+      run_id: runId, lease_generation: 2, gateway_execute_arn: gatewayExecuteArn, model_id: 'model-x',
+    });
+    expect(() => publishCrewHostScope({ ...scope, checkpoints_enabled: !enabled }, gatewayExecuteArn, 'model-x', 'profile-r1', root, uid))
+      .toThrow();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 test('only public bootstrap material is readable by the agent and an existing scope cannot be replaced', () => {
   const root = mkdtempSync(join(tmpdir(), 'crew-public-'));
@@ -36,7 +60,7 @@ test('only public bootstrap material is readable by the agent and an existing sc
     writeFileSync(join(trust, 'server.key'), 'private-on-box', { mode: 0o640 });
     publishCrewHostScope(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root, lstatSync(root).uid);
     expect(lstatSync(root).mode & 0o777).toBe(0o750);
-    for (const file of [join(root, 'crew-host.json'), join(root, 'crew-model.json'), join(trust, 'client-ca.pem')]) {
+    for (const file of [join(root, 'crew-host.json'), join(root, 'crew-model.json'), join(root, 'crew-checkpoints.json'), join(trust, 'client-ca.pem')]) {
       expect(lstatSync(file).mode & 0o777).toBe(0o640);
       expect(readFileSync(file, 'utf8')).not.toContain('PRIVATE KEY');
     }
@@ -77,8 +101,8 @@ function provisioner(verdict: string) {
 test('selected scope and grant reach the restorer, and the pin is released', async () => {
   const grant = { id: 'checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.11.2', schema_version: 1,
     manifest_version: 7, objects: { archive: {}, manifest: {} } };
-  const send = jest.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/context') ? scope
-    : String(url).endsWith('/grant') ? grant : { id: 'checkpoint', status: 'released' }))) as unknown as typeof fetch;
+  const send = jest.fn(async (url) => String(url).endsWith('/context') ? scopeResponse(scope)
+    : new Response(JSON.stringify(String(url).endsWith('/grant') ? grant : { id: 'checkpoint', status: 'released' }))) as unknown as typeof fetch;
   const publish = jest.fn();
   const { provision, calls } = provisioner('needs_grant');
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
@@ -99,7 +123,7 @@ test('selected scope and grant reach the restorer, and the pin is released', asy
 test('a home this box provisioned before is resumed: no grant, no release, data untouched (#8223)', async () => {
   const send = jest.fn(async (url) => {
     if (!String(url).endsWith('/context')) throw new Error(`unexpected call ${url}`);
-    return new Response(JSON.stringify(scope));
+    return scopeResponse(scope);
   }) as unknown as typeof fetch;
   const { provision, calls } = provisioner('resumed');
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
@@ -111,7 +135,7 @@ test('a home this box provisioned before is resumed: no grant, no release, data 
 });
 
 test('an occupied home of unknown provenance is refused by name before any grant is requested', async () => {
-  const send = jest.fn(async () => new Response(JSON.stringify(scope))) as unknown as typeof fetch;
+  const send = jest.fn(async () => scopeResponse(scope)) as unknown as typeof fetch;
   const { provision, calls } = provisioner('unknown');
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
     credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish: jest.fn(), provision,
@@ -125,7 +149,7 @@ test('a first host with no checkpoint is initialised fresh: no grant, no release
   const fresh = { ...scope, checkpoint_id: null, manifest_sha256: null, restore_manifest_version: 0 };
   const send = jest.fn(async (url) => {
     if (!String(url).endsWith('/context')) throw new Error(`unexpected call ${url}`);
-    return new Response(JSON.stringify(fresh));
+    return scopeResponse(fresh);
   }) as unknown as typeof fetch;
   const publish = jest.fn();
   const { provision, calls } = provisioner('restored');

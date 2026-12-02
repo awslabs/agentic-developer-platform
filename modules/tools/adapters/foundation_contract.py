@@ -34,6 +34,52 @@ def require(condition):
         raise ValueError("foundation_evidence_unverified")
 
 
+# The gateway Deployment this stage qualifies is shared and horizontally
+# autoscaled, so a healthy rescale (and any pod replacement it causes) moves its
+# generation, replica count and pod UIDs while the qualified release itself is
+# unchanged. Comparing whole observations therefore failed a correct release on
+# ordinary live churn. Compare the stable deployment identity and the canonical
+# pod-template/configuration fingerprint instead: a changed image, template,
+# configuration or target still fails, each snapshot is still fully validated,
+# and the moving values are retained as diagnostics rather than as an invariant.
+SNAPSHOT_IDENTITY = ("gateway_uid", "gateway_image", "gateway_template_sha256")
+SNAPSHOT_OBSERVED = ("gateway_generation", "gateway_replicas", "gateway_pods")
+ADAPTER_OBSERVED = ("deployment_generation", "pods")
+
+
+def snapshot_identity(snapshot):
+    """Reduce one readback to the release identity that must not drift."""
+    require(isinstance(snapshot, dict) and bool(snapshot))
+    require(all(isinstance(snapshot.get(name), str) and snapshot[name] for name in SNAPSHOT_IDENTITY))
+    adapter = snapshot.get("adapter")
+    require(isinstance(adapter, dict) and bool(adapter))
+    # Every other field, including one added later, is still compared, so no
+    # observation escapes this check silently; only the known moving values of
+    # a healthy scale are excluded here and verified by snapshot_scale.
+    identity = {name: value for name, value in snapshot.items() if name not in SNAPSHOT_OBSERVED}
+    identity["adapter"] = {name: value for name, value in adapter.items() if name not in ADAPTER_OBSERVED}
+    return identity
+
+
+def snapshot_scale(snapshot):
+    """Accept a scale or replacement only with complete pods on the same image."""
+    replicas, pods = snapshot.get("gateway_replicas"), snapshot.get("gateway_pods")
+    require(type(replicas) is int and 0 < replicas <= 1000)
+    require(isinstance(pods, list) and len(pods) == replicas)
+    require(all(isinstance(pod, dict) and isinstance(pod.get("uid"), str) and pod["uid"] for pod in pods))
+    require(len({pod["uid"] for pod in pods}) == replicas)
+    digest = snapshot["gateway_image"].split("@", 1)[-1]
+    require(all(isinstance(pod.get("image_id"), str) and pod["image_id"].endswith("@" + digest) for pod in pods))
+    return {name: snapshot[name] for name in SNAPSHOT_OBSERVED}
+
+
+def stable_runtime(native):
+    """Require an unchanged release across both snapshots and return the churn."""
+    before, after = native["before"], native["after"]
+    require(snapshot_identity(before) == snapshot_identity(after))
+    return {"before": snapshot_scale(before), "after": snapshot_scale(after)}
+
+
 def observations(junit):
     require(isinstance(junit, bytes) and 0 < len(junit) <= 2 * 1024 * 1024)
     require(b"<!DOCTYPE" not in junit and b"<!ENTITY" not in junit)
@@ -117,7 +163,7 @@ def qualified(report, *, source, gateway_source, gateway_image, adapter_image, b
 
 def summary(report, *, native, **pins):
     measured = qualified(report, **pins)
-    require(native["before"] == native["after"] and bool(native["before"]))
+    stable_runtime(native)
     require(native["lease_checks"] >= 2 and native["run_attempt"] == 1)
     return {
         "schema_version": 1,

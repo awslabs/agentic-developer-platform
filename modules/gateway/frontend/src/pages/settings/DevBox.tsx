@@ -242,7 +242,7 @@ export default function DevBoxPage() {
       <p className="mt-4 text-sm text-gray-500 dark:text-gray-400">{costSummary(cost)}</p>
     </Panel>}
 
-    <ContextBackups />
+    <ContextBackups health={box?.crew_checkpoint ?? null} />
     <WorkspaceSnapshots desktopId={box?.desktop_id ?? null} onSnapshotsChange={setSnapshots} />
 
     {isAdmin && (box || policy) && <Panel label="Release values" title="Release values (read-only)" description="Visible to platform admins only.">

@@ -202,7 +202,32 @@ def report(contract):
     }
 
 
-def check(contract, report):
+def snapshot(*, replicas=11, generation=7, pod_prefix="pod", image=GATEWAY_IMAGE, template="7" * 64):
+    """Build one readback of the shared, autoscaled gateway beside the adapter."""
+    digest = image.split("@", 1)[1]
+    return {
+        "gateway_image": image,
+        "gateway_uid": "11111111-2222-4333-8444-555555555555",
+        "gateway_template_sha256": template,
+        "gateway_generation": generation,
+        "gateway_replicas": replicas,
+        "gateway_pods": sorted(
+            ({"uid": f"{pod_prefix}-{index:04}", "image_id": "adp-gateway@" + digest} for index in range(replicas)),
+            key=lambda item: item["uid"],
+        ),
+        "adapter": {
+            "cluster": "fictional-cluster",
+            "namespace": "adp-tools",
+            "configuration_sha256": "9" * 64,
+            "deployment_generation": 3,
+            "pods": [{"uid": f"adapter-{index}", "ready": True} for index in range(2)],
+            "publication": {"image_digest": ADAPTER_IMAGE.split("@", 1)[1]},
+        },
+    }
+
+
+def check(contract, report, before=None, after=None):
+    before = before if before is not None else snapshot()
     return contract.summary(
         report,
         source=SOURCE,
@@ -211,8 +236,8 @@ def check(contract, report):
         adapter_image=ADAPTER_IMAGE,
         build_id=BUILD_ID,
         native={
-            "before": {"adapter": {"cluster": "fictional-cluster", "namespace": "adp-tools"}},
-            "after": {"adapter": {"cluster": "fictional-cluster", "namespace": "adp-tools"}},
+            "before": before,
+            "after": after if after is not None else copy.deepcopy(before),
             "lease_checks": 2,
             "workflow_revision": "1" * 40,
             "run_id": 17,
@@ -220,6 +245,38 @@ def check(contract, report):
             "correlation": "orch:00000000-0000-4000-8000-000000000001",
         },
     )
+
+
+@pytest.mark.parametrize("change", ["scaled_in", "scaled_out", "replaced_pods"])
+def test_identity_shares_scale_tolerant_runtime_invariant(contract, report, change):
+    """Identity reads the same shared gateway, so HPA churn is not drift here either."""
+    after = {
+        "scaled_in": snapshot(replicas=9, generation=8),
+        "scaled_out": snapshot(replicas=15, generation=8),
+        "replaced_pods": snapshot(pod_prefix="fresh"),
+    }[change]
+    assert check(contract, report, snapshot(), after)["runtime_verified"] is True
+
+
+@pytest.mark.parametrize(
+    "change", ["image", "template", "deployment_uid", "adapter_target", "adapter_configuration", "pods_incomplete"]
+)
+def test_identity_rejects_release_or_configuration_drift(contract, report, change):
+    after = snapshot()
+    if change == "image":
+        after = snapshot(image=GATEWAY_IMAGE.replace("c" * 64, "a" * 64))
+    elif change == "template":
+        after = snapshot(template="6" * 64)
+    elif change == "deployment_uid":
+        after["gateway_uid"] = "99999999-2222-4333-8444-555555555555"
+    elif change == "adapter_target":
+        after["adapter"]["namespace"] = "adp-tools-elsewhere"
+    elif change == "adapter_configuration":
+        after["adapter"]["configuration_sha256"] = "0" * 64
+    else:
+        after["gateway_pods"] = after["gateway_pods"][:-1]
+    with pytest.raises(ValueError):
+        check(contract, report, snapshot(), after)
 
 
 def test_identity_summary_requires_all_measured_observations(contract, report):
@@ -445,14 +502,9 @@ def test_identity_build_reconciles_lost_upload_ack_without_repeating_build(contr
     calls = []
     monkeypatch.setattr(check, "preflight", lambda action: None)
     monkeypatch.setattr(check, "guard", lambda: setattr(check, "lease_checks", check.lease_checks + 1))
-    monkeypatch.setattr(
-        check,
-        "readback",
-        lambda work, gateway_source: {
-            "gateway_image": GATEWAY_IMAGE,
-            "adapter": {"publication": {"image_digest": ADAPTER_IMAGE.split("@", 1)[1]}},
-        },
-    )
+    # A complete readback, as production returns: identity, template fingerprint
+    # and the observed scale the qualification window retains diagnostically.
+    monkeypatch.setattr(check, "readback", lambda work, gateway_source: snapshot())
     monkeypatch.setattr(check, "source_hash", lambda *args: "e" * 64)
     monkeypatch.setattr(check, "build", lambda build_id: {"buildStatus": "SUCCEEDED", "id": build_id})
     monkeypatch.setattr(

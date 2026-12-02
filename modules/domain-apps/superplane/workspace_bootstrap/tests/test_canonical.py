@@ -10,7 +10,9 @@ that does not need a database: the placement default/validation at the top of
 
 from __future__ import annotations
 
+import json
 from typing import ClassVar
+from uuid import uuid4
 
 import pytest
 from superplane_bootstrap.canonical import _membership_generation
@@ -42,6 +44,49 @@ def test_unknown_cluster_placement_is_refused_before_any_sql():
                 "namespace": "ns",
                 "endpoint": "https://example.invalid",
                 "cluster_placement": "borrowed",
+            },
+        )
+
+
+@pytest.mark.parametrize("serialized", [False, True])
+@pytest.mark.parametrize("placement", ["dedicated", "shared"])
+def test_external_cluster_refuses_canonical_publication_even_with_ready_status(
+    serialized, placement
+):
+    from superplane_bootstrap.canonical import publish
+
+    org_id = str(uuid4())
+    workspace_id = str(uuid4())
+    metadata = {"external_registration": {}}
+
+    class Store:
+        def execute(self, statement, parameters):
+            if "pg_advisory_xact_lock" in statement:
+                return []
+            if "FROM organizations" in statement:
+                return [{"id": org_id, "adp_org_id": org_id}]
+            if "FROM workspaces" in statement:
+                return []
+            if "FROM clusters" in statement:
+                return [
+                    {
+                        "actual_state_json": json.dumps(metadata)
+                        if serialized
+                        else metadata
+                    }
+                ]
+            raise AssertionError("external target reached a canonical write")
+
+    with pytest.raises(BootstrapRefused, match="externally managed"):
+        publish(
+            Store(),
+            {
+                "workspace_id": workspace_id,
+                "org_id": org_id,
+                "cluster_arn": "arn:aws:eks:us-east-1:000000000000:cluster/fixture",
+                "namespace": "inference",
+                "endpoint": "https://eks.example.invalid",
+                "cluster_placement": placement,
             },
         )
 

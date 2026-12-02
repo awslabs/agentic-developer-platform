@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from tests.e2e.new_ui.product_recovery import ProductRun
+from tests.e2e.new_ui.product_recovery import ProductRun, S10_CASES
 from tests.e2e.new_ui.product_session_recovery import SessionRecovery, assert_cleanup_receipt
 
 RUN_ID = "product-123-1"
@@ -130,3 +130,16 @@ def test_v11_owned_product_names_preserve_original_guard(recovery_fixture, case)
     ProductRun(recovery_fixture["state_store"], lambda _: None, **args, name_suffix="-" + case)
     with pytest.raises(ValueError, match="name differs"):
         ProductRun(recovery_fixture["state_store"], lambda _: None, **args)
+
+
+@pytest.mark.parametrize("case", S10_CASES)
+def test_s10_owned_product_names_preserve_original_guard(recovery_fixture, case):
+    body = {"name": f"eval-product-{RUN_ID}-{case}", "purpose": "S10 source observation",
+            "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
+    args = {"run_id": RUN_ID, "tenant_id": "tenant", "actor_id": "owner",
+            "source_revision": SOURCE, "owner_token": "test-only-token", "request_body": body}
+    ProductRun(recovery_fixture["state_store"], lambda _: None, **args, name_suffix="-" + case)
+    with pytest.raises(ValueError, match="name differs"):
+        ProductRun(recovery_fixture["state_store"], lambda _: None, **args)
+    with pytest.raises(ValueError, match="name differs"):
+        ProductRun(recovery_fixture["state_store"], lambda _: None, **args, name_suffix="-unowned_s10_case")

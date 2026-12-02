@@ -28,7 +28,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             store = ConfigurationStore(session, "tenant-a", "user-a")
             configuration, version = await store.create(
                 "product-a", "project-a", "security", 1, self.profile, self.profile_ref,
-                self.sources, {"capabilities": ["threat_model"], "exclusions": ["legacy/"]},
+                self.sources, {"capabilities": ["threat_model"], "exclusions": ["legacy/"], "continuum_auto_rescan": True},
             )
             self.configuration_id = configuration.configuration_id
             self.etag = f'"{version.hash}"'
@@ -64,6 +64,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(current.settings["profile_ref"], new_ref)
             self.assertEqual(current.settings["classification"], "restricted")
             self.assertEqual(current.settings["exclusions"], ["legacy/"])
+            self.assertIs(current.settings["continuum_auto_rescan"], True)
             self.assertEqual(current.settings["source_refs"], [self.document])
             self.assertIn("source_scope_changed", current.gaps)
         async with self.sessions() as reader:
@@ -148,6 +149,52 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(edited.settings["classification"], "internal")
             self.assertEqual(edited.inherited_fields, ["purpose", "classification", "source_refs"])
             self.assertEqual(edited.settings["exclusions"], ["no-secret/"])
+
+    async def test_explicit_branch_clear_switches_repository_without_reusing_consent(self):
+        for action in ("edit", "refresh"):
+            for capability, field in (("code_review", "code_review_branch_selector"),
+                                      ("vulnerability_remediation", "continuum_branch_selector")):
+                with self.subTest(action=action, capability=capability):
+                    async with self.sessions() as session:
+                        store = ConfigurationStore(session, "tenant-a", "user-a")
+                        config, previous = await store.current("product-a", "project-a", "security")
+                        old_source = self.reference("repository_commit", "old-repo", "a" * 40)
+                        new_source = self.reference("repository_commit", "new-repo", "b" * 40, "managed-home")
+                        available = self.available([self.document, old_source, new_source])
+                        selected = {"capabilities": [capability], "source_refs": [old_source],
+                                    "overrides": [{"field": "source_refs", "value": [old_source],
+                                                   "reason": "Select the original repository"}],
+                                    field: {**old_source, "record_type": "repository_branch", "record_revision": "main"}}
+                        config, branch = await store.edit(config, previous, self.profile, available,
+                                                         selected, f'"{previous.hash}"')
+                        changes = {"source_refs": [new_source], "overrides": [
+                            {"field": "source_refs", "value": [new_source], "reason": "Select a pinned managed repository"}]}
+                        # Merely omitting the old selector cannot silently drop it.
+                        with self.assertRaises(HTTPException):
+                            await store.edit(config, branch, self.profile, available, changes, f'"{branch.hash}"')
+                        changes[field] = None
+                        if action == "edit":
+                            config, current = await store.edit(config, branch, self.profile, available,
+                                                               changes, f'"{branch.hash}"')
+                        else:
+                            config, current = await store.refresh(config, branch, self.profile, self.profile_ref,
+                                                                  available, f'"{branch.hash}"', choices=changes)
+                        self.assertNotIn(field, current.settings)
+                        self.assertEqual(current.settings["source_refs"], [new_source])
+                        self.assertNotEqual(current.hash, branch.hash)
+                        self.assertEqual(current.revision, branch.revision + 1)
+                        self.assertIn("execution_delegation", current.gaps)
+                        self.assertEqual(branch.settings[field]["record_id"], "old-repo")
+                        self.assertEqual(branch.settings["source_refs"], [old_source])
+
+    async def test_null_clear_does_not_admit_other_invalid_preferences(self):
+        async with self.sessions() as session:
+            store = ConfigurationStore(session, "tenant-a", "user-a")
+            config, previous = await store.current("product-a", "project-a", "security")
+            for changes in ({"continuum_auto_rescan": None}, {"unknown_selector": None}):
+                with self.assertRaises(HTTPException):
+                    await store.edit(config, previous, self.profile, self.sources, changes, self.etag)
+            self.assertEqual(config.current_revision, previous.revision)
 
     async def test_devops_refresh_retains_overrides_and_does_not_inherit_added_environment(self):
         environment = self.reference("environment", "environment-a", "environment-revision-a")

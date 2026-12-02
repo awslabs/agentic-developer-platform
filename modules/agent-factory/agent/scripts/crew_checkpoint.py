@@ -37,6 +37,7 @@ CREW_VERSION = "0.11.2"
 #   config.json crons.json snapshots/ backup/ backups/                                 EXCLUDE (managed / derived)
 #   .adp-host/ .adp/ .kiro_cli_setup_complete .migrations/ .settings_seeds.lock       EXCLUDE (box-bound markers)
 #   .claude/ .codex/ (Claude Code / Codex state except rollout payloads)             PRESERVE (TREES; #8558)
+#   .codex/packages/**/releases/** (vendored Codex tool binaries, re-downloadable)   EXCLUDE (vendored)
 #   .claude.json .claude/.credentials.json .codex/auth.json .local_secret token_signing.key EXCLUDE (re-rendered / secret)
 #   admission_policy.json agent_model_state.json cloud.json cloud_launch_state.json    EXCLUDE (host / machine state)
 #   live_target.json *-staging/ auth-store-staging/ aws-control-staging/               EXCLUDE (machine / staging)
@@ -68,6 +69,21 @@ EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp", ".bak", "
 EXCLUDED_PREFIXES = ("gateway.log", "kiro_pids", "kiro_session_pids", "dashboard-")
 # Reasons recorded in the manifest's ``excluded_reasons`` so an operator can read why a path is absent.
 REASON_MANAGED, REASON_SECRET, REASON_RUNTIME, REASON_UNCLASSIFIED = "managed", "secret", "runtime", "unclassified"
+REASON_VENDORED = "vendored"   # a re-downloadable published payload, not owner state
+
+# Codex vendors its own tool binaries inside the home: ``.codex/packages/<package>/releases/<version>/``
+# holds the downloaded release payload (on the owner's box 2026-11-06: ``bin/codex`` 304.55 MiB,
+# ``bin/codex-code-mode-host`` 74.38 MiB, ``codex-resources/voice/bin/codex-voice-host`` 38.61 MiB).
+# Archiving them bought the owner nothing — they are byte-identical copies of a published release that
+# the box re-downloads — and it cost them every backup: the last verified capture was 509.8 MiB across
+# 1686 files (0.4% under MAX_ARCHIVE_BYTES), the next write crossed the bound and all 33 captures after
+# it, periodic and pre-stop, were refused "Crew home exceeds the checkpoint size bound" for five days.
+# Only the release payloads are skipped. Everything else under ``.codex`` is still owner state and still
+# archived: ``config.toml``, settings, history, session metadata and turn extracts. The skip is capture
+# side only (``classify``), never ``safe_name``: checkpoints taken before this change DO carry these
+# members and must stay restorable.
+CODEX_VENDORED_ROOT = (".codex", "packages")
+CODEX_VENDORED_RELEASES = "releases"
 
 
 OWNER_CODEX_PREFIX = ".codex/owner-shell"
@@ -126,6 +142,28 @@ class InvalidCheckpoint(ValueError):
     pass
 
 
+# The two trees that hold the owner's own shell material and nothing of the Crew home.
+# `.codex/owner-shell/config.toml` is re-rendered by the image on every boot (prepare_shell.sh),
+# so an archive with no entry OUTSIDE these prefixes carries no user state at all even though it
+# is a well-formed, non-empty archive. The gateway computes the same split from the manifest
+# (src/crew/checkpoint_objects.py `archive_shape`); keep the two prefix tuples identical.
+OWNER_SHELL_PREFIXES = (OWNER_CLAUDE_PREFIX + "/", OWNER_CODEX_PREFIX + "/")
+
+
+class CheckpointWithoutUserState(InvalidCheckpoint):
+    """Every archived entry is owner-shell: nothing of the Crew home is in this checkpoint."""
+
+
+def owner_shell_only(files):
+    """True when a non-empty inventory has no entry outside the owner-shell prefixes.
+
+    Shape, not bytes: a small-but-real capture (one `memory.db`) is False and stays restorable;
+    the owner's 2026-11-10 restore pin (one file, `.codex/owner-shell/config.toml`) is True and
+    must never be restored onto an empty home as if it were their home.
+    """
+    return bool(files) and not any(not str(name).startswith(OWNER_SHELL_PREFIXES) for name in files)
+
+
 def digest(content):
     return hashlib.sha256(content).hexdigest()
 
@@ -155,6 +193,11 @@ def _codex_rollout(parts):
     return parts[-1].startswith("rollout-") and parts[-1].endswith(".jsonl")
 
 
+def _codex_vendored_release(parts):
+    """True for ``.codex/packages/<package>/releases`` and everything below it (re-downloadable payloads)."""
+    return tuple(parts[:2]) == CODEX_VENDORED_ROOT and len(parts) > 3 and parts[3] == CODEX_VENDORED_RELEASES
+
+
 def classify(relative):
     """``(keep, reason)`` for one relative path of the home; ``keep`` means it enters the archive."""
     parts = PurePosixPath(relative).parts
@@ -167,6 +210,8 @@ def classify(relative):
         return False, REASON_RUNTIME
     if _codex_rollout(parts):
         return False, REASON_RUNTIME
+    if _codex_vendored_release(parts):
+        return False, REASON_VENDORED
     if relative == "token_signing.key" or name in EXCLUDED_NAMES:
         return False, REASON_SECRET
     if root in EXCLUDED_ROOTS:
@@ -514,6 +559,16 @@ def _capture(home, archive_path, manifest_path, *, quiesced, owner_home):
         _owner_claude_snapshot(owner_home, contents, excluded, reasons)
     if not contents:
         raise InvalidCheckpoint("no approved Crew state")
+    # Refuse to CREATE what restore already refuses to USE. `owner_shell_only` and
+    # CheckpointWithoutUserState existed, but only on the restore path, so a capture taken
+    # while the Crew home was not mounted still succeeded: on 2026-11-06T17:28 a quiesced
+    # pre-stop capture archived one file, `.codex/owner-shell/config.toml`, was marked
+    # verified, and displaced a real 536 MB checkpoint taken 16 minutes earlier as the
+    # owner's newest backup. Restore would have refused it, so no data was at risk -- but the
+    # owner was shown a healthy backup holding nothing (#9983). The owner-shell snapshot is
+    # added above and is legitimate alongside home state; it must never stand in for it.
+    if owner_shell_only(contents):
+        raise CheckpointWithoutUserState("Crew home contributed no file to this capture")
     manifest = {"format": 1, "crew_version": CREW_VERSION, "quiesced": quiesced,
                 "files": {name: {"sha256": digest(data), "size": len(data)} for name, data in sorted(contents.items())},
                 "excluded": sorted(excluded),

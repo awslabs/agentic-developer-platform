@@ -702,6 +702,97 @@ class TestMembershipIsVerifiedLive:
 
 
 class TestSpendAbsenceIsReadCorrectly:
+    async def test_refused_first_run_keeps_a_meter_for_reviewed_financial_increase(self, session, governed_work_ownership, run_store):
+        from src.orchestration.compile import ApprovalContext
+        from src.orchestration.flow_budget import admission_cost_usd, admission_request_id, flow_reservation_target, get_flow_reservations
+        from src.orchestration.flow_meter import meter_target, read_flow_meter
+        from src.orchestration.models import OrchestrationExecution
+        from src.orchestration.proposal import LoopProposal
+        from src.orchestration.shared_budget import BudgetIncreaseRequest, accepted_document_hash, preview_budget_increase
+
+        # A valid $2 flow cannot hold the default $25 run ceiling. Its first
+        # refusal must not prevent the owner from reviewing a bounded increase.
+        policy = _policy(limits=_limits(max_spend_usd=Decimal("2.00")))
+        flow, node = await _fixture(session, policy=policy, initialize_meter=False)
+        plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
+        plan.plan_document = LoopProposal.model_validate(
+            {**plan.plan_document, "title": flow.title, "org_id": flow.org_id, "spec_revision": "1"}
+        ).model_dump(mode="json")
+        plan.plan_hash = accepted_document_hash(plan.plan_document)
+        plan.accepted_by_decision_id = await session.scalar(
+            select(OrchestrationDecision.id).where(OrchestrationDecision.flow_id == flow.id, OrchestrationDecision.kind == "gate_approved")
+        )
+        await session.flush()
+        original_plan = json.loads(json.dumps(plan.plan_document))
+        original_hash = plan.plan_hash
+        assert admission_cost_usd(policy) == Decimal("25.00")
+        assert await read_flow_meter(org_id=flow.org_id, flow_id=flow.id, policy=policy) is None
+
+        report = await run_dispatch_pass(session, _config())
+
+        assert report.dispatched == 0 and report.pending == [] and not run_store.rows
+        assert (node.state, node.attempts) == ("ready", 0)
+        assert not list(await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.flow_id == flow.id)))
+        refusals = list(
+            await session.scalars(select(OrchestrationDecision.rejection_reason).where(OrchestrationDecision.kind == "transition_rejected"))
+        )
+        assert any("spend_limit_exceeded" in reason for reason in refusals if reason)
+        meter = await read_flow_meter(org_id=flow.org_id, flow_id=flow.id, policy=policy)
+        assert meter is not None and meter.total_usd == Decimal(0)
+        store = get_flow_reservations()
+        client = await store._get_client()
+        admission = flow_reservation_target(org_id=flow.org_id, flow_id=flow.id, policy=policy, settled_usd=Decimal(0))
+        assert not await client.hexists(admission.key(), admission_request_id(node.id))
+
+        preview = await preview_budget_increase(
+            session,
+            flow_id=flow.id,
+            actor=ApprovalContext(org_id=flow.org_id, actor_id="separate-finance-admin", actor_role="platform_admin"),
+            request=BudgetIncreaseRequest(
+                expected_plan_version=plan.version,
+                expected_plan_hash=plan.plan_hash,
+                limits={"max_spend_usd": "3.00", "max_run_spend_usd": "2.00", "max_chain_spend_usd": "2.00"},
+                reason="Review bounded delivery funding without changing the original policy owner or accounting.",
+            ),
+        )
+        assert preview["observed_reserved_and_settled_usd"] == "0"
+        assert preview["budget_meter_unchanged"] and preview["principal_id"] == APPROVER
+        assert (plan.plan_document, plan.plan_hash) == (original_plan, original_hash)
+        assert (node.state, node.attempts) == ("ready", 0)
+        assert not list(await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "budget_increased")))
+        assert (await store.snapshot(meter_target(org_id=flow.org_id, flow_id=flow.id, policy=policy))).total_usd == 0
+
+    @pytest.mark.parametrize("failure", ["expired", "revoked", "lost_meter"])
+    async def test_first_run_refusal_cannot_establish_unauthorized_or_replacement_accounting(self, session, failure):
+        from src.orchestration.flow_budget import get_flow_reservations
+        from src.orchestration.flow_meter import meter_target, read_flow_meter
+
+        policy = _policy(limits=_limits(max_spend_usd=Decimal("2.00")))
+        if failure == "expired":
+            policy.expires_at = datetime.now(UTC) - timedelta(hours=1)
+        flow, node = await _fixture(session, policy=policy, initialize_meter=failure == "lost_meter")
+        if failure == "revoked":
+            membership = await session.scalar(select(TenantMembership).where(TenantMembership.user_id == APPROVER))
+            membership.revoked_at = datetime.now(UTC)
+            await session.flush()
+        elif failure == "lost_meter":
+            client = await get_flow_reservations()._get_client()
+            await client.delete(meter_target(org_id=flow.org_id, flow_id=flow.id, policy=policy).key())
+
+        decision = await _authorize(session, node)
+
+        assert not decision.permitted
+        assert (
+            decision.reason
+            is {
+                "expired": DenyReason.POLICY_EXPIRED,
+                "revoked": DenyReason.MEMBERSHIP_REVOKED,
+                "lost_meter": DenyReason.BUDGET_UNAVAILABLE,
+            }[failure]
+        )
+        assert await read_flow_meter(org_id=flow.org_id, flow_id=flow.id, policy=policy) is None
+        assert (node.state, node.attempts) == ("ready", 0)
+
     async def test_one_dispatch_pass_fills_three_slots_before_any_usage_arrives(self, session, governed_work_ownership):
         from src.orchestration.flow_budget import admission_cost_usd, admission_request_id, flow_reservation_target, get_flow_reservations
 

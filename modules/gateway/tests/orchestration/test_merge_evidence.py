@@ -80,7 +80,8 @@ def provider_data():
     # Projected real GitHub response shape, with explicit scenario substitutions.
     pr = deepcopy(json.loads((FIXTURES / "pr-5542.json").read_text())["response"])
     pr.update(node_id="PR_12", number=12, state="open", merged=False, draft=False, mergeable=True, mergeable_state="clean", user={"id": 1})
-    pr["head"] = {"sha": HEAD}
+    pr["head"] = {"sha": HEAD, "ref": "story-12"}
+    pr["changed_files"] = 1
     pr["base"] = {"sha": BASE, "ref": "main", "repo": {"id": 42, "full_name": REPO}}
     return {
         "pr": pr,
@@ -103,6 +104,8 @@ def provider_data():
             ],
         },
         "statuses": [],
+        "files": [{"filename": "src/app.py"}],
+        "workflows": httpx.Response(404, json={"message": "Not Found"}),
         "reviews": [{"id": 7, "state": "APPROVED", "commit_id": HEAD, "user": {"id": 2}, "submitted_at": NOW.isoformat()}],
         "graphql": {
             "data": {
@@ -154,6 +157,14 @@ def transport(data, calls, on_request=None):
                 key = "branch"
             elif path.endswith("/check-runs"):
                 key = "checks"
+            elif path.endswith("/files"):
+                key = "files"
+            elif path.endswith("/contents/.github/workflows"):
+                key = "workflows"
+            elif "/git/blobs/" in path:
+                key = "workflow_blob"
+            elif path.endswith("/actions/runs"):
+                key = "workflow_runs"
             elif path.endswith("/statuses"):
                 key = "statuses"
             elif path.endswith("/reviews"):
@@ -1150,3 +1161,18 @@ async def test_short_page_with_next_link_cannot_hide_a_later_requested_change():
     observed, calls = await observe(data, pages)
     assert sum(path.endswith("/reviews") for _, path in calls) == 2
     assert EligibilityReason.CHANGES_REQUESTED in evaluate_observation(observed).reasons
+
+
+async def test_native_checks_remain_available_without_actions_permission(sessions, merge_subject):
+    merge_subject.mint.side_effect = [
+        httpx.HTTPStatusError(
+            "permission unavailable",
+            request=httpx.Request("POST", "https://api.github.com/app/installations/1/access_tokens"),
+            response=httpx.Response(422, json={"message": "The permissions requested are not granted"}),
+        ),
+        ("scoped-test-token", (NOW + timedelta(hours=1)).isoformat()),
+    ]
+    result = await invoke_subject(sessions, merge_subject)
+    assert result.eligible, result
+    assert "actions" in merge_subject.mint.call_args_list[0].kwargs["permissions"]
+    assert "actions" not in merge_subject.mint.call_args_list[1].kwargs["permissions"]

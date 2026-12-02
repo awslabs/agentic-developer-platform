@@ -5,7 +5,7 @@ from datetime import UTC
 from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.products.models import Product
+from src.products.models import Product, ProductOperation, ProductSourceBinding
 from src.shared.identity import workspaces
 from src.shared.models.base import utcnow
 from src.shared.models.organization import TeamMembership, User
@@ -58,6 +58,8 @@ def owner_scope(member: User, tenant_id: str):
 
 
 async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation) -> bool:
+    from src.auth import l5_continuum_branch_scope as branch
+    from src.auth import l5_continuum_scope as continuum
     from src.auth.l5_devops_knowledge_scope import current_knowledge_scope, is_knowledge_scope
     from src.auth.l5_execution_scope import current_execution_scope
     from src.auth.l5_transform_branch_scope import occurrence_source, parent_scope
@@ -81,11 +83,17 @@ async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation
         and parent.product_id == grant.product_id
         and parent.project_id == grant.project_id
         and parent.created_by == grant.created_by
-        and parent.execution_scope == parent_scope(grant.execution_scope)
+        and parent.execution_scope == branch.parent_scope(continuum.parent_scope(parent_scope(grant.execution_scope)))
         and parent.binding_generation == grant.binding_generation
         and set(grant.operations).issubset(parent.operations)
         and set(grant.capabilities).issubset(parent.capabilities)
-        and all(source in parent.sources or source == occurrence_source(grant) for source in grant.sources)
+        and all(
+            source in parent.sources
+            or source == occurrence_source(grant)
+            or source == continuum.occurrence_source(grant)
+            or source == branch.occurrence_source(grant)
+            for source in grant.sources
+        )
     )
 
 
@@ -115,7 +123,7 @@ async def _service_product_scope(db, actor, delegation_id, product_id, project_i
     if (
         grant is None
         or grant.service_id != delegated_service_id
-        or (credential is None and grant.installation_id is None)
+        or (credential is None and grant.installation_id is None and grant.managed_gitlab_product_id is None)
         or (credential is not None and credential.org_id != grant.tenant_id)
         or (credential_expiry is not None and credential_expiry <= utcnow())
         or grant.product_id != product_id
@@ -158,7 +166,23 @@ async def _service_product_scope(db, actor, delegation_id, product_id, project_i
         except (InstallationOwnershipError, ValueError):
             return None
         return grant
-    visible = _visible_credential_filter(owner)
+    if grant.managed_gitlab_product_id is not None:
+        if credential is not None or grant.installation_id is not None or grant.managed_gitlab_product_id != product_id or not grant.operation_id:
+            return None
+        child = await db.get(ProductOperation, (grant.tenant_id, grant.operation_id), populate_existing=True)
+        binding = (
+            await db.get(ProductSourceBinding, (grant.tenant_id, child.binding_id), populate_existing=True)
+            if child is not None and child.binding_id
+            else None
+        )
+        from src.products.source_routes import collection_native_connection
+
+        if binding is None or await collection_native_connection(db, grant, binding) is None:
+            return None
+        return grant
+    if credential is None:
+        return None
+    visible = _visible_credential_filter(owner, product_id=grant.product_id)
     if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == credential.id, or_(*visible))):
         return None
     return grant

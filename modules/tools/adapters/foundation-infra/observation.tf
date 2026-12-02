@@ -11,8 +11,12 @@ variable "observation_runtime" {
     core_api_stage          = string
     core_role_arn           = string
     assertion_key_arn       = optional(string)
-    registry_table          = string
-    tenant_id               = string
+    reconciliation = optional(object({
+      role_arn = string
+      key_arn  = string
+    }))
+    registry_table = string
+    tenant_id      = string
     release = optional(object({
       contract_version   = string
       source_revision    = string
@@ -24,6 +28,15 @@ variable "observation_runtime" {
   })
   default     = null
   description = "Confirmed runtime bindings; release stays null until a matching observation configuration and image have been independently verified."
+  validation {
+    condition = try(var.observation_runtime.reconciliation, null) == null ? true : try(
+      var.observation_runtime.reconciliation.role_arn == "arn:aws:iam::${var.aws_account_id}:role/adp-${var.environment}-role-tools-reconciler" &&
+      var.observation_runtime.reconciliation.role_arn != var.observation_runtime.core_role_arn &&
+      var.observation_runtime.reconciliation.role_arn != "arn:aws:iam::${var.aws_account_id}:role/${var.runtime_role_name}" &&
+      can(regex("^arn:aws:kms:${var.aws_region}:${var.aws_account_id}:key/[a-f0-9-]{36}$", var.observation_runtime.reconciliation.key_arn)), false
+    )
+    error_message = "Jira readback requires the existing cleanup role and a signing key in the selected account and region."
+  }
   validation {
     condition = var.observation_runtime == null ? true : try(
       can(regex("^vpc-[a-f0-9]{8,17}$", var.observation_runtime.vpc_id)) &&
@@ -57,8 +70,10 @@ variable "observation_runtime" {
 }
 
 locals {
-  observation       = var.observation_runtime == null ? {} : { runtime = var.observation_runtime }
-  observation_route = "/internal/v1/tool-adapters/observe"
+  observation          = var.observation_runtime == null ? {} : { runtime = var.observation_runtime }
+  observation_route    = "/internal/v1/tool-adapters/observe"
+  reconciliation_route = "/internal/v1/tools/atlassian/reconcile"
+  reconciliation       = { for name, settings in local.observation : name => settings if settings.reconciliation != null }
 }
 
 data "aws_lb" "observation" {
@@ -132,7 +147,7 @@ locals {
     info                = { title = "ADP adapter observation", version = "1.0" }
     schemes             = ["https"]
     securityDefinitions = { sigv4 = { type = "apiKey", name = "Authorization", in = "header", "x-amazon-apigateway-authtype" = "awsSigv4" } }
-    paths = { (local.observation_route) = { post = {
+    paths = merge({ (local.observation_route) = { post = {
       security                   = [{ sigv4 = [] }]
       "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
       responses                  = { "200" = { description = "Owner-bound observation" } }
@@ -148,7 +163,7 @@ locals {
           "integration.request.header.X-Adp-Edge-Provenance" = "'${random_password.observation_edge[name].result}'"
         }
       }
-    } } }
+    } } }, try(local.reconciliation_specifications[name], {}))
   }) }
 }
 
@@ -165,23 +180,23 @@ resource "aws_api_gateway_rest_api" "observation" {
 resource "aws_api_gateway_rest_api_policy" "observation" {
   for_each    = local.observation
   rest_api_id = aws_api_gateway_rest_api.observation[each.key].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = "${aws_api_gateway_rest_api.observation[each.key].execution_arn}/*",
     Condition = { StringNotEquals = { "aws:SourceVpce" = aws_vpc_endpoint.observation[each.key].id } } },
     { Effect = "Deny", Principal = "*", Action = "execute-api:Invoke", Resource = "${aws_api_gateway_rest_api.observation[each.key].execution_arn}/*",
-    Condition = { ArnNotEquals = { "aws:PrincipalArn" = each.value.core_role_arn } } },
+    Condition = { ArnNotEquals = { "aws:PrincipalArn" = each.value.reconciliation == null ? [each.value.core_role_arn] : [each.value.core_role_arn, each.value.reconciliation.role_arn] } } },
     { Effect = "Allow", Principal = { AWS = each.value.core_role_arn }, Action = "execute-api:Invoke",
     Resource = "${aws_api_gateway_rest_api.observation[each.key].execution_arn}/${var.environment}/POST${local.observation_route}" }
-  ] })
+  ], try(local.reconciliation_resource_statements[each.key], [])) })
 }
 
 resource "aws_vpc_endpoint_policy" "observation" {
   for_each        = local.observation
   vpc_endpoint_id = aws_vpc_endpoint.observation[each.key].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [{
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat([{
     Effect   = "Allow", Principal = { AWS = each.value.core_role_arn }, Action = "execute-api:Invoke",
     Resource = "${aws_api_gateway_rest_api.observation[each.key].execution_arn}/${var.environment}/POST${local.observation_route}"
-  }] })
+  }], try([local.reconciliation_resource_statements[each.key][2]], [])) })
 }
 
 resource "aws_api_gateway_deployment" "observation" {
@@ -255,8 +270,13 @@ resource "aws_ssm_parameter" "observation_gateway" {
 output "observation_runtime" {
   description = "Prepared deployment bindings; these do not establish OAuth consent or activate connector routes."
   value = var.observation_runtime == null ? null : {
-    gateway                = local.observation_bindings["runtime"]
-    core_authorize_url     = "https://${var.observation_runtime.core_api_id}.execute-api.${var.aws_region}.amazonaws.com/${var.observation_runtime.core_api_stage}/internal/v1/tool-adapters/authorize"
+    gateway            = local.observation_bindings["runtime"]
+    core_authorize_url = "https://${var.observation_runtime.core_api_id}.execute-api.${var.aws_region}.amazonaws.com/${var.observation_runtime.core_api_stage}/internal/v1/tool-adapters/authorize"
+    reconciliation = try({
+      role_arn = var.observation_runtime.reconciliation.role_arn
+      key_arn  = var.observation_runtime.reconciliation.key_arn
+      url      = "https://${aws_api_gateway_rest_api.observation["runtime"].id}-${aws_vpc_endpoint.observation["runtime"].id}.execute-api.${var.aws_region}.amazonaws.com/${var.environment}${local.reconciliation_route}"
+    }, null)
     edge_provenance_sha256 = nonsensitive(sha256(random_password.observation_edge["runtime"].result))
   }
 }

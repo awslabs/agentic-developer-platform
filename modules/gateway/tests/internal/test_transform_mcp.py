@@ -2,11 +2,14 @@
 
 import base64
 import hashlib
+import json
+import runpy
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from jsonschema import Draft202012Validator, FormatChecker
 
 from src.internal import tools_l5
 
@@ -124,7 +127,21 @@ def test_transform_mcp_uses_existing_typed_tool_operations_and_rejects_unrelated
     catalogue = {tool["name"]: tool for tool in tools_l5.l5_tool_catalogue()["tools"]}
     for name in ("get_configuration", "get_configuration_version", "get_options", "submit_run", "get_run", "get_result", "download_artifact"):
         assert "l5." + name in catalogue
-    assert "TransformResult" in catalogue["l5.get_result"]["outputSchema"]["$defs"]
+    public = json.loads((CONTRACT_ROOT / "contracts/v1/schemas.json").read_text())["$defs"]
+    advertised = catalogue["l5.get_result"]["outputSchema"]
+    references = set()
+
+    expanded_mcp_schema = runpy.run_path(CONTRACT_ROOT / "contracts/v1/schema_equivalence.py")["expanded_mcp_schema"]
+
+    def expanded(schema):
+        return expanded_mcp_schema(schema, references=references)[0]
+
+    # Expand both standards-valid representations independently: every Transform
+    # field and constraint must survive private sharing and anchor references.
+    expected = expanded({"$ref": "#/$defs/Result", "$defs": public})
+    assert "#/$defs/TransformResult" in references
+    assert expanded({"$ref": "#/$defs/TransformResult", "$defs": public}) in expected["oneOf"]
+    assert expected == expanded({**advertised["properties"]["data"], "$defs": advertised["$defs"]})
     assert "content_base64" in catalogue["l5.download_artifact"]["outputSchema"]["$defs"]["ArtifactRef"]["properties"]
     method, path, _query, _headers, _body = tools_l5.l5_http_request(
         "l5___get_result",
@@ -135,6 +152,60 @@ def test_transform_mcp_uses_existing_typed_tool_operations_and_rejects_unrelated
         with pytest.raises(HTTPException) as error:
             tools_l5.l5_http_request("l5___" + name, SCOPE)
         assert error.value.status_code == 404
+
+
+def test_transform_mcp_result_keeps_required_scope_source_and_conditional_fields(transform_contract):
+    canonical = json.loads((CONTRACT_ROOT / "contracts/v1/schemas.json").read_text())
+    advertised = next(tool["outputSchema"] for tool in tools_l5.l5_tool_catalogue()["tools"] if tool["name"] == "l5.get_result")
+    source = {
+        "tenant_id": "tenant-example",
+        "project_id": "project-example",
+        "source_connection_id": "connection-example",
+        "record_type": "repository_commit",
+        "record_id": "repository-example",
+        "record_revision": "a" * 40,
+    }
+    detail = {
+        "service_id": "transform",
+        "original_patch_ref": source,
+        "source_ref": source,
+        "baseline_checks": [{"name": "unit", "status": "passed"}],
+        "candidate_checks": [{"name": "unit", "status": "failed"}],
+        "limitations": ["candidate test failed"],
+        "provider_state": "completed",
+        "cost_status": "unknown",
+    }
+    result = {
+        "service_id": "transform",
+        "result_id": "result-example",
+        "run_id": "run-example",
+        "revision": 1,
+        "observed_at": "2026-01-01T00:00:00Z",
+        "transform_result": detail,
+        "scope": {
+            "tenant_id": "tenant-example",
+            "product_id": "product-example",
+            "project_id": "project-example",
+            "relationship_revision": "1",
+            "owner_id": "owner-example",
+            "visibility": "only_me",
+        },
+    }
+    invalid = [
+        {key: value for key, value in result.items() if key != "observed_at"},
+        {**result, "scope": {key: value for key, value in result["scope"].items() if key != "owner_id"}},
+        {**result, "scope": {**result["scope"], "extra": "untrusted"}},
+        {**result, "transform_result": {key: value for key, value in detail.items() if key != "baseline_checks"}},
+        {**result, "transform_result": {**detail, "source_ref": {**source, "record_revision": "latest"}}},
+        {**result, "transform_result": {**detail, "findings": []}},
+        {**result, "transform_result": {**detail, "provider_state": "failed"}},
+        {**result, "transform_result": {**detail, "cost_status": "free"}},
+    ]
+    public_validator = Draft202012Validator({**canonical, "$ref": "#/$defs/Result"}, format_checker=FormatChecker())
+    tool_validator = Draft202012Validator(advertised, format_checker=FormatChecker())
+    for value, expected in [(result, True), *((value, False) for value in invalid)]:
+        assert public_validator.is_valid(value) is expected
+        assert tool_validator.is_valid({"data": value, "http_status": 200}) is expected
 
 
 def test_installed_stdio_mcp_preserves_transform_schema_and_result_envelope(transform_contract, monkeypatch):

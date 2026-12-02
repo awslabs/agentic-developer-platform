@@ -37,6 +37,7 @@ from src.auth import native_credentials as routes
 from src.auth.aws_connection_authority import connection_binding
 from src.auth.cognito_jwt import CognitoJWTValidator
 from src.auth.native_credential_wire import VERSION, canonical, decode, digest, encode
+from src.products.models import Product
 from src.shared.models.base import Base
 from src.shared.models.native_credentials import NativeCredentialRequest as Record
 from src.shared.models.onboarding import TenantMembership
@@ -130,7 +131,10 @@ async def native(pg_url, monkeypatch):  # noqa: F811
     def schema(connection):
         Base.metadata.create_all(
             connection,
-            tables=[m.__table__ for m in (Organization, Team, User, TeamMembership, TenantMembership, UserIdentity, UserCredential, ToolEntitlement)],
+            tables=[
+                m.__table__
+                for m in (Organization, Team, User, TeamMembership, TenantMembership, UserIdentity, Product, UserCredential, ToolEntitlement)
+            ],
         )
         with Operations.context(MigrationContext.configure(connection)):
             migration["upgrade"]()

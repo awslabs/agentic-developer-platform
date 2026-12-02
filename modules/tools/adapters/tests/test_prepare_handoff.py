@@ -167,6 +167,7 @@ class Cloud:
         # deployment-owned connector configuration.
         self.runtime_release = {**copy.deepcopy(self.config["release"]), "group": "atlassian-foundation"}
         self.runtime_settings = runtime_configuration(self.runtime_release)
+        self.reconciliation = None
         self.catalogue_maps = {name: {} for name in ("gateway", "facade")}
         self.catalogue_deployments = {
             name: {
@@ -229,7 +230,10 @@ class Cloud:
                         }
                     },
                     "observation_runtime": {
-                        "value": {"edge_provenance_sha256": hashlib.sha256(ADAPTER_EDGE.encode()).hexdigest()}
+                        "value": {
+                            "edge_provenance_sha256": hashlib.sha256(ADAPTER_EDGE.encode()).hexdigest(),
+                            "reconciliation": self.reconciliation,
+                        }
                     },
                 },
                 "resources": [
@@ -1007,11 +1011,7 @@ def test_owning_terraform_readback_retains_prepared_or_active_routes(cloud, rete
     assert result["deployment_id"] == cloud.stages["dev"]["deploymentId"]
     assert json.loads(result["api_policy"]) == json.loads(cloud.api["policy"])
     assert json.loads(result["endpoint_policy"]) == json.loads(cloud.endpoint["PolicyDocument"])
-    expected_paths = {
-        f"/internal/v1/tools/{name}/mcp"
-        for name in cloud.module.CONNECTORS | {"knowledge"}
-        if active or name != "atlassian"
-    }
+    expected_paths = {f"/internal/v1/tools/{name}/mcp" for name in cloud.module.CONNECTORS | {"knowledge"}}
     assert set(json.loads(result["document"])["paths"]) == expected_paths
     specification["paths"]["/internal/v1/tools/knowledge/mcp"]["post"]["security"] = []
     query["specification"] = json.dumps(specification)
@@ -1127,6 +1127,40 @@ def restored_baseline(cloud):
     cloud.runtime_settings = runtime_configuration(cloud.runtime_release)
     cloud.calls.clear()
     return previous, baseline_id
+
+
+def test_disabled_baseline_keeps_discovery_route_without_activating_adapter(cloud):
+    prepared = cloud.preparer().prepare()
+    before, after = (prepared["plan"][name] for name in ("before", "after"))
+    path = "/internal/v1/tools/atlassian/mcp"
+    baseline = cloud.deployments[before["deployment_id"]]["document"]
+    method = baseline["paths"][path]["post"]
+    assert before["routes"]["atlassian"]["backend"] == "disabled"
+    assert method["security"] == [{"sigv4": []}]
+    assert method["x-amazon-apigateway-integration"]["uri"] == (
+        "http://" + prepared["selectors"]["legacy_host"] + "/internal/v1/tools/disabled/mcp"
+    )
+    candidate = cloud.deployments[after["deployment_id"]]["document"]
+    assert candidate["paths"][path]["post"]["x-amazon-apigateway-integration"]["uri"] == (
+        "http://" + prepared["selectors"]["adapter_host"] + path
+    )
+    assert cloud.stages["dev"]["deploymentId"] == before["deployment_id"]
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://internal-foreign.elb.amazonaws.com/internal/v1/tools/disabled/mcp",
+        "http://internal-legacy.elb.amazonaws.com/internal/v1/tools/atlassian/mcp",
+    ],
+)
+def test_disabled_route_readback_refuses_a_different_destination(cloud, uri):
+    prepared = cloud.preparer().prepare()
+    before = prepared["plan"]["before"]
+    document = cloud.deployments[before["deployment_id"]]["document"]
+    document["paths"]["/internal/v1/tools/atlassian/mcp"]["post"]["x-amazon-apigateway-integration"]["uri"] = uri
+    with pytest.raises(ValueError):
+        cloud.backend(prepared, cloud.env).observe("dev", before)
 
 
 def test_new_image_after_rollback_retains_exact_baseline_and_advances_generations(cloud):

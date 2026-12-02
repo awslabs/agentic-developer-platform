@@ -163,6 +163,35 @@ def test_tool_exception_is_exact_and_preserves_existing_boundaries(statements):
             assert after[sid] == before[sid]
 
 
+@pytest.mark.parametrize("paths", [[], [
+    "browser", "code-interpreter", "cyber", "cyber/common-crawl", "websearch", "validation",
+]])
+def test_deployed_compaction_preserves_every_permission_and_exact_tool_route(paths):
+    renderer = str(Path(__file__).with_name("render_worker_boundary.py"))
+    routes = [f"arn:aws:execute-api:us-east-1:879318057152:59o2rakc50/dev/POST/tools/{path}" for path in paths]
+    command = [sys.executable, renderer, json.dumps(routes)]
+    authored = json.loads(subprocess.check_output(command, text=True))
+    deployed = json.loads(subprocess.check_output([*command, "--deployed"], text=True))
+    assert deployed["Version"] == authored["Version"]
+    assert len(deployed["Statement"]) == len(authored["Statement"])
+    removed = []
+    for original, actual in zip(authored["Statement"], deployed["Statement"], strict=True):
+        # Compare the complete statements, including all conditions and resource
+        # lists. Only these three optional identifiers may differ.
+        if original["Sid"] in {"CloudWatchLogGroups", "BootstrapLogging", "ProvenanceMetrics"}:
+            assert actual == {key: value for key, value in original.items() if key != "Sid"}
+            removed.append(original["Sid"])
+        else:
+            assert actual == original
+    assert sorted(removed) == ["BootstrapLogging", "CloudWatchLogGroups", "ProvenanceMetrics"]
+    encode = lambda value: json.dumps(value, separators=(",", ":"))
+    assert len(encode(authored)) - len(encode(deployed)) == 79
+    assert len(encode(deployed)) <= 6144
+    by_id = {s.get("Sid"): s for s in deployed["Statement"]}
+    assert by_id["AuthenticatedGateway"]["Resource"] == by_id["DenyOtherGatewayRoutes"]["NotResource"]
+    assert set(routes) <= set(by_id["AuthenticatedGateway"]["Resource"])
+
+
 @pytest.mark.parametrize("resource", [
     "arn:aws:execute-api:us-east-1:879318057152:59o2rakc50/*/POST/tools/cyber",
     "arn:aws:execute-api:us-east-1:879318057152:59o2rakc50/dev/POST/internal/v1/anything",

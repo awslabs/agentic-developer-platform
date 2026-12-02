@@ -136,7 +136,11 @@ def setup():
         "ADP_DOMAIN_PROVIDER_EVIDENCE_TABLE": "adp-dev-superplane-provider-evidence",
     }
     for kind, suffix, scopes in (
-        ("producer", "api-producer", ["domain:operation-producer"]),
+        (
+            "producer",
+            "api-producer",
+            ["domain:operation-producer", "credential:assume-role"],
+        ),
         (
             "worker",
             "domain-worker",
@@ -1664,3 +1668,267 @@ def test_access_entry_tags_rotation_refuses_additional_changes(setup, fault):
     with pytest.raises((ValueError, RuntimeError)):
         setup.run(**args)
     assert setup.state.writes == 2
+
+
+def bootstrap_read_rotation(setup, *, expired=False, history=False):
+    _, snapshot, state_arn = network_read_rotation(setup)
+    schema = owner.contract()
+    authority = setup.doc["authority"]
+    lifecycle = authority["role_arn"].replace(":role/", ":policy/") + "-lifecycle"
+    cluster = authority["role_arn"].rsplit("/", 1)[1].replace("-spp-", "-spw-")
+    prefix = f"arn:aws:eks:{authority['region']}:{authority['account_id']}"
+    condition = {
+        "StringEquals": {"aws:PrincipalTag/adp:agent_id": "superplane-operation"}
+    }
+    snapshot["managed"][lifecycle]["document"]["Statement"] = [
+        {
+            "Effect": "Allow",
+            "Action": ["eks:DescribeCluster", "eks:ListAccessEntries"],
+            "Resource": f"{prefix}:cluster/{cluster}",
+            "Condition": condition,
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["eks:DescribeAccessEntry"],
+            "Resource": f"{prefix}:access-entry/{cluster}/*",
+            "Condition": condition,
+        },
+    ]
+    # Cross-region management read remains exactly where it was in its shard.
+    snapshot["managed"][state_arn]["document"]["Statement"].append(
+        {
+            "Effect": "Allow",
+            "Action": ["ec2:DescribeNatGateways"],
+            "Resource": "*",
+            "Condition": {"StringEquals": {"aws:RequestedRegion": "us-west-2"}},
+        }
+    )
+    if history:
+        prefix = f"dev/modules/superplane-workspaces/v2/{authority['org_id']}/{authority['workspace_id']}"
+        snapshot["managed"][state_arn]["document"]["Statement"].append(
+            {
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket"],
+                "Resource": f"arn:aws:s3:::adp-terraform-state-{authority['account_id']}",
+                "Condition": {
+                    "StringLike": {
+                        "s3:prefix": [
+                            prefix + "/terraform.tfstate",
+                            prefix + "/workspaces/*",
+                        ]
+                    }
+                },
+            }
+        )
+    setup.state.network_policy = copy.deepcopy(snapshot)
+    authority.update(generation=1, policy_sha256=schema.digest(snapshot))
+    if expired:
+        authority["expires_at"] = "2020-01-01T00:00:00+00:00"
+    setup.state.items.pop(authority["credential_id"])
+    setup.state.writes = 0
+    setup.run(check_only=False)
+    previous = copy.deepcopy(setup.doc)
+    live = copy.deepcopy(snapshot)
+    for arn in (lifecycle, state_arn):
+        live["managed"][arn]["version"] = "v2"
+    live["managed"][lifecycle]["document"]["Statement"][0]["Action"].append(
+        "eks:ListIdentityProviderConfigs"
+    )
+    live["managed"][lifecycle]["document"]["Statement"][1]["Action"].append(
+        "eks:ListAssociatedAccessPolicies"
+    )
+    new_reads = [
+        {
+            "Effect": "Allow",
+            "Action": ["iam:SimulatePrincipalPolicy"],
+            "Resource": f"arn:aws:iam::{authority['account_id']}:role/{cluster}-node-role",
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["iam:GetRole"],
+            "Resource": f"arn:aws:iam::{authority['account_id']}:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS",
+        },
+    ]
+    live["managed"][state_arn]["document"]["Statement"].append(new_reads[0])
+    live["managed"][lifecycle]["document"]["Statement"].append(new_reads[1])
+    if history:
+        [
+            s
+            for s in live["managed"][state_arn]["document"]["Statement"]
+            if s["Action"] == ["s3:ListBucket"]
+        ][0]["Action"].append("s3:ListBucketVersions")
+    setup.state.network_policy = live
+    authority.update(generation=2, policy_sha256=schema.digest(live))
+    return previous, snapshot, lifecycle, state_arn
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_bootstrap_reads_reconcile_without_renewal_and_recover_lost_reply(
+    setup, expired
+):
+    previous, snapshot, _, _ = bootstrap_read_rotation(setup, expired=expired)
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_bootstrap_reads_versions={"lifecycle": "v2", "state-validation": "v2"},
+    )
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(**args, check_only=False)
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 2
+    assert setup.doc["authority"]["expires_at"] == previous["authority"]["expires_at"]
+    assert (
+        owner.repaired_bootstrap_reads_policy(
+            snapshot,
+            previous["authority"],
+            owner.contract(),
+            args["repair_bootstrap_reads_versions"],
+        )
+        == setup.state.network_policy
+    )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "node-write",
+        "slr-write",
+        "node-resource",
+        "slr-resource",
+        "eks-write",
+        "eks-resource",
+        "eks-condition",
+        "other-shard",
+        "trust",
+        "expiry",
+        "binding",
+        "old-version",
+        "missing-version",
+        "renew",
+        "other-repair",
+        "concurrent",
+        "revoked",
+        "snapshot",
+        "missing-prior",
+    ],
+)
+def test_bootstrap_read_reconciliation_refuses_unreviewed_delta(setup, fault):
+    previous, snapshot, lifecycle, state_arn = bootstrap_read_rotation(
+        setup, expired=True
+    )
+    live = setup.state.network_policy
+    reads = live["managed"][state_arn]["document"]["Statement"]
+    eks = live["managed"][lifecycle]["document"]["Statement"]
+    authority = setup.doc["authority"]
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_bootstrap_reads_versions={"lifecycle": "v2", "state-validation": "v2"},
+        check_only=False,
+    )
+    if fault == "node-write":
+        reads[-1]["Action"].append("iam:PutRolePolicy")
+    elif fault == "slr-write":
+        eks[-1]["Action"].append("iam:UpdateAssumeRolePolicy")
+    elif fault == "node-resource":
+        reads[-1]["Resource"] = "*"
+    elif fault == "slr-resource":
+        eks[-1]["Resource"] = "*"
+    elif fault == "eks-write":
+        eks[-2]["Action"].append("eks:DeleteAccessEntry")
+    elif fault == "eks-resource":
+        eks[-2]["Resource"] = "*"
+    elif fault == "eks-condition":
+        del eks[-2]["Condition"]
+    elif fault == "other-shard":
+        live["managed"][next(x for x in live["managed"] if x.endswith("-identity"))][
+            "version"
+        ] = "v2"
+    elif fault == "trust":
+        live["trust"]["Statement"].append(
+            {"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRole"}
+        )
+    elif fault == "expiry":
+        authority["expires_at"] = "2099-01-01T00:00:00+00:00"
+    elif fault == "binding":
+        authority["binding_sha256"] = "f" * 64
+    elif fault == "old-version":
+        args["repair_bootstrap_reads_versions"]["lifecycle"] = "v1"
+    elif fault == "missing-version":
+        del args["repair_bootstrap_reads_versions"]["lifecycle"]
+    elif fault == "renew":
+        args["renew"] = True
+    elif fault == "other-repair":
+        args["repair_access_inventory_version"] = "v2"
+    elif fault == "concurrent":
+        setup.state.conflict = True
+    elif fault == "revoked":
+        setup.state.items[authority["credential_id"]]["document"]["S"] = "{}"
+    elif fault == "snapshot":
+        snapshot["managed"][state_arn]["version"] = "v9"
+    elif fault == "missing-prior":
+        args["previous_document"] = None
+    authority["policy_sha256"] = owner.contract().digest(live)
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(**args)
+    assert setup.state.writes == 1
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "without-option", "bucket", "prefix", "object-read", "without-mode"]
+)
+def test_bootstrap_history_composition_is_exact_and_explicit(setup, fault):
+    previous, snapshot, _, arn = bootstrap_read_rotation(
+        setup, expired=True, history=True
+    )
+    live = setup.state.network_policy
+    statement = [
+        s
+        for s in live["managed"][arn]["document"]["Statement"]
+        if "s3:ListBucketVersions" in s["Action"]
+    ][0]
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_bootstrap_reads_versions={"lifecycle": "v2", "state-validation": "v2"},
+        repair_bootstrap_state_history=True,
+        check_only=False,
+    )
+    if fault == "without-option":
+        args["repair_bootstrap_state_history"] = False
+    elif fault == "without-mode":
+        args["repair_bootstrap_reads_versions"] = None
+    elif fault == "bucket":
+        statement["Resource"] = "arn:aws:s3:::other"
+    elif fault == "prefix":
+        statement["Condition"]["StringLike"]["s3:prefix"] = ["*"]
+    elif fault == "object-read":
+        statement["Action"].append("s3:GetObjectVersion")
+    setup.doc["authority"]["policy_sha256"] = owner.contract().digest(live)
+    if fault is None:
+        assert setup.run(**args)["state"] == "configured"
+        assert setup.state.writes == 2
+        assert (
+            setup.doc["authority"]["expires_at"] == previous["authority"]["expires_at"]
+        )
+    else:
+        with pytest.raises(ValueError):
+            setup.run(**args)
+        assert setup.state.writes == 1
+
+
+def test_bootstrap_read_repair_refuses_complete_policy_overflow(setup):
+    previous, snapshot, _, arn = bootstrap_read_rotation(setup)
+    # Authenticate an unusually large predecessor; even the exact read delta
+    # must refuse when the resulting complete policy cannot be applied by IAM.
+    snapshot["managed"][arn]["document"]["Statement"][0]["Sid"] = "F" * 6144
+    previous["authority"]["policy_sha256"] = owner.contract().digest(snapshot)
+    with pytest.raises(ValueError):
+        owner.repaired_bootstrap_reads_policy(
+            snapshot,
+            previous["authority"],
+            owner.contract(),
+            {"lifecycle": "v2", "state-validation": "v2"},
+        )

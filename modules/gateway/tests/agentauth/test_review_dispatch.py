@@ -16,6 +16,7 @@ from src.orchestration.execution_store import create_execution
 from src.orchestration.models import OrchestrationAction, OrchestrationExecution, OrchestrationPullRequestBinding, OrchestrationWorkClaim
 from src.orchestration.pr_bindings import PullRequestIdentity
 from src.orchestration.pr_identity import PrIdentityError
+from src.orchestration.supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 from tests.agentauth import test_graph_dispatch as graph_tests
 from tests.agentauth.test_graph_dispatch import (  # noqa: F401
     child_dispatch,
@@ -58,6 +59,9 @@ async def engine(pg_url):  # noqa: F811
         OrchestrationExecution,
         OrchestrationAction,
         OrchestrationPullRequestBinding,
+        FlowSupervisor,
+        SupervisorCheck,
+        SupervisorGuidance,
     )
     async with database.begin() as connection:
         await connection.run_sync(lambda connection: graph_tests.Base.metadata.create_all(connection, tables=[m.__table__ for m in models]))

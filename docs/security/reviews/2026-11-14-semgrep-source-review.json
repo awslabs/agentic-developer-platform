@@ -1,0 +1,520 @@
+{
+  "schema_version": 1,
+  "purpose": "Source review of 42 high/critical findings; no accepted vulnerability or blanket rule suppression",
+  "scan_run": 43642567283,
+  "scan_attempt": 1,
+  "source_revision": "b2da492aa0d657583016f23119856b1211bfbce3",
+  "existing_baseline_entries_retained": 102,
+  "reviewed_findings": [
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": ".github/scripts/superplane_ci_scope.py",
+      "line": 168,
+      "disposition": "false_positive",
+      "justification": "The executable and git diff options are fixed literals. Both PR revisions must match a full 40-character hexadecimal SHA before being passed as separate argv elements; no shell is invoked.",
+      "sources": {
+        ".github/scripts/superplane_ci_scope.py": "8f620b9fb34bbe34f9ff26203f3e76b5975f39a68b8c198f8b094b213f30b75b"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": ".github/scripts/superplane_ci_scope.py",
+      "line": 168,
+      "disposition": "false_positive",
+      "justification": "The executable and git diff options are fixed literals. Both PR revisions must match a full 40-character hexadecimal SHA before being passed as separate argv elements; no shell is invoked.",
+      "sources": {
+        ".github/scripts/superplane_ci_scope.py": "8f620b9fb34bbe34f9ff26203f3e76b5975f39a68b8c198f8b094b213f30b75b"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "docs/engineering-insights/devlake-poc/audit_inventory.py",
+      "line": 25,
+      "disposition": "false_positive",
+      "justification": "This local read-only inventory invokes git with separate argv elements. Its callers use literal ls-tree and the two source revision constants in this file; root is an operator-selected checkout directory passed as the value of -C, never shell text.",
+      "sources": {
+        "docs/engineering-insights/devlake-poc/audit_inventory.py": "29c6c1682108177cb00552b6264825eab1066cd62a8424c6899e1e9486181afa"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "docs/engineering-insights/devlake-poc/audit_inventory.py",
+      "line": 25,
+      "disposition": "false_positive",
+      "justification": "This local read-only inventory invokes git with separate argv elements. Its callers use literal ls-tree and the two source revision constants in this file; root is an operator-selected checkout directory passed as the value of -C, never shell text.",
+      "sources": {
+        "docs/engineering-insights/devlake-poc/audit_inventory.py": "29c6c1682108177cb00552b6264825eab1066cd62a8424c6899e1e9486181afa"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "docs/engineering-insights/devlake-poc/validate_design.py",
+      "line": 93,
+      "disposition": "false_positive",
+      "justification": "This local design validator reads repository-authored Markdown links, selects only the ADP checkout or operator-selected Apache checkout, and invokes the fixed git show program with one revision:path argument. It does not invoke a shell or execute link text as a program. It is not an externally callable service.",
+      "sources": {
+        "docs/engineering-insights/devlake-poc/validate_design.py": "98dd2c493ba1dd172b312b71363b811e6a01d02f2932f68d85143f06e5f0d859"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "docs/engineering-insights/devlake-poc/validate_design.py",
+      "line": 93,
+      "disposition": "false_positive",
+      "justification": "This local design validator reads repository-authored Markdown links, selects only the ADP checkout or operator-selected Apache checkout, and invokes the fixed git show program with one revision:path argument. It does not invoke a shell or execute link text as a program. It is not an externally callable service.",
+      "sources": {
+        "docs/engineering-insights/devlake-poc/validate_design.py": "98dd2c493ba1dd172b312b71363b811e6a01d02f2932f68d85143f06e5f0d859"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "modules/L5-services/executor-image/transform/product-checks/domain-mri-node24/verify-offline.py",
+      "line": 23,
+      "disposition": "false_positive",
+      "justification": "The operator supplies a locally built image to fixed docker image inspect argv. No shell interprets the image string. The tool validates the observed image platform, nonroot user and exact check-runner entry point before performing its offline tests.",
+      "sources": {
+        "modules/L5-services/executor-image/transform/product-checks/domain-mri-node24/verify-offline.py": "cc67838fc4bb25a684c1833748288e0b92cdba075416041756ceb44fafea920f"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "modules/L5-services/executor-image/transform/product-checks/domain-mri-node24/verify-offline.py",
+      "line": 23,
+      "disposition": "false_positive",
+      "justification": "The operator supplies a locally built image to fixed docker image inspect argv. No shell interprets the image string. The tool validates the observed image platform, nonroot user and exact check-runner entry point before performing its offline tests.",
+      "sources": {
+        "modules/L5-services/executor-image/transform/product-checks/domain-mri-node24/verify-offline.py": "cc67838fc4bb25a684c1833748288e0b92cdba075416041756ceb44fafea920f"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B606",
+      "path": "modules/L5-services/src/l5_services/adapters/transform/check_runner.py",
+      "line": 44,
+      "disposition": "false_positive",
+      "justification": "Executing repository checks is the explicit purpose of this credential-free entry point. The mounted payload SHA, bundle/lock/oracle identity and entire command object must match policy installed in the pinned image. The code strips provider identity, rejects AWS_/ADP_/KUBERNETES_ command environment keys and uses exec argv without a shell. The intended repository-code execution is not an injection into a privileged command interpreter.",
+      "sources": {
+        "modules/L5-services/src/l5_services/adapters/transform/check_runner.py": "26b09259cb19ef29daa17fd530cadebc44d57dab637b8d2a06eeb3b34cab59de"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/agent-factory/agent/src/gitlab-comments.ts",
+      "line": 18,
+      "disposition": "false_positive",
+      "justification": "The GitLab origin and project credential come from the protected worker session, whose Product/project/persona/repository/issue binding is checked by gitlab_checkout.prepare. This transport validates HTTPS, rejects URL credentials/query/fragment, requires numeric project and issue IDs, appends fixed note paths, and refuses redirects. Issue comment content is JSON body data, never the origin.",
+      "sources": {
+        "modules/agent-factory/agent/src/gitlab-comments.ts": "eab304a2d2eb9a48f908aacc685a8fa14e98a46985f92a5033d6803cb42cd892",
+        "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py": "3c4226b590b39e7582b030ec558033a4ec43783c622ee887152e624c9c84079e"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/agent-factory/codex-reviewer/src/gitlab.ts",
+      "line": 20,
+      "disposition": "false_positive",
+      "justification": "The API origin/project come from the protected GitLab worker session, not MR text. gitlabProject checks HTTPS and numeric project identity and rejects URL credentials/query/fragment. Calls append allowlisted project-relative resource paths, reject traversal and refuse redirects; the caller cannot supply an alternate host.",
+      "sources": {
+        "modules/agent-factory/codex-reviewer/src/gitlab.ts": "03296721a0d015afeb858ee3dc22e398af00d962be10bfccffc4d1454fc54f27",
+        "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py": "3c4226b590b39e7582b030ec558033a4ec43783c622ee887152e624c9c84079e"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G204-1",
+      "path": "modules/connectors/devlake/cmd/connector-api/main_test.go",
+      "line": 574,
+      "disposition": "false_positive",
+      "justification": "The test executes its own test binary returned by os.Executable with a literal -test.run selector. It neither accepts an external executable nor invokes a shell; this child process verifies the real broker production entry point.",
+      "sources": {
+        "modules/connectors/devlake/cmd/connector-api/main_test.go": "2261087ca0491713b262177a8aa284d760429c2fc365794511a4328e649e7341"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/connectors/devlake/normalization/pipelines_test.go",
+      "line": 220,
+      "disposition": "false_positive",
+      "justification": "These seven DDL statements provision disposable local PostgreSQL test databases and roles. The only callers pass fixed test-name literals; role is that literal plus _runtime. No provider/request input supplies SQL identifiers, and production runtime identities are deliberately denied DDL.",
+      "sources": {
+        "modules/connectors/devlake/normalization/pipelines_test.go": "dcbb5ff1452294ea8950586c4e480221d4b6aa0ecaf1e2e47133150e2991de50"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/connectors/devlake/normalization/pipelines_test.go",
+      "line": 221,
+      "disposition": "false_positive",
+      "justification": "These seven DDL statements provision disposable local PostgreSQL test databases and roles. The only callers pass fixed test-name literals; role is that literal plus _runtime. No provider/request input supplies SQL identifiers, and production runtime identities are deliberately denied DDL.",
+      "sources": {
+        "modules/connectors/devlake/normalization/pipelines_test.go": "dcbb5ff1452294ea8950586c4e480221d4b6aa0ecaf1e2e47133150e2991de50"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/connectors/devlake/normalization/pipelines_test.go",
+      "line": 222,
+      "disposition": "false_positive",
+      "justification": "These seven DDL statements provision disposable local PostgreSQL test databases and roles. The only callers pass fixed test-name literals; role is that literal plus _runtime. No provider/request input supplies SQL identifiers, and production runtime identities are deliberately denied DDL.",
+      "sources": {
+        "modules/connectors/devlake/normalization/pipelines_test.go": "dcbb5ff1452294ea8950586c4e480221d4b6aa0ecaf1e2e47133150e2991de50"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/connectors/devlake/normalization/pipelines_test.go",
+      "line": 223,
+      "disposition": "false_positive",
+      "justification": "These seven DDL statements provision disposable local PostgreSQL test databases and roles. The only callers pass fixed test-name literals; role is that literal plus _runtime. No provider/request input supplies SQL identifiers, and production runtime identities are deliberately denied DDL.",
+      "sources": {
+        "modules/connectors/devlake/normalization/pipelines_test.go": "dcbb5ff1452294ea8950586c4e480221d4b6aa0ecaf1e2e47133150e2991de50"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/connectors/devlake/normalization/pipelines_test.go",
+      "line": 230,
+      "disposition": "false_positive",
+      "justification": "These seven DDL statements provision disposable local PostgreSQL test databases and roles. The only callers pass fixed test-name literals; role is that literal plus _runtime. No provider/request input supplies SQL identifiers, and production runtime identities are deliberately denied DDL.",
+      "sources": {
+        "modules/connectors/devlake/normalization/pipelines_test.go": "dcbb5ff1452294ea8950586c4e480221d4b6aa0ecaf1e2e47133150e2991de50"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/connectors/devlake/normalization/pipelines_test.go",
+      "line": 231,
+      "disposition": "false_positive",
+      "justification": "These seven DDL statements provision disposable local PostgreSQL test databases and roles. The only callers pass fixed test-name literals; role is that literal plus _runtime. No provider/request input supplies SQL identifiers, and production runtime identities are deliberately denied DDL.",
+      "sources": {
+        "modules/connectors/devlake/normalization/pipelines_test.go": "dcbb5ff1452294ea8950586c4e480221d4b6aa0ecaf1e2e47133150e2991de50"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/connectors/devlake/normalization/pipelines_test.go",
+      "line": 232,
+      "disposition": "false_positive",
+      "justification": "These seven DDL statements provision disposable local PostgreSQL test databases and roles. The only callers pass fixed test-name literals; role is that literal plus _runtime. No provider/request input supplies SQL identifiers, and production runtime identities are deliberately denied DDL.",
+      "sources": {
+        "modules/connectors/devlake/normalization/pipelines_test.go": "dcbb5ff1452294ea8950586c4e480221d4b6aa0ecaf1e2e47133150e2991de50"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B606",
+      "path": "modules/domain-apps/superplane/executor/kubectl-build/select.py",
+      "line": 99,
+      "disposition": "false_positive",
+      "justification": "The executable is selected only from a constant map beneath /usr/local/libexec/superplane; unknown server versions are refused. Remaining arguments go directly to that packaged kubectl client through execv. Arguments cannot choose another program or invoke shell syntax.",
+      "sources": {
+        "modules/domain-apps/superplane/executor/kubectl-build/select.py": "e4cc3323baba5f760acfefab23d7a3d38a2d1893ff8fe10973140672e94caf7d"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B606",
+      "path": "modules/gateway/cli/adp-native-credential-host.py",
+      "line": 486,
+      "disposition": "false_positive",
+      "justification": "This desktop-user native host re-execs its own installed interpreter beneath the private native-host runtime directory, with Python isolation (-I) and the resolved host script path before CLI arguments. User arguments cannot select the executable, replace the script, or become interpreter options.",
+      "sources": {
+        "modules/gateway/cli/adp-native-credential-host.py": "ed7084e06e503772da76a90e0d8008cf4b2ef4fcdea6cf4f527f21021e1e01d4",
+        "modules/gateway/cli/adp-native-credentials.py": "9826ecaa48b1ff53f2b22aee9e95ec24f95e400e0dee1aef6105370171abdb40",
+        "modules/gateway/cli/adp_common.py": "33204a44a0fe0e355e6032534122049423c762e47a958a55628a80081feff05b"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/gateway/frontend/src/services/agentExplanations.ts",
+      "line": 23,
+      "disposition": "false_positive",
+      "justification": "This module executes in the served browser, not a server-side network client. It uses deployment API configuration, a fixed activity resource and encoded invocation ID; redirects are refused. The existing nosemgrep comment sits above the intervening path assignment, so it does not suppress this fetch result. This review binds both URL construction and deployment/scope helpers.",
+      "sources": {
+        "modules/gateway/frontend/src/services/agentExplanations.ts": "356a1c23d3df38cd4ccce565a913911c6964abf473c0d7ca4b5b6881e3885c48",
+        "modules/gateway/frontend/src/contexts/ActivityScopeContext.tsx": "1ec6107188068036e39fad7fc58fbea502524de8990425789b87119bfefc1644",
+        "modules/gateway/frontend/src/config/runtime.ts": "35aac2ab0452f881d48e61cc2ca775ad88b721f3c74ff558cd5c16f4badbbae8"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+      "path": "modules/gateway/frontend/src/services/contextStorage.ts",
+      "line": 51,
+      "disposition": "false_positive",
+      "justification": "This is a browser upload, not server-side request forwarding. The signed URL and headers come from the authenticated Product upload response, which is checked for matching Product identity. The PUT sends the selected file with credentials omitted and redirects refused; ADP authorization is not forwarded to S3.",
+      "sources": {
+        "modules/gateway/frontend/src/services/contextStorage.ts": "0c5c160acc70fd1ff5c43273a2809cc053fb0c5e20c9bdee932923a9cc60e744"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "modules/gateway/scripts/publish-deployment-evidence.py",
+      "line": 65,
+      "disposition": "false_positive",
+      "justification": "Both calls execute fixed git merge-base --is-ancestor argv without a shell. Source is validated as a full hexadecimal SHA and the checkout is read from git rev-parse; the other revision comes from the maintained main workflow context. Neither report contents nor an archive filename select a program or become shell text.",
+      "sources": {
+        "modules/gateway/scripts/publish-deployment-evidence.py": "1653efaaee8948720f4256e56cee1c54dd1d9bf2d9539af9911d774ced9e933d"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "modules/gateway/scripts/publish-deployment-evidence.py",
+      "line": 65,
+      "disposition": "false_positive",
+      "justification": "Both calls execute fixed git merge-base --is-ancestor argv without a shell. Source is validated as a full hexadecimal SHA and the checkout is read from git rev-parse; the other revision comes from the maintained main workflow context. Neither report contents nor an archive filename select a program or become shell text.",
+      "sources": {
+        "modules/gateway/scripts/publish-deployment-evidence.py": "1653efaaee8948720f4256e56cee1c54dd1d9bf2d9539af9911d774ced9e933d"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "modules/gateway/scripts/publish-deployment-evidence.py",
+      "line": 78,
+      "disposition": "false_positive",
+      "justification": "Both calls execute fixed git merge-base --is-ancestor argv without a shell. Source is validated as a full hexadecimal SHA and the checkout is read from git rev-parse; the other revision comes from the maintained main workflow context. Neither report contents nor an archive filename select a program or become shell text.",
+      "sources": {
+        "modules/gateway/scripts/publish-deployment-evidence.py": "1653efaaee8948720f4256e56cee1c54dd1d9bf2d9539af9911d774ced9e933d"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "modules/gateway/scripts/publish-deployment-evidence.py",
+      "line": 78,
+      "disposition": "false_positive",
+      "justification": "Both calls execute fixed git merge-base --is-ancestor argv without a shell. Source is validated as a full hexadecimal SHA and the checkout is read from git rev-parse; the other revision comes from the maintained main workflow context. Neither report contents nor an archive filename select a program or become shell text.",
+      "sources": {
+        "modules/gateway/scripts/publish-deployment-evidence.py": "1653efaaee8948720f4256e56cee1c54dd1d9bf2d9539af9911d774ced9e933d"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/celldb/connection_test.go",
+      "line": 79,
+      "disposition": "false_positive",
+      "justification": "Both matches call net/url.URL.Query().Get to inspect a locally generated IAM authentication URL. They do not execute a database query: Query returns url.Values, and the comparisons verify refreshed DBUser/session-token/credential query parameters.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/celldb/connection_test.go": "410a6507b004e25014ba30d510e79d41500b42470f96e4c5723aef8fa88accb2"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/celldb/connection_test.go",
+      "line": 217,
+      "disposition": "false_positive",
+      "justification": "Both matches call net/url.URL.Query().Get to inspect a locally generated IAM authentication URL. They do not execute a database query: Query returns url.Values, and the comparisons verify refreshed DBUser/session-token/credential query parameters.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/celldb/connection_test.go": "410a6507b004e25014ba30d510e79d41500b42470f96e4c5723aef8fa88accb2"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go",
+      "line": 94,
+      "disposition": "false_positive",
+      "justification": "Dynamic SQL consists only of a fixed predicate template with integer-generated PostgreSQL placeholder numbers joined by literal OR. Cell, tenant, project, tool, connection and scope values are passed in the separate args slice; source values are never concatenated into SQL.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go": "18a08f867f90e036e3340eb24be933abc275934bdc91ee48d8efc262e147c4d8"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/postgres_removal_test.go",
+      "line": 83,
+      "disposition": "false_positive",
+      "justification": "The rollback test loops over three literal table names declared immediately above this readback. No external value enters SQL; the query verifies that a revoked write left no rows in owned fixture tables.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/postgres_removal_test.go": "2daa1837729b513c125d12906bb922089cae5042639779c6258a1fefc6e0826f"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_invalid_postgres_test.go",
+      "line": 53,
+      "disposition": "false_positive",
+      "justification": "The invalid-input test loops over three literal PagerDuty table names. The concatenated identifiers are fixed test code, not payload values; the readback proves malformed native input left no staged rows.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_invalid_postgres_test.go": "f82471f609b9c0c61bc877015d3fd48357b70ff86e8a208d075a688e7375eb6c"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_scope_seed.go",
+      "line": 75,
+      "disposition": "false_positive",
+      "justification": "All table, field and extra-column names come from three constant switch arms; unsupported tools return before SQL. Payload values are carried exclusively in values and PostgreSQL placeholders. The generated placeholder numbers depend only on slice length.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_scope_seed.go": "353ebdd3c1bebed0a6f35864438b59a235daa4fc6059f377dc4eb8879ae599ba"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_staging.go",
+      "line": 137,
+      "disposition": "false_positive",
+      "justification": "stageSpec assigns the table only from a closed switch of literal tool/kind mappings and rejects unknown cases before creating a staged row. Both flagged statements use that selected table; params, payload and input remain parameterized values.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_staging.go": "795594d916f4a527ed67e07046c5d9c5514306be9ffd1649d500a7267d7f9329"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_staging.go",
+      "line": 146,
+      "disposition": "false_positive",
+      "justification": "stageSpec assigns the table only from a closed switch of literal tool/kind mappings and rejects unknown cases before creating a staged row. Both flagged statements use that selected table; params, payload and input remain parameterized values.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_staging.go": "795594d916f4a527ed67e07046c5d9c5514306be9ffd1649d500a7267d7f9329"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 389,
+      "disposition": "false_positive",
+      "justification": "persist chooses rawTable/domainTable from a closed switch of five literal mappings and rejects every other tool/kind before SQL. Identity, native bytes, keys and domain values are PostgreSQL parameters. External tool/kind values select a known mapping rather than become identifiers.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "893093e714d549f65e48f3dba8c1440064db11058695bcef6681cc1e99df71fb"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 392,
+      "disposition": "false_positive",
+      "justification": "persist chooses rawTable/domainTable from a closed switch of five literal mappings and rejects every other tool/kind before SQL. Identity, native bytes, keys and domain values are PostgreSQL parameters. External tool/kind values select a known mapping rather than become identifiers.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "893093e714d549f65e48f3dba8c1440064db11058695bcef6681cc1e99df71fb"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 399,
+      "disposition": "false_positive",
+      "justification": "persist chooses rawTable/domainTable from a closed switch of five literal mappings and rejects every other tool/kind before SQL. Identity, native bytes, keys and domain values are PostgreSQL parameters. External tool/kind values select a known mapping rather than become identifiers.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "893093e714d549f65e48f3dba8c1440064db11058695bcef6681cc1e99df71fb"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.gosec.G202-1",
+      "path": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+      "line": 411,
+      "disposition": "false_positive",
+      "justification": "persist chooses rawTable/domainTable from a closed switch of five literal mappings and rejects every other tool/kind before SQL. Identity, native bytes, keys and domain values are PostgreSQL parameters. External tool/kind values select a known mapping rather than become identifiers.",
+      "sources": {
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "893093e714d549f65e48f3dba8c1440064db11058695bcef6681cc1e99df71fb"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "disposition": "false_positive",
+      "justification": "The program and diff options are fixed; the checkout root is a separate -C value and pathspecs follow --. This reads the operator-selected checkout for a fingerprint and never evaluates shell text from deployment input.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "db9475206bd55f80db69e81efceb7a16dc09eb41bc3a204355026a19372bfec9"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+      "path": "platform/scripts/deploy-checkpoints.py",
+      "line": 18,
+      "disposition": "false_positive",
+      "justification": "The program and diff options are fixed; the checkout root is a separate -C value and pathspecs follow --. This reads the operator-selected checkout for a fingerprint and never evaluates shell text from deployment input.",
+      "sources": {
+        "platform/scripts/deploy-checkpoints.py": "db9475206bd55f80db69e81efceb7a16dc09eb41bc3a204355026a19372bfec9"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    },
+    {
+      "rule_id": "tmp.gitlab.bandit.B603",
+      "path": "platform/scripts/release-resume-context.py",
+      "line": 26,
+      "disposition": "false_positive",
+      "justification": "The flagged aws sts get-caller-identity invocation is a completely literal argv list with no interpolated values and no shell. It verifies the active account against a retained deployment receipt.",
+      "sources": {
+        "platform/scripts/release-resume-context.py": "7cac805f565abf6fc5a14dac8f17c32fcb8d922c1458efec6f5af1406868a9a6"
+      },
+      "evidence": "GitHub Actions 43642567283 attempt 1, Semgrep job132593326333; artifact SHA256 e75a5495730d05e526ac1e271994eef9c945eb91b9866d70d0c677dddc922b21",
+      "reviewed_revision": "b2da492aa0d657583016f23119856b1211bfbce3"
+    }
+  ]
+}

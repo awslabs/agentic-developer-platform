@@ -202,7 +202,7 @@ async def test_partial_sdk_write_keeps_binding_guarded_and_retries_safely(
         revision = (
             await session.execute(text("SELECT version_num FROM alembic_version"))
         ).scalar_one()
-        assert revision == "058_interrupted_planning"
+        assert revision == "065_capacity_requests"
         assert (
             await session.get(Organization, first_id)
         ).sso_cognito_provider_name == provider_name

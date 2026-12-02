@@ -80,11 +80,16 @@ def fixture_environment(manifest, observations, configuration, environment, *,
 
 
 def load_observations(manifest, environment, store):
+    from tests.e2e.product_onboarding.product_standalone_release import WORKFLOW as standalone_workflow
+
+    workflow = manifest.get("workflow_path", ".github/workflows/product-profile-release.yml")
+    if workflow not in (".github/workflows/product-profile-release.yml", standalone_workflow):
+        raise ValueError("Product release workflow is not supported")
     result = store.read_archive(
         account=environment["ACCOUNT_ID"], environment=environment["ENVIRONMENT"],
         region=environment["PRODUCT_TARGET_REGION"], repository=manifest["repository"],
         repository_id=manifest["repository_id"], run_id=manifest["run_id"],
-        attempt=manifest["run_attempt"], workflow_path=".github/workflows/product-profile-release.yml",
+        attempt=manifest["run_attempt"], workflow_path=workflow,
         workflow_revision=manifest["workflow_revision"], source_revision=manifest["source_revision"],
         kind="workflow-artifact", name="product-profile-observations",
     )

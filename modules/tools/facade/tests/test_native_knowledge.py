@@ -13,9 +13,10 @@ from tools_facade.server import Decision, ToolCall
 pytestmark = pytest.mark.asyncio
 
 
-def fixture(tool="knowledge___search"):
+def fixture(tool="knowledge___search", arguments=None):
     operation, execution, request = (str(uuid4()) for _ in range(3))
-    call = ToolCall(tool=tool, arguments={"query": "private snowman ☃"}, request_id=request)
+    call = ToolCall(tool=tool, request_id=request,
+                    arguments=arguments if arguments is not None else {"query": "private snowman ☃"})
     decision = Decision.model_validate(
         {
             "schema_version": "1.0",
@@ -64,6 +65,20 @@ def fixture(tool="knowledge___search"):
         clock=lambda: 1000,
     )
     return handoff, call, decision
+
+
+@pytest.mark.parametrize("changed", ["query", "request_id", "execution_id"])
+async def test_answer_native_binding_omits_nulls_without_changing_original_authority(changed):
+    arguments = {"query": "original question", "filters": None, "userLocation": None}
+    handoff, call, decision = fixture("websearch___answer", arguments)
+    await handoff.begin()
+    wire = {"query": arguments["query"], "request_id": str(call.request_id),
+            "execution_id": handoff.admission.execution_id}
+    with pytest.raises(ValueError, match="provider binding changed"):
+        handoff.before_sign("tools/call", call.tool, {**wire, changed: "substituted"}, decision)
+    handoff.before_sign("tools/call", call.tool, wire, decision)
+    assert handoff.payload["arguments"] == arguments
+    handoff.before_send()
 
 
 @pytest.mark.parametrize("change", [

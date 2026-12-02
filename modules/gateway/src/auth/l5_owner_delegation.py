@@ -13,9 +13,10 @@ from uuid import NAMESPACE_URL, uuid5
 import rfc8785
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from l5_services.api.configuration import view
+from l5_services.continuum_verification import ContinuumVerification
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -27,7 +28,7 @@ from src.auth.l5_devops_knowledge_scope import knowledge_binding_selection
 from src.auth.l5_devops_setup_scope import LINK_OPERATIONS, RESOURCE_OPERATIONS, SETUP_OPERATIONS, setup_selection_valid, setup_target
 from src.auth.l5_transform_branch_scope import BRANCHES, branch_selections
 from src.l5_service_identity import WORKER_IDS, worker_id
-from src.products.models import Product, Project
+from src.products.models import Product, ProductSourceBinding, Project
 from src.shared.identity.product_scope import owner_scope, product_member
 from src.shared.models.audit import AuditLog
 from src.shared.models.vault import CredentialServiceDelegation
@@ -57,20 +58,36 @@ class GrantRequest(BaseModel):
 
     resource_selection: dict | None = None
     native_ui_policy: dict | None = None
+    continuum_verification: ContinuumVerification | None = None
 
 
 class ScopeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     binding_id: str
-    for_control: Literal[True] = True
-    control_action: Literal["devops_resource_verification", "devops_native_ui"]
+    for_control: bool = True
+    control_action: Literal["devops_resource_verification", "devops_native_ui"] | None = None
     resource_selection: dict | None = None
     native_ui_policy: dict | None = None
+    continuum_verification: ContinuumVerification | None = None
+
+    @model_validator(mode="after")
+    def selected_purpose(self):
+        if self.continuum_verification is None:
+            if not self.for_control or self.control_action is None:
+                raise ValueError("Explicit control selection required")
+        elif self.control_action is not None or self.resource_selection is not None or self.native_ui_policy is not None:
+            raise ValueError("Continuum verification cannot grant another purpose")
+        return self
 
 
 async def _owner(backend, product_id, project_id, service_id, *, active=True):
     actor, db = backend.actor, backend.db
-    if service_id not in WORKER_IDS or actor.account_type != "human" or actor.auth_source != "jwt" or actor.token_use != "access":
+    human_login = actor.account_type == "human" and actor.auth_source == "jwt" and actor.token_use == "access"
+    if not human_login:
+        from src.l5_setup_task_execution import task_owner
+
+        human_login = await task_owner(backend, product_id, project_id, service_id)
+    if service_id not in WORKER_IDS or not human_login:
         raise _error(404, "not_found", "Product service not found.")
     # Deliberately exclude the platform-admin Product visibility override. A
     # service grant requires an actual, current member of this Product's team.
@@ -114,8 +131,13 @@ async def delegation_scope(
     control_action=None,
     resource_selection=None,
     native_ui_policy=None,
+    continuum_verification=None,
 ):
     configuration, version = await _owner(backend, product_id, project_id, service_id)
+    if continuum_verification is not None and (
+        service_id != "security" or not binding_id or control_action is not None or resource_selection is not None or native_ui_policy is not None
+    ):
+        raise _error(422, "continuum_verification_scope_invalid", "Select one retained Security verification plan.")
     if control_action == "devops_native_ui":
         from src.auth.l5_devops_native_scope import preview
 
@@ -283,6 +305,33 @@ async def delegation_scope(
         branches = branch_selections(settings, backend.actor.org_id, project_id)
         if branches:
             scope[BRANCHES] = branches
+    if service_id == "security" and not for_control:
+        from src.auth.l5_continuum_branch_scope import BRANCH_SELECTORS, branch_selection, consent_key
+
+        for capability in BRANCH_SELECTORS:
+            selection = branch_selection(settings, backend.actor.org_id, project_id, capability)
+            if selection:
+                scope[consent_key(capability)] = selection
+    if continuum_verification is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        selected_verification = await continuum.resolve(
+            backend.db,
+            tenant_id=backend.actor.org_id,
+            product_id=product_id,
+            project_id=project_id,
+            owner_id=backend.actor.user_id,
+            ref=continuum_verification.model_dump(exclude_none=True)
+            if isinstance(continuum_verification, ContinuumVerification)
+            else continuum_verification,
+        )
+        if (
+            any(selected_verification[k] != scope[k] for k in ("configuration_id", "configuration_revision", "configuration_hash"))
+            or selected_verification["plan"]["binding_id"] != binding_id
+            or continuum.parent_source(selected_verification) not in sources
+        ):
+            raise _error(409, "continuum_verification_scope_changed", "The retained verification selection changed.")
+        scope[continuum.CONSENT] = selected_verification
     return {"scope": scope, "scope_digest": _digest(scope), "maximum_lifetime_seconds": 86400}
 
 
@@ -322,7 +371,64 @@ def _view(grant):
     }
 
 
+async def _authorize_repository_pins(backend, scope):
+    """Recheck source pins under the Product mutex shared with repository repin.
+
+    Use the normal source verifier's exact-revision rule, including its existing
+    DevOps release-base exception. Branch selectors are separate retained
+    consent; this check neither expands nor replaces occurrence authority.
+    """
+    from src.products.source_routes import connection_access, source_ref_authorized
+
+    proposed = CredentialServiceDelegation(
+        tenant_id=scope["tenant_id"],
+        product_id=scope["product_id"],
+        project_id=scope["project_id"],
+        service_id=scope["service_id"],
+        sources=scope["sources"],
+        capabilities=scope["capabilities"],
+        execution_scope=scope,
+    )
+    for reference in scope["sources"]:
+        if reference.get("record_type") not in {"repository", "repository_commit"}:
+            continue
+        bindings = (
+            await backend.db.scalars(
+                select(ProductSourceBinding)
+                .where(
+                    ProductSourceBinding.tenant_id == scope["tenant_id"],
+                    ProductSourceBinding.project_id == scope["project_id"],
+                    ProductSourceBinding.kind == "repository",
+                    ProductSourceBinding.native_id == reference.get("record_id"),
+                    (ProductSourceBinding.installation_id == reference.get("source_connection_id"))
+                    | (ProductSourceBinding.credential_id == reference.get("source_connection_id"))
+                    | (ProductSourceBinding.managed_gitlab_product_id == reference.get("source_connection_id")),
+                    ProductSourceBinding.unlinked_at.is_(None),
+                    ProductSourceBinding.status != "revoked",
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        if (
+            len(bindings) != 1
+            or not source_ref_authorized(proposed, bindings[0], reference)
+            or await connection_access(backend.db, backend.actor, bindings[0], lock=True) is None
+        ):
+            raise _error(
+                412,
+                "delegation_scope_changed",
+                "The selected repository revision or access changed. Refresh its configuration and review delegation-scope again.",
+            )
+
+
 async def authorize(backend, product_id, project_id, service_id, body, key, etag):
+    if body.continuum_verification is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        await continuum.lock_receipt(
+            backend.db, tenant_id=backend.actor.org_id, owner_id=backend.actor.user_id, ref=body.continuum_verification.model_dump(exclude_none=True)
+        )
     preview = await delegation_scope(
         backend,
         product_id,
@@ -333,6 +439,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
         body.control_action,
         body.resource_selection,
         body.native_ui_policy,
+        body.continuum_verification,
     )
     scope, now = preview["scope"], datetime.now(UTC)
     if etag != f'"{scope["configuration_hash"]}"' or body.scope_digest != preview["scope_digest"]:
@@ -340,6 +447,17 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     minimum_seconds = 60
     if not now + timedelta(seconds=minimum_seconds) < body.expires_at <= now + timedelta(days=1):
         raise _error(422, "delegation_expiry_invalid", "Choose an explicit expiry more than 1 minute and no more than 24 hours from now.")
+    # Product is the shared mutex for source repins and new owner grants. Lock
+    # it before Configuration so a grant cannot appear after repin's final
+    # active-grant check, and recheck repository pins after any wait for it.
+    product = await backend.db.scalar(
+        select(Product)
+        .where(Product.tenant_id == scope["tenant_id"], Product.id == product_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if product is None:
+        raise _error(404, "not_found", "Product service not found.")
     # Serialize all grants for this Product service against configuration edits.
     # No external/provider I/O occurs while holding this lock.
     configuration = await backend.db.scalar(
@@ -370,6 +488,20 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     verified_connection_evidence(credential)
     if credential.aws_verified_version_id != scope["sources"][0]["record_revision"]:
         raise _error(412, "delegation_scope_changed", "The connection changed. Read delegation-scope again.")
+    await _authorize_repository_pins(backend, scope)
+    if body.continuum_verification is not None:
+        from src.auth import l5_continuum_scope as continuum
+
+        selected_verification = await continuum.resolve(
+            backend.db,
+            tenant_id=scope["tenant_id"],
+            product_id=product_id,
+            project_id=project_id,
+            owner_id=backend.actor.user_id,
+            ref=body.continuum_verification.model_dump(exclude_none=True),
+        )
+        if scope.get(continuum.CONSENT) != selected_verification:
+            raise _error(412, "delegation_scope_changed", "The retained verification selection changed.")
     if body.control_action in {"cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication", "devops_native_ui"}:
         current = await delegation_scope(
             backend,
@@ -381,6 +513,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
             body.control_action,
             body.resource_selection,
             body.native_ui_policy,
+            body.continuum_verification,
         )
         if current["scope"] != scope:
             raise _error(412, "delegation_scope_changed", "The selected control scope changed. Review its consent again.")
@@ -468,6 +601,47 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     return _view(grant)
 
 
+async def revoke_grant(backend, product_id, project_id, service_id, delegation_id, if_match, *, continuum_authorization=None):
+    # Revocation deliberately remains possible after source/connection expiry,
+    # configuration disablement, or archive. It only removes authority.
+    await _owner(backend, product_id, project_id, service_id, active=False)
+    grant = await backend.db.scalar(
+        _query(backend, product_id, project_id, service_id).where(
+            CredentialServiceDelegation.id == delegation_id,
+        )
+    )
+    if grant is None:
+        raise _error(404, "not_found", "Delegation not found.")
+    if if_match is None:
+        raise _error(428, "precondition_required", "Supply the delegation revision in If-Match.")
+    if if_match != f'"{grant.revision}"':
+        raise _error(412, "stale_revision", "Read delegations again before revoking the current revision.")
+    if grant.revoked_at is None:
+        changed = await backend.db.execute(
+            update(CredentialServiceDelegation)
+            .where(
+                CredentialServiceDelegation.id == grant.id,
+                CredentialServiceDelegation.revision == grant.revision,
+                CredentialServiceDelegation.revoked_at.is_(None),
+            )
+            .values(revoked_at=datetime.now(UTC), revision=grant.revision + 1)
+            .execution_options(synchronize_session=False)
+        )
+        if changed.rowcount != 1:
+            raise _error(412, "stale_revision", "Delegation changed. Read delegations again.")
+        backend.db.add(
+            AuditLog(
+                org_id=backend.actor.org_id,
+                actor_id=backend.actor.user_id,
+                event_type="l5_service_revoked",
+                details={"delegation_id": grant.id, **({"continuum_authorization": continuum_authorization} if continuum_authorization else {})},
+            )
+        )
+        await backend.db.commit()
+        await backend.db.refresh(grant)
+    return _view(grant)
+
+
 def create_owner_delegation_router(backend_dependency):
     router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}", tags=["l5-delegation"])
 
@@ -501,6 +675,7 @@ def create_owner_delegation_router(backend_dependency):
             body.control_action,
             body.resource_selection,
             body.native_ui_policy,
+            body.continuum_verification,
         )
         response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["scope"]["configuration_hash"]}"'})
         return result
@@ -549,41 +724,7 @@ def create_owner_delegation_router(backend_dependency):
         if_match: str | None = Header(default=None),
         backend=Depends(backend_dependency),
     ):
-        # Revocation deliberately remains possible after source/connection expiry,
-        # configuration disablement, or archive. It only removes authority.
-        await _owner(backend, product_id, project_id, service_id, active=False)
-        grant = await backend.db.scalar(
-            _query(backend, product_id, project_id, service_id).where(
-                CredentialServiceDelegation.id == delegation_id,
-            )
-        )
-        if grant is None:
-            raise _error(404, "not_found", "Delegation not found.")
-        if if_match is None:
-            raise _error(428, "precondition_required", "Supply the delegation revision in If-Match.")
-        if if_match != f'"{grant.revision}"':
-            raise _error(412, "stale_revision", "Read delegations again before revoking the current revision.")
-        if grant.revoked_at is None:
-            changed = await backend.db.execute(
-                update(CredentialServiceDelegation)
-                .where(
-                    CredentialServiceDelegation.id == grant.id,
-                    CredentialServiceDelegation.revision == grant.revision,
-                    CredentialServiceDelegation.revoked_at.is_(None),
-                )
-                .values(revoked_at=datetime.now(UTC), revision=grant.revision + 1)
-                .execution_options(synchronize_session=False)
-            )
-            if changed.rowcount != 1:
-                raise _error(412, "stale_revision", "Delegation changed. Read delegations again.")
-            backend.db.add(
-                AuditLog(
-                    org_id=backend.actor.org_id, actor_id=backend.actor.user_id, event_type="l5_service_revoked", details={"delegation_id": grant.id}
-                )
-            )
-            await backend.db.commit()
-            await backend.db.refresh(grant)
-        result = _view(grant)
+        result = await revoke_grant(backend, product_id, project_id, service_id, delegation_id, if_match)
         response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["revision"]}"'})
         return result
 

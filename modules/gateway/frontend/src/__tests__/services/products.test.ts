@@ -1,11 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
-import { addPortfolioMembership, closePortfolioMembership, createProduct, createScope, getOnboarding, getProduct, inspectProductPipelines, linkScope, listInitiatives, listProductContributions, listPortfolioMemberships, listPortfolios, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, guideOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { addPortfolioMembership, closePortfolioMembership, createProduct, createScope, getOnboarding, getProduct, inspectProductPipelines, linkScope, listInitiatives, listProductContributions, listPortfolioMemberships, listPortfolios, listProducts, listProductScopes, listProjectBindings, listProjects, saveReleaseAgentSetup, startOnboarding, guideOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 
 describe('Product API client', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it('saves release draft without discarding unrelated Project configuration or starting a Task', async () => {
+    const configuration = { basic: { repositories: [] } };
+    const setup = { target_environment_id: 'staging', pipeline_id: 'deploy', critical_checks: ['smoke'], schedule: null,
+      timezone: null, schedule_enabled: false, source_branch: null, allow_repair: false, max_repair_attempts: 2 };
+    await saveReleaseAgentSetup('product', 'project', 7, configuration, setup, 'release_setup_receipt');
+    expect(apiClient.request).toHaveBeenCalledExactlyOnceWith('/v1/products/product/projects/project/configuration', {
+      method: 'PATCH', headers: { 'If-Profile-Revision': '7', 'Idempotency-Key': 'release_setup_receipt' },
+      body: { configuration: { ...configuration, release_agent_setup: setup } },
+    });
+  });
 
   it('requests only a paged repository-scoped pipeline read', async () => {
     await inspectProductPipelines('product-1', 'project-1', { kind: 'github_installation', id: 'install-1' }, '35', '2');

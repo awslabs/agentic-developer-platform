@@ -29,6 +29,9 @@ class TemporaryAuthority:
             or len(set(keys)) != len(keys)
         ):
             raise BootstrapRefused("temporary authority grant keys are invalid")
+        from .progress import acquisition_items
+
+        acquisition_items(keys)
         if not self.journal.begin(plan):
             # Even an empty prior plan belongs to a different execution. Recovery
             # must revoke it; two processes must never acquire the same generation.

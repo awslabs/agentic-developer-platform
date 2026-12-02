@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "publication-status.schema.json",
+  "$defs": {
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Read-only diagnostics from the exact Task attempt's unknown publication journal. A provider refusal describes one call; it does not prove the whole publication had no effect or permit replay.",
+      "required": ["task_id", "invocation_id", "generation", "runtime_attempt_id", "status", "operation_status", "automatic_replay_permitted", "failure_diagnostic"],
+      "properties": {
+        "task_id": { "$ref": "common.schema.json#/$defs/task_id" },
+        "invocation_id": { "$ref": "common.schema.json#/$defs/invocation_id" },
+        "generation": { "$ref": "common.schema.json#/$defs/generation" },
+        "runtime_attempt_id": { "$ref": "common.schema.json#/$defs/runtime_attempt_id" },
+        "status": { "enum": ["available", "unavailable"] },
+        "operation_status": { "enum": ["unknown", null] },
+        "automatic_replay_permitted": { "const": false },
+        "failure_diagnostic": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/diagnostic" }] }
+      },
+      "allOf": [{
+        "if": { "properties": { "status": { "const": "unavailable" } }, "required": ["status"] },
+        "then": { "properties": { "operation_status": { "const": null }, "failure_diagnostic": { "const": null } } },
+        "else": { "properties": { "operation_status": { "const": "unknown" } } }
+      }]
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage", "category", "http_status"],
+      "properties": {
+        "stage": { "enum": ["publication", "repository_read", "ref_read", "commit_read", "tree_read", "comparison_read", "pull_request_read", "blob_create", "tree_create", "commit_create", "ref_create", "ref_update", "pull_request_create", "pull_request_update"] },
+        "category": { "enum": ["unclassified", "timeout", "transport_unavailable", "not_found", "conflict", "rate_limited", "provider_unavailable", "branch_rules_unavailable", "workflows_permission_required", "authentication_required", "refused", "unexpected_response"] },
+        "http_status": { "type": ["integer", "null"], "minimum": 100, "maximum": 599 }
+      }
+    }
+  }
+}

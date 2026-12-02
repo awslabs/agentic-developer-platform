@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Immutable report descriptor in a scoped Engineering Insights upload session",
+  "description": "The session and referencing source-evidence record bind tenant, Project, source, run, attempt and tested revision. This descriptor identifies the exact report bytes; it never authorizes a caller-selected storage location.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "artifact_id", "version_id", "sha256"],
+  "properties": {
+    "format": {"enum": ["junit", "cobertura", "coverage.py", "lcov", "sarif", "gate-decision", "incident-report"]},
+    "artifact_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "version_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

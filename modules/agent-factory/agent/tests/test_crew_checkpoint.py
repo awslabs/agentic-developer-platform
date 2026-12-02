@@ -150,6 +150,37 @@ class CrewCheckpointTest(unittest.TestCase):
             names = archive.getnames()
         self.assertFalse(any(name.startswith(("workspace/outside", ".codex/tmp")) for name in names), names)
 
+    def test_an_unmounted_home_is_refused_instead_of_backing_up_the_owner_shell_alone(self):
+        """A capture that found none of the owner's work must not become a backup (#9983).
+
+        On 2026-11-06T17:28 a quiesced pre-stop capture ran while /mnt/crew was not mounted.
+        The directory existed and was empty, so the walk produced nothing; the owner-shell
+        snapshot still contributed `.codex/owner-shell/config.toml`, the capture succeeded
+        with a 10,240-byte archive, and that became the owner's newest verified backup,
+        displacing a real 536 MB one taken 16 minutes earlier. Restore already refused such
+        a checkpoint (`CheckpointWithoutUserState`); nothing stopped one being created.
+        """
+        empty_home = self.root / "unmounted"
+        empty_home.mkdir()
+        owner_home = self.root / "owner"
+        codex = owner_home / ".codex"
+        codex.mkdir(parents=True)
+        # The managed config the image re-renders every boot; the snapshot keeps it only
+        # when it matches byte for byte, so this is what really reaches a checkpoint.
+        (codex / "config.toml").write_bytes(crew_checkpoint.OWNER_CODEX_CONFIG)
+        for directory in (owner_home, codex):
+            directory.chmod(0o700)
+
+        with self.assertRaises(crew_checkpoint.CheckpointWithoutUserState):
+            capture(empty_home, self.archive, self.manifest, owner_home=owner_home)
+
+        # One real file from the home is enough: a small-but-real capture stays allowed, so
+        # this floor cannot refuse a legitimately sparse home.
+        (empty_home / "lessons.jsonl").write_bytes(b'{"provenance":"explicit-v1"}\n')
+        manifest = capture(empty_home, self.archive, self.manifest, owner_home=owner_home)
+        self.assertIn("lessons.jsonl", manifest["files"])
+        self.assertIn(f"{crew_checkpoint.OWNER_CODEX_PREFIX}/config.toml", manifest["files"])
+
     def test_real_kiro_crew_home_layout_captures_owner_data_and_skips_machine_state(self):
         # The exact top-level listing of a provisioned Dev Box home (dev 2026-10-21, gen 25) plus
         # the .kiro children; every entry is either preserved, excluded by name, or skipped.
@@ -325,6 +356,37 @@ class CrewCheckpointTest(unittest.TestCase):
                        b"ANTHROPIC_API_KEY=synthetic-secret", b"OPENAI_API_KEY=synthetic-secret"):
             self.assertNotIn(secret, archive)
         self.assertEqual(manifest["excluded_reasons"][".claude/.credentials.json"], "secret")
+
+    def test_vendored_codex_release_binaries_are_skipped_and_owner_codex_state_is_kept(self):
+        # The owner's Crew home reached 509.8 MiB on 2026-11-06 and every capture after it was refused
+        # "Crew home exceeds the checkpoint size bound" for five days; ~420 MiB of it was Codex's own
+        # downloaded release payload under .codex/packages/<package>/releases/. Those bytes are
+        # re-downloadable and never enter an archive again; the rest of .codex is owner state.
+        release = self.home / ".codex" / "packages" / "app-server-daemon" / "releases" / "0.59.0"
+        (release / "bin").mkdir(parents=True)
+        (release / "codex-resources" / "voice" / "bin").mkdir(parents=True)
+        (release / "bin" / "codex").write_bytes(b"vendored-binary-fixture" * 64)
+        (release / "bin" / "codex-code-mode-host").write_bytes(b"vendored-binary-fixture" * 32)
+        (release / "codex-resources" / "voice" / "bin" / "codex-voice-host").write_bytes(b"vendored-binary-fixture" * 16)
+        (self.home / ".codex" / "packages" / "app-server-daemon" / "installed.json").write_text("package-pointer")
+        for kept in (".codex/config.toml", ".codex/settings.json", ".codex/history.jsonl"):
+            (self.home / kept).write_text("owner-state")
+        manifest, archive, manifest_bytes, receipt = self.captured()
+        vendored = ".codex/packages/app-server-daemon/releases"
+        self.assertIn(vendored, manifest["excluded"])
+        self.assertEqual(manifest["excluded_reasons"][vendored], "vendored")
+        self.assertFalse(any(name.startswith(f"{vendored}/") for name in manifest["files"]), sorted(manifest["files"]))
+        self.assertNotIn(b"vendored-binary-fixture", archive)
+        # Only the release payload goes: the package pointer and every other .codex file are still owner state.
+        for kept in (".codex/packages/app-server-daemon/installed.json", ".codex/config.toml",
+                     ".codex/settings.json", ".codex/history.jsonl"):
+            self.assertIn(kept, manifest["files"], kept)
+        # A checkpoint taken BEFORE this change carries the vendored members; it must still restore.
+        self.assertEqual(crew_checkpoint.safe_name(f"{vendored}/0.59.0/bin/codex")[-1], "codex")
+        new_home = self.root / "restored-after-exclusion"
+        restore(new_home, archive, manifest_bytes, **receipt)
+        self.assertFalse((new_home / vendored).exists())
+        self.assertEqual((new_home / ".codex" / "config.toml").read_text(), "owner-state")
 
     def test_final_capture_requires_writer_pause_and_background_sqlite_stays_valid(self):
         with self.assertRaisesRegex(InvalidCheckpoint, "writer quiescence"):
@@ -716,3 +778,26 @@ class GatewayParity(unittest.TestCase):
         self.assertTrue(rules["EXCLUDED_NAMES"] <= crew_checkpoint.EXCLUDED_NAMES)
         self.assertTrue(set(rules["EXCLUDED_SUFFIXES"]) <= set(crew_checkpoint.EXCLUDED_SUFFIXES))
         self.assertEqual(crew_checkpoint.KIRO_TREES, frozenset({("sessions", "cli")}))
+
+    def test_owner_shell_prefixes_match_the_gateway_so_both_sides_refuse_the_same_shape(self):
+        # The gateway records `user_state_files` from these prefixes (checkpoint_objects.archive_shape)
+        # and the restoring host refuses the same shape by name; a drift would make them disagree.
+        index = GATEWAY_RULES.parent / "conversation_index.py"
+        tree = ast.parse(index.read_text())
+        gateway = next(
+            _literal(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "OWNER_SHELL_PREFIXES"
+        )
+        self.assertEqual(sorted(crew_checkpoint.OWNER_SHELL_PREFIXES), sorted(gateway))
+
+    def test_only_an_owner_shell_only_inventory_is_refused_as_a_restore_source(self):
+        owner_shell_only = crew_checkpoint.owner_shell_only
+        # The owner's real 2026-11-10 restore pin: one file, re-rendered by the image every boot.
+        self.assertTrue(owner_shell_only({".codex/owner-shell/config.toml": {}}))
+        self.assertTrue(owner_shell_only({".claude/owner-shell/projects/a/b.jsonl": {}}))
+        # Small but real user state stays restorable, and an empty inventory is a different refusal.
+        self.assertFalse(owner_shell_only({"memory.db": {}}))
+        self.assertFalse(owner_shell_only({".codex/owner-shell/config.toml": {}, "memory.db": {}}))
+        self.assertFalse(owner_shell_only({".codex/config.toml": {}}))
+        self.assertFalse(owner_shell_only({}))

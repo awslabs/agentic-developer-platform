@@ -18,6 +18,7 @@ from .deployment_release_provider import ReleaseProvider
 from .dispatch_pass import attempt_run_id
 from .execution_state import ExecutionIdentity, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
 from .execution_store import advance_execution
+from .external_completion_release import pending_native_release
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .operations_release_resolution import operational_execution_pins
 from .operations_repair import repair_revisions
@@ -107,11 +108,41 @@ async def snapshot(session, *, flow_id, actor, request, lock=False):
         (report.org_id, report.flow_id, report.node_id, report.attempt) == (node.org_id, node.flow_id, node.id, node.attempts)
         and report.persona == contract.node.executor.persona
         and execution.flow_id == node.flow_id
-        and terminal.get("outcome") in {"complete", "failed"}
-        and terminal.get("run_id") == run_id
-        and terminal.get("attempt") == node.attempts,
+        and execution.cycle == node.attempts,
         "worker_exit_unverified",
     )
+    exit_evidence = None
+    if terminal:
+        require(
+            terminal.get("outcome") in {"complete", "failed"} and terminal.get("run_id") == run_id and terminal.get("attempt") == node.attempts,
+            "worker_exit_unverified",
+        )
+    else:
+        from .lost_operations_worker import settled_lost_worker
+
+        failure = await session.scalar(
+            select(OrchestrationDecision)
+            .where(OrchestrationDecision.org_id == node.org_id, OrchestrationDecision.node_id == node.id, OrchestrationDecision.to_state == "failed")
+            .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+            .limit(1)
+        )
+        try:
+            observed = json.loads(failure.reason) if failure is not None else {}
+        except (TypeError, ValueError):
+            observed = {}
+        require(
+            node.state == "failed"
+            and failure is not None
+            and failure.kind == "result_observed"
+            and failure.actor_kind == "service"
+            and failure.actor_id == "system:orchestration-results"
+            and observed.get("attempt") == node.attempts
+            and observed.get("run_id") == run_id
+            and observed.get("failed_execution_id") == execution.id
+            and await settled_lost_worker(session, node=node, execution=execution, report=report, attempt=node.attempts),
+            "worker_exit_unverified",
+        )
+        exit_evidence = {"decision_id": failure.id, "digest": digest(observed), "kind": "settled_lost_worker"}
     claim_query = select(OrchestrationWorkClaim).where(OrchestrationWorkClaim.id == execution.claim_id).execution_options(populate_existing=True)
     claim = await session.scalar(claim_query.with_for_update() if lock else claim_query)
     require(
@@ -135,7 +166,10 @@ async def snapshot(session, *, flow_id, actor, request, lock=False):
             .limit(501)
         )
     )
-    require(len(actions) <= 500 and all(a.status in {"succeeded", "failed"} for a in actions), "external_effects_unresolved")
+    require(len(actions) <= 500, "external_effects_unresolved")
+    native_release = await pending_native_release(
+        session, flow=flow, node=node, execution=execution, report=report, contract=contract, request=request, actions=actions, lock=lock
+    )
     pins = await operational_execution_pins(session, node=node, execution=execution, contract=contract, run_id=run_id)
     pins = (
         await repair_revisions(
@@ -163,10 +197,14 @@ async def snapshot(session, *, flow_id, actor, request, lock=False):
         "definition_revision": pins["definition_revision"],
         "actions": [(a.id, a.status, digest(a.detail or {})) for a in actions],
     }
+    if exit_evidence is not None:
+        state["worker_exit_evidence"] = exit_evidence
+    if native_release is not None:
+        state["native_release"] = native_release
     return flow, node, plan, contract, execution, report, state
 
 
-async def verify_provider(report, contract, request, provider, *, definition_revision):
+async def verify_provider(report, contract, request, provider, *, definition_revision, native_release=False):
     release = contract.node.operational_release_binding
     binding = SimpleNamespace(
         org_id=report.org_id, repo=report.repo, installation_id=report.installation_id, provider_repository_id=report.provider_repository_id
@@ -198,6 +236,20 @@ async def verify_provider(report, contract, request, provider, *, definition_rev
     jobs = await provider.pages(
         binding, f"/repos/{binding.repo}/actions/runs/{request.workflow_run_id}/attempts/{request.workflow_run_attempt}/jobs", "jobs"
     )
+    if native_release:
+        require(
+            run.get("conclusion") == "success"
+            and run.get("event") == "workflow_dispatch"
+            and bool(jobs)
+            and all(
+                j.get("status") == "completed"
+                and j.get("run_id") == request.workflow_run_id
+                and j.get("run_attempt") == request.workflow_run_attempt
+                and j.get("head_sha") == request.workflow_revision
+                for j in jobs
+            ),
+            "native_workflow_not_successful",
+        )
     required = set(request.required_job_ids) | {c.job_id for c in request.criteria}
     selected = [j for j in jobs if j.get("id") in required]
     require(
@@ -252,7 +304,14 @@ async def complete_external(session, *, flow_id, actor, request, accept=False, p
     values = await snapshot(session, flow_id=flow_id, actor=actor, request=request)
     flow, node, plan, contract, execution, report, state = values
     require(node.state != "passed", "completion_already_recorded")
-    proof = await verify_provider(report, contract, request, provider or ReleaseProvider(), definition_revision=state["definition_revision"])
+    proof = await verify_provider(
+        report,
+        contract,
+        request,
+        provider or ReleaseProvider(),
+        definition_revision=state["definition_revision"],
+        native_release=bool(state.get("native_release")),
+    )
     token = digest({"state": state, "request": request_body, "actor": actor.actor_id, "proof": proof})
     if not accept:
         return {
@@ -290,11 +349,19 @@ async def complete_external(session, *, flow_id, actor, request, accept=False, p
         "execution_id": execution.id,
         "plan_version": plan.version,
         "plan_hash": plan.plan_hash,
-        "worker_outcome": report.terminal_receipt["outcome"],
+        "worker_outcome": (report.terminal_receipt or {}).get("outcome"),
         "authority": "owner_acceptance_of_external_evidence",
         "summary": request.summary,
     }
     decision_id = str(uuid5(NAMESPACE_URL, f"{CONTRACT}:{node.org_id}:{node.id}:{node.attempts}:{token}"))
+    if "worker_exit_evidence" in state:
+        content["worker_exit_evidence"] = state["worker_exit_evidence"]
+    if "native_release" in state:
+        from .operations_result_settlement import settle_native_release
+
+        verified = {**state["native_release"], "runtime_evidence_id": f"external-completion:{decision_id}"}
+        await settle_native_release(session, execution=execution, run_id=report.run_id, verified=verified)
+        content["native_release_action_id"] = verified["action_id"]
     session.add(
         OrchestrationDecision(
             id=decision_id,

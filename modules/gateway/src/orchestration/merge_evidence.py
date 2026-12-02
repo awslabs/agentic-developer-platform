@@ -24,6 +24,7 @@ import httpx
 from .execution_policy import Action, AuthorizationContext, ResourceRef, authorize_action
 from .execution_state import TERMINAL_EXECUTION_STATUSES, ExecutionIdentity, OutcomeKind
 from .pr_bindings import BindingError, MergeEvidence, active_binding_for_node, binding_scope_matches, completion_candidate
+from .repository_connection import artifact_scope, resolution_options
 from .review_evidence import ReviewEvidence
 
 
@@ -46,9 +47,31 @@ async def _app_review_opinion_with_login(
     means no App verdict; False means its latest verdict cannot approve this head.
     Read all pages within a fixed bound so an unseen withdrawal cannot pass.
     """
+    comment = await latest_app_review_comment(client, token=token, repo=repo, pr_number=pr_number, app_id=app_id)
+    if comment is None:
+        return None, None, None, None
+    body = (comment.get("body") or "").replace("\r\n", "\n")
+    match = re.match(
+        r"\A## agent-codex-reviewer — (APPROVE|FIXES PUSHED AND APPROVED)\n\n"
+        r"\*\*Reviewed head:\*\* `([0-9a-f]{40})`\n\*\*Blockers:\*\* 0\n\*\*Engine:\*\* [^\n]+\n",
+        body,
+    )
+    approved = bool(match and match[2] == head)
+    state = (
+        "approved"
+        if approved
+        else "stale"
+        if match
+        else "changes_requested"
+        if body.startswith("## agent-codex-reviewer — REQUEST CHANGES\n")
+        else "unverified"
+    )
+    return approved, state, comment.get("updated_at") or comment["created_at"], (comment.get("user") or {}).get("login")
+
+
+async def latest_app_review_comment(client, *, token, repo, pr_number, app_id):
+    """Shared native inventory for legacy evidence and protected durable publication."""
     latest = None
-    latest_state = None
-    latest_login = None
     latest_key = ("", 0)
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     for page in range(1, 11):
@@ -58,6 +81,8 @@ async def _app_review_opinion_with_login(
             params={"per_page": 100, "page": page},
         )
         response.raise_for_status()
+        if len(response.content) > 4 * 1024 * 1024:
+            raise RuntimeError("GitHub reviewer comment evidence exceeded its bound")
         comments = response.json()
         if not isinstance(comments, list):
             raise RuntimeError("GitHub returned incomplete reviewer comment evidence")
@@ -76,24 +101,9 @@ async def _app_review_opinion_with_login(
             if key <= latest_key:
                 continue
             latest_key = key
-            latest_login = (comment.get("user") or {}).get("login")
-            match = re.match(
-                r"\A## agent-codex-reviewer — (APPROVE|FIXES PUSHED AND APPROVED)\n\n"
-                r"\*\*Reviewed head:\*\* `([0-9a-f]{40})`\n\*\*Blockers:\*\* 0\n\*\*Engine:\*\* [^\n]+\n",
-                body,
-            )
-            latest = bool(match and match[2] == head)
-            latest_state = (
-                "approved"
-                if latest
-                else "stale"
-                if match
-                else "changes_requested"
-                if body.startswith("## agent-codex-reviewer — REQUEST CHANGES\n")
-                else "unverified"
-            )
+            latest = comment
         if "next" not in response.links:
-            return latest, latest_state, latest_key[0] or None, latest_login
+            return latest
     raise RuntimeError("GitHub reviewer comment pagination exceeded the evidence bound")
 
 
@@ -157,6 +167,7 @@ class GitHubEvidenceSource:
         pr_number: int,
         read_token: str | None = None,
         client: httpx.AsyncClient | None = None,
+        binding=None,
     ) -> MergeEvidence | None:
         """Provider truth about one specific pull request (#5301).
 
@@ -181,6 +192,13 @@ class GitHubEvidenceSource:
           the App may also be the PR author. Withdrawn approvals and unmet GitHub
           review requirements still hold completion.
         """
+        if binding is not None and artifact_scope(binding)[0] == "gitlab":
+            from .gitlab_merge import observe_gitlab
+
+            if (binding.org_id, binding.repo, binding.pr_number, binding.installation_id) != (org_id, repo, pr_number, installation_id):
+                raise ValueError("GitLab evidence scope mismatch")
+            _, evidence = await observe_gitlab(binding, client=client)
+            return evidence
         from src.admin.connections.github_client import GitHubAppClient
         from src.knowledge.github_app_service import resolve_tenant_app_credentials
 
@@ -379,6 +397,7 @@ class EligibilityReason(StrEnum):
     PROVIDER_BLOCKED = "provider_blocked"
     REVIEW_REQUIRED = "review_required"
     CHANGES_REQUESTED = "changes_requested"
+    CI_REQUIREMENTS_UNRESOLVED = "ci_requirements_unresolved"
     REQUIRED_CHECK_MISSING = "required_check_missing"
     REQUIRED_CHECK_PENDING = "required_check_pending"
     REQUIRED_CHECK_FAILED = "required_check_failed"
@@ -492,7 +511,9 @@ class MergeEligibility:
                 head_sha=self.observation.head_sha,
                 base_sha=self.observation.base_sha,
                 queue_required=self.observation.requirements.queue_required,
-                required_checks=len(self.observation.requirements.checks),
+                required_checks=len(self.observation.requirements.checks)
+                if self.observation.requirements.checks_declared
+                else len(self.observation.checks),
                 required_approvals=self.observation.requirements.required_approvals,
             )
         return value
@@ -748,6 +769,27 @@ def evaluate_required_checks(observation: PullRequestObservation):
     return tuple(dict.fromkeys(blocked + waiting)), tuple(selected)
 
 
+def evaluate_review_requirements(observation: PullRequestObservation) -> tuple[EligibilityReason, ...]:
+    """Native approvals are separate from an independent ADP engine verdict."""
+    blocked: list[EligibilityReason] = []
+    req = observation.requirements
+    if not req.complete:
+        blocked.append(EligibilityReason.RULES_UNAVAILABLE)
+    latest: dict[int, ReviewOpinion] = {}
+    for opinion in sorted(observation.reviews, key=lambda r: (r.submitted_at, r.provider_id)):
+        if opinion.state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            latest[opinion.actor_id] = opinion
+    independent = [r for actor, r in latest.items() if actor != observation.author_id]
+    if any(r.state == "CHANGES_REQUESTED" for r in independent) or observation.review_decision == "CHANGES_REQUESTED":
+        blocked.append(EligibilityReason.CHANGES_REQUESTED)
+    approvals = sum(r.state == "APPROVED" and r.head_sha == observation.head_sha for r in independent)
+    if approvals < req.required_approvals or observation.review_decision == "REVIEW_REQUIRED":
+        blocked.append(EligibilityReason.REVIEW_REQUIRED)
+    if (req.code_owner_review or req.last_push_review) and observation.review_decision != "APPROVED":
+        blocked.append(EligibilityReason.REVIEW_REQUIRED)
+    return tuple(dict.fromkeys(blocked))
+
+
 def evaluate_observation(observation: PullRequestObservation) -> MergeEligibility:
     """Repository eligibility only; the public adapter also checks R1 and current A1."""
     blocked: list[EligibilityReason] = []
@@ -765,21 +807,9 @@ def evaluate_observation(observation: PullRequestObservation) -> MergeEligibilit
         waiting.append(EligibilityReason.MERGEABILITY_UNKNOWN)
     if req.strict_checks and observation.mergeable_state == "behind":
         blocked.append(EligibilityReason.BASE_OUTDATED)
-    latest: dict[int, ReviewOpinion] = {}
-    for opinion in sorted(observation.reviews, key=lambda r: (r.submitted_at, r.provider_id)):
-        if opinion.state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
-            latest[opinion.actor_id] = opinion
-    independent = [r for actor, r in latest.items() if actor != observation.author_id]
-    if any(r.state == "CHANGES_REQUESTED" for r in independent) or observation.review_decision == "CHANGES_REQUESTED":
-        blocked.append(EligibilityReason.CHANGES_REQUESTED)
-    approvals = sum(r.state == "APPROVED" and r.head_sha == observation.head_sha for r in independent)
-    if approvals < req.required_approvals or observation.review_decision == "REVIEW_REQUIRED":
-        blocked.append(EligibilityReason.REVIEW_REQUIRED)
-    if (req.code_owner_review or req.last_push_review) and observation.review_decision != "APPROVED":
-        blocked.append(EligibilityReason.REVIEW_REQUIRED)
-    # An empty, complete provider response is valid for paths with no applicable
-    # CI and no required checks. Only a named requirement can be missing; inventing
-    # one here strands reviewed documentation/tooling changes indefinitely.
+    blocked.extend(evaluate_review_requirements(observation))
+    # The provider adapter resolves expected CI before returning an observation.
+    # An empty resolved set is valid; missing expected workflows are pending.
     if not req.allowed_merge_methods:
         blocked.append(EligibilityReason.UNSUPPORTED_RULE)
     check_reasons, _ = evaluate_required_checks(observation)
@@ -961,6 +991,11 @@ class GitHubMergeObserver:
         statuses = await self.pages(f"{root}/commits/{head}/statuses", kind="statuses")
         reviews = await self.pages(f"{path}/reviews", kind="reviews")
         checks = self._checks(check_runs, statuses, head)
+        if not requirements.checks:
+            from .github_ci import workflow_checks
+
+            requirements = replace(requirements, checks_declared=False)
+            checks += await workflow_checks(self, binding, pr, head, base, base_ref)
         opinions = self._reviews(reviews)
         owner, name = repo.split("/", 1)
         query = """query($owner:String!,$name:String!,$pr:Int!) {
@@ -1224,6 +1259,7 @@ async def observe_merge_eligibility(
             or result.authority.claim_id != identity.claim_id
             or result.authority.claim_generation != identity.claim_generation
             or result.authority.accepted_plan_version != identity.accepted_plan_version
+            or artifact_scope(result.repository) != artifact_scope(binding)
             or result.repository.provider_repository_id != binding.provider_repository_id
             or result.repository.repo.casefold() != binding.repo.casefold()
             or result.subject.provider_pr_node_id != binding.provider_pr_node_id
@@ -1250,6 +1286,7 @@ async def observe_merge_eligibility(
                 correction = await validate_correction(session, node)
             except (CycleBlockedError, KeyError, TypeError, ValueError):
                 _refuse(EligibilityReason.SCOPE_CHANGED)
+            repository_options = {}
             source = correction.detail.get("source_authorization") if correction is not None else None
             if source is not None:
                 if (binding.repo, binding.provider_repository_id, binding.installation_id) != (
@@ -1270,6 +1307,11 @@ async def observe_merge_eligibility(
                     or contract.node.repository_connection.model_dump(mode="json") != node.repository_connection
                 ):
                     _refuse(EligibilityReason.SCOPE_CHANGED)
+                repository_options = resolution_options(
+                    contract.node.repository_connection,
+                    product_id=getattr(contract, "product_id", None),
+                    project_id=getattr(contract, "project_id", None),
+                )
                 repository_name = contract.node.repository_identity
                 permitted_names = tuple(contract.repository_ids) if contract.repository_ids else None
             try:
@@ -1282,6 +1324,7 @@ async def observe_merge_eligibility(
                     issue=int(str(node.issue_ref).lstrip("#")),
                     operation="merge",
                     permitted_names=permitted_names,
+                    **repository_options,
                 )
             except RepositoryBindingError:
                 _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
@@ -1296,22 +1339,36 @@ async def observe_merge_eligibility(
             installation = await resolve_installation_id(session, org_id=identity.org_id)
             if not installation or binding.installation_id != installation:
                 _refuse(EligibilityReason.SCOPE_CHANGED)
-        try:
-            app_id, key = await resolve_tenant_app_credentials(identity.org_id)
-            token, expires_at = await mint_installation_token_with_expiry(
-                app_id, key, installation, repositories=[binding.repo.split("/", 1)[1]], permissions=dict(READ_PERMISSIONS)
-            )
-        except Exception:
-            _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
-        expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
-        if expires.tzinfo is None or expires <= clock():
-            _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
         snapshot = (binding.id, binding.revision, binding.head_sha, binding.repo, binding.provider_repository_id, binding.provider_pr_node_id)
-        if client is None:
-            async with httpx.AsyncClient(timeout=15, follow_redirects=False) as own_client:
-                observation = await asyncio.wait_for(GitHubMergeObserver(own_client, token, clock).observe(binding), timeout=30)
+        if artifact_scope(binding)[0] == "gitlab":
+            from .gitlab_merge import observe_gitlab
+
+            observation, _ = await asyncio.wait_for(observe_gitlab(binding, client=client, clock=clock), timeout=30)
         else:
-            observation = await asyncio.wait_for(GitHubMergeObserver(client, token, clock).observe(binding), timeout=30)
+            try:
+                app_id, key = await resolve_tenant_app_credentials(identity.org_id)
+                try:
+                    token, expires_at = await mint_installation_token_with_expiry(
+                        app_id, key, installation, repositories=[binding.repo.split("/", 1)[1]], permissions={**READ_PERMISSIONS, "actions": "read"}
+                    )
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
+                        raise
+                    # Native named checks can still be observed without Actions.
+                    # Workflow resolution will fail closed if it needs that scope.
+                    token, expires_at = await mint_installation_token_with_expiry(
+                        app_id, key, installation, repositories=[binding.repo.split("/", 1)[1]], permissions=dict(READ_PERMISSIONS)
+                    )
+            except Exception:
+                _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
+            expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            if expires.tzinfo is None or expires <= clock():
+                _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
+            if client is None:
+                async with httpx.AsyncClient(timeout=15, follow_redirects=False) as own_client:
+                    observation = await asyncio.wait_for(GitHubMergeObserver(own_client, token, clock).observe(binding), timeout=30)
+            else:
+                observation = await asyncio.wait_for(GitHubMergeObserver(client, token, clock).observe(binding), timeout=30)
         if observation.head_sha != review.reviewed_head_sha:
             _refuse(EligibilityReason.HEAD_CHANGED)
         execution, node, flow, current, inputs = await protected_state()

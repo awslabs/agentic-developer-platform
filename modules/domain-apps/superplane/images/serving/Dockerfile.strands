@@ -1,0 +1,15 @@
+# Qualified CUDA/PyTorch base supplied by digest; model belongs to the request.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+# This upstream revision implements Gemma 4 v2 decision checkpoints.
+# This dedicated runtime extends the PyTorch base's system Python installation.
+RUN python3 -m pip install --break-system-packages --no-cache-dir \
+    'strands-decider @ https://github.com/strands-labs/strands-decider/archive/6d85079caf1f1906ebb0f1370b56ef28ba7aa93e.tar.gz' \
+    httpx 'click>=8,<8.4' \
+    && python3 -m pip check
+COPY adp_auth.py strands.py probe.py /opt/adp-serving/
+RUN chmod 0555 /opt/adp-serving /opt/adp-serving/*.py
+ENV HOME=/tmp USER=superplane LOGNAME=superplane XDG_CACHE_HOME=/tmp/cache HF_HOME=/tmp/huggingface
+USER 65532:65532
+ENTRYPOINT ["python3", "/opt/adp-serving/strands.py"]

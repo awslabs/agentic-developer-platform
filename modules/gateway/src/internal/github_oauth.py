@@ -14,6 +14,7 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from src.admin.connections.github_app_provider import get_github_app_provider
 from src.shared.config import get_settings
 from src.shared.identity.oauth_providers import GITHUB_REPOSITORY_SCOPES
 from src.shared.models.base import new_uuid
@@ -29,7 +30,7 @@ MAX_INSTALLATIONS_RESPONSE = 1048576
 GITHUB_SCOPE_SNAPSHOTS = ({"oauth_scopes": ["read:user"]}, {"oauth_scopes": list(GITHUB_REPOSITORY_SCOPES)})
 
 
-def grants_repository_access(credential, binding) -> bool:
+async def grants_repository_access(credential, binding) -> bool:
     """True when the owner asked for repository access AND GitHub granted it (#8555).
 
     Both sides are required: the consent snapshot says what the owner approved; the
@@ -37,7 +38,7 @@ def grants_repository_access(credential, binding) -> bool:
     grant (the owner unticked `repo` on GitHub's screen) must not read as access.
     """
     if is_github_app_grant(credential.scopes):
-        return credential.scopes["github_app_grant"]["repository_access"] is True and valid_app_resources(binding)
+        return credential.scopes["github_app_grant"]["repository_access"] is True and await valid_app_resources(binding)
     requested = credential.scopes.get("oauth_scopes") if isinstance(credential.scopes, dict) else None
     observed = binding.observed_scopes if isinstance(binding.observed_scopes, list) else []
     return requested == list(GITHUB_REPOSITORY_SCOPES) and {"repo", "workflow"} <= set(observed)
@@ -50,13 +51,22 @@ def is_github_app_grant(scopes):
     )
 
 
-def valid_app_resources(binding):
+async def current_github_app_id():
+    """Use the registered App, including UI registration after pod startup."""
+    try:
+        app_id, _ = await asyncio.to_thread(get_github_app_provider().get_credentials)
+    except Exception:
+        return None
+    return app_id if isinstance(app_id, str) and re.fullmatch(r"[1-9][0-9]{0,18}", app_id) else None
+
+
+async def valid_app_resources(binding):
     resources = binding.observed_resources
     if not isinstance(resources, list) or len(resources) != 1 or not isinstance(resources[0], dict):
         return False
     resource = resources[0]
     installations = resource.get("installation_ids")
-    app_id = get_settings().github_app_id
+    app_id = await current_github_app_id()
     return (
         set(resource) == {"kind", "schema_version", "app_id", "installation_ids", "account_id"}
         and resource["kind"] == "github_app_user"
@@ -75,31 +85,36 @@ def valid_app_resources(binding):
     )
 
 
-async def github_app_client():
-    settings = get_settings()
-    app_id = getattr(settings, "github_app_id", "")
-    if not isinstance(app_id, str) or re.fullmatch(r"[1-9][0-9]{0,18}", app_id) is None:
-        return None
+def _github_oauth_record():
     from src.shared.identity.oauth_setup import get_oauth_setup
 
-    def fetch():
-        setup = get_oauth_setup()
-        secret = setup.secret_store.get_secret_value(SecretId=setup.secret_name("github"))
-        return json.loads(secret["SecretString"])
+    setup = get_oauth_setup()
+    secret = setup.secret_store.get_secret_value(SecretId=setup.secret_name("github"))
+    return json.loads(secret["SecretString"])
 
+
+async def github_app_client():
     try:
-        data = await asyncio.to_thread(fetch)
+        data = await asyncio.to_thread(_github_oauth_record)
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(503, detail={"error": "github_app_setup_unavailable"}) from None
     except Exception:
         return None
+    # OAuth-only deployments have no App grant metadata. A configured App must
+    # never silently fall back to OAuth scope checks if its identity is stale.
+    if isinstance(data, dict) and "app_id" not in data:
+        return None
+    app_id = await current_github_app_id()
     if (
         not isinstance(data, dict)
+        or app_id is None
         or data.get("app_id") != app_id
         or not isinstance(data.get("client_id"), str)
         or re.fullmatch(r"[A-Za-z0-9_]{1,128}", data["client_id"]) is None
         or not isinstance(data.get("client_secret"), str)
         or not data["client_secret"]
     ):
-        return None
+        raise HTTPException(503, detail={"error": "github_app_setup_unavailable"})
     return {"client_id": data["client_id"], "client_secret": data["client_secret"], "app_id": app_id}
 
 
@@ -371,7 +386,7 @@ async def selected_github_connection(db, *, user_id, tenant_id, expected=None):
         or not app_grant
         and credential.scopes not in GITHUB_SCOPE_SNAPSHOTS
         or app_grant
-        and not valid_app_resources(binding)
+        and not await valid_app_resources(binding)
         or not app_grant
         and binding.observed_resources is not None
         or not workload.endswith("-oauth-user")

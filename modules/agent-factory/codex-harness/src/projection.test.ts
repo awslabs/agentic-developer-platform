@@ -39,8 +39,8 @@ for (const persona of ['developer', 'reviewer', 'operations', 'operations-story'
 test('catalogue compiler binds every shipped candidate to the actual maintained files', () => {
   const folder = fileURLToPath(new URL('../personas/', import.meta.url));
   const definitions = readdirSync(folder).filter(f => f.endsWith('.json')).sort().map(f => join(folder, f));
-  const compiled = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/catalogue.mjs', import.meta.url)), ...definitions], { maxBuffer: 2 * 1024 * 1024 }).toString());
-  assert.equal(compiled.snapshots.length, 9);
+  const compiled = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/catalogue.mjs', import.meta.url)), '--skills', fileURLToPath(new URL('../../task-agents/investigator/skills', import.meta.url)), ...definitions], { maxBuffer: 2 * 1024 * 1024 }).toString());
+  assert.equal(compiled.snapshots.length, 10);
   for (const snapshot of compiled.snapshots) {
     const verified = verifySnapshot(snapshot);
     const definition = JSON.parse(verified.definition);

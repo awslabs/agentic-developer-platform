@@ -87,7 +87,7 @@ locals {
   gateway_observer_prefix       = "deployment-evidence/v1/"
   gateway_observer_distribution = "arn:aws:cloudfront::${local.gateway_backend_account}:distribution/${local.frontend_cloudfront_id}"
   gateway_observer_actions      = ["execute-api:Invoke", "s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "cloudfront:GetDistribution"]
-  gateway_observer_resources    = [local.gateway_observer_api, local.gateway_observer_bucket, "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*", local.gateway_observer_distribution]
+  gateway_observer_resources    = [local.gateway_observer_api, local.gateway_observer_bucket, "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*", "${local.gateway_observer_bucket}/product-context/release/*", "${local.gateway_observer_bucket}/product-context/parser/*", local.gateway_observer_distribution]
   gateway_backend_ssm_read = [
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-context/ingestion-queue-url",
@@ -111,7 +111,7 @@ locals {
     "internal-plane-alb-arn", "internal-plane-alb-dns", "internal-plane-alb-security-group-ids",
   ] : "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/${name}"]
   gateway_backend_cfn_objects = [for name in [
-    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1",
+    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1", "aws_role_superplane_v1",
   ] : "arn:aws:s3:::${local.frontend_bucket}/cfn-templates/${name}.yaml"]
   gateway_backend_queues = [for suffix in [
     "pricing-delivery-failure", "pricing-execution-failure", "pricing-alarm-inbox",
@@ -119,7 +119,7 @@ locals {
   gateway_backend_pricing_rule  = "arn:aws:events:${var.aws_region}:${local.gateway_backend_account}:rule/bedrockgw-${var.environment}-pricing-refresh-schedule"
   gateway_backend_pricing_topic = "arn:aws:sns:${var.aws_region}:${local.gateway_backend_account}:bedrockgw-${var.environment}-pricing-alarms"
   gateway_backend_actions = [
-    "sts:GetCallerIdentity", "eks:DescribeCluster", "iam:GetRole",
+    "sts:GetCallerIdentity", "eks:DescribeCluster", "ec2:DescribeVpcs", "iam:GetRole",
     "ssm:GetParameter", "ssm:PutParameter", "secretsmanager:GetSecretValue",
     "s3:PutObject", "codebuild:StartBuild", "codebuild:BatchGetBuilds",
     "ecr:DescribeImages", "lambda:GetFunction", "lambda:GetFunctionConfiguration",
@@ -143,10 +143,15 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     # DenyOtherAPIs provides the finite non-KMS action ceiling. Avoid repeating
     # its action list here so the managed boundary stays below IAM's 6144 bytes.
     # KMS is excluded here and still needs the conditioned grants below.
-    { Sid = "AllowDeclaredAPIs", Effect = "Allow", NotAction = "kms:*", Resource = "*" },
+    # Omit optional statement labels to leave room for retained L5 scope
+    # and Product Context receipts without changing any authorization semantics.
+    # Parser qualification reads also require space in this boundary. Optional
+    # labels on evidence-list, Lambda-key and build restrictions are omitted;
+    # every action, resource and condition in those statements is retained.
+    { Effect = "Allow", NotAction = "kms:*", Resource = "*" },
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, local.gateway_capacity_actions, local.gateway_observer_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
     { Sid = "DenyOtherObservations", Effect = "Deny", Action = local.gateway_observer_actions, NotResource = concat(local.gateway_observer_resources, local.gateway_l5_release_objects) },
-    { Sid       = "DenyOtherEvidencePrefixes", Effect = "Deny", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
+    { Effect    = "Deny", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
       Condition = { StringNotLike = { "s3:prefix" = "${local.gateway_observer_prefix}*" } },
     },
     # Explicit denies keep attached/resource policies from admitting other keys.
@@ -159,17 +164,19 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     },
     # The AWS-managed Secrets Manager key is shared across the account. Limit
     # decrypt to this key, this service, and the three stable gateway secrets.
-    { Sid = "AllowGatewaySecretDecrypt", Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
-    { Sid = "AllowGatewayParameterDecrypt", Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_parameter_key, Condition = local.gateway_backend_parameter_condition },
-    { Sid = "AllowLambdaKeyDescription", Effect = "Allow", Action = "kms:DescribeKey", Resource = local.gateway_backend_lambda_key },
-    { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = local.gateway_backend_secret_arns },
-    { Sid = "DenyOtherExecutables", Effect = "Deny", Action = ["lambda:UpdateFunctionCode", "lambda:InvokeFunction"], NotResource = local.gateway_backend_lambdas },
+    { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
+    { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_parameter_key, Condition = local.gateway_backend_parameter_condition },
+    { Effect = "Allow", Action = "kms:DescribeKey", Resource = local.gateway_backend_lambda_key },
+    # Omit optional labels on these unchanged denials to leave room for the
+    # exact Superplane template object under IAM's 6,144-byte boundary limit.
+    { Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = local.gateway_backend_secret_arns },
+    { Effect = "Deny", Action = ["lambda:UpdateFunctionCode", "lambda:InvokeFunction"], NotResource = local.gateway_backend_lambdas },
     # Both APIs evaluate against the same project, even when polling a build ID.
     # One equivalent statement leaves room for the opt-in L5 object scope.
-    { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetBuilds"], NotResource = local.gateway_backend_project },
-    { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
-    { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.gateway_backend_ssm_write },
-    { Sid = "DenyOtherSchedules", Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
+    { Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetBuilds"], NotResource = local.gateway_backend_project },
+    { Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
+    { Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.gateway_backend_ssm_write },
+    { Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
     { Sid = "DenyOtherUploads", Effect = "Deny", Action = "s3:PutObject", NotResource = concat(
       ["arn:aws:s3:::adp-terraform-state-${local.gateway_backend_account}/codebuild/src/${var.name_prefix}-gateway-build/*"],
       ["arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.gateway_backend_account}/deployment-evidence/v1/*"],
@@ -214,6 +221,7 @@ resource "aws_iam_role_policy" "gateway_backend" {
     local.gateway_capacity_grant,
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = local.gateway_observer_api },
     { Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "${local.gateway_observer_bucket}/${local.gateway_observer_prefix}*" },
+    { Effect = "Allow", Action = "s3:GetObject", Resource = ["${local.gateway_observer_bucket}/product-context/release/*", "${local.gateway_observer_bucket}/product-context/parser/*"] },
     { Effect    = "Allow", Action = "s3:ListBucket", Resource = local.gateway_observer_bucket,
       Condition = { StringLike = { "s3:prefix" = "${local.gateway_observer_prefix}*" } },
     },
@@ -222,6 +230,10 @@ resource "aws_iam_role_policy" "gateway_backend" {
     # count_tokens answer; reads nothing and writes nothing.
     { Effect = "Allow", Action = "bedrock:CountTokens", Resource = "*" },
     { Effect = "Allow", Action = "eks:DescribeCluster", Resource = local.gateway_backend_cluster },
+    # Missing listener configuration derives pod CIDRs from this cluster's VPC.
+    # DescribeVpcs has no resource-level authorization; discovery verifies its
+    # returned VPC ID and owner against the exact EKS cluster above.
+    { Effect = "Allow", Action = "ec2:DescribeVpcs", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } } },
     { Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::${local.gateway_backend_account}:role/adp-${var.environment}-role-gateway-service" },
     { Effect = "Allow", Action = "ssm:GetParameter", Resource = local.gateway_backend_ssm_read },
     { Effect = "Allow", Action = "ssm:PutParameter", Resource = local.gateway_backend_ssm_write },
@@ -256,6 +268,9 @@ resource "aws_eks_access_entry" "gateway_backend" {
   cluster_name  = var.cluster_name
   principal_arn = aws_iam_role.gateway_backend[0].arn
   type          = "STANDARD"
+  # Dedicated read-only Context verification RBAC, owned by the Context root.
+  # Never use adp:trusted-deployment: it grants unrelated deployment authority.
+  kubernetes_groups = var.enable_context_deployment ? ["adp:${var.environment}:context-release-observer"] : []
 }
 
 resource "aws_eks_access_policy_association" "gateway_backend" {
@@ -274,7 +289,7 @@ resource "aws_eks_access_policy_association" "gateway_backend" {
 # identity and spawn throwaway clean-room pods in `adp-gateway-evals` (namespace
 # manifest: modules/gateway/k8s/eval-namespace.yaml; intended pod-only Role:
 # modules/agent-factory/infra/runner-rbac.tf, bound to Group
-# `adp:trusted-deployment`). This entry carries no Kubernetes groups, so that
+# `adp:trusted-deployment`). This entry does not carry that group, so that
 # Role grants it nothing, and the Admin policy above is scoped to `adp-gateway`
 # only. Grant namespace-scoped Edit in the evals namespace instead of adding the
 # group: the group is also bound in adp-gateway, adp-agents and agent-context,

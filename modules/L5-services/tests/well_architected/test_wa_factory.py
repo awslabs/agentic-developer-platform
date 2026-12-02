@@ -224,6 +224,80 @@ async def test_installed_factory_recovers_lost_start_response_without_resubmissi
         assert attempt.native_job_ref["generation_id"] == "original-generation"
 
 
+@pytest.mark.parametrize("revoke_after_inventory", [False, True])
+async def test_installed_recovery_skips_expired_source_fetch_and_rechecks_broker_each_read(installed, revoke_after_inventory):
+    from botocore.exceptions import EndpointConnectionError
+
+    from l5_services.models.work import Work
+    from l5_services.well_architected_recovery import request_recovery
+
+    provider, state = installed.provider, installed.state
+    start = provider.start_agent_recommendation_generation
+
+    def lost_response(**request):
+        start(**request)
+        raise EndpointConnectionError(endpoint_url="https://example.invalid")
+
+    provider.start_agent_recommendation_generation = lost_response
+    assert await installed.worker.execute({"schema_version": "1.0", "work_id": "work-example", "generation": 1})
+    assert len(provider.starts) == 1
+    # The installed runtime uses the actual UTC clock for credential validity.
+    # Align this late owner window and worker lease with that clock explicitly.
+    now = datetime.now(UTC)
+    installed.clock[0] = now
+    state.expires_at = now + timedelta(seconds=60)
+    async with installed.sessions() as session:
+        run = await session.get(Run, (SCOPE["tenant_id"], "run-example"))
+        original_manifest = deepcopy(run.manifest)
+        attempt = (await session.scalars(select(WorkerAttempt))).one()
+        original_attempt = (attempt.attempt_id, deepcopy(attempt.prepared_request))
+        assert attempt.status == "outcome_unknown" and attempt.native_job_ref is None
+        run.state = "expired"
+        run.monitoring = {**(run.monitoring or {}), "state": "recovery_blocked"}
+        run.monitoring = request_recovery(run, now)
+        pending = await session.get(Work, (SCOPE["tenant_id"], state.queue[0]["work_id"]))
+        pending.due_at = now
+        await session.commit()
+    state.requests.clear()
+    previous_objects = list(state.objects)
+    state.source_status = 410
+    reads = []
+    native_get = provider.get_agent_recommendation_generation
+
+    def inventory(**request):
+        assert all(item.url.path.endswith("/credential-session") for item in state.requests)
+        reads.append(("inventory", len(state.requests)))
+        if revoke_after_inventory:
+            state.broker_status = 403
+        return {"items": [{"id": "original-generation", "profileArn": provider.native["profile_arn"],
+                           "name": provider.native["name"]}]}
+
+    def detail(**request):
+        reads.append(("generation", len(state.requests)))
+        return native_get(**request)
+
+    provider.list_agent_recommendation_generations = inventory
+    provider.get_agent_recommendation_generation = detail
+    assert await installed.worker.execute(state.queue.pop(0))
+    assert len(provider.starts) == 1 and state.objects == previous_objects
+    assert len(state.requests) == 3
+    assert all(item.url.path.endswith("/credential-session") for item in state.requests)
+    assert reads == ([("inventory", 2)] if revoke_after_inventory else [("inventory", 2), ("generation", 3)])
+    async with installed.sessions() as session:
+        run = await session.get(Run, (SCOPE["tenant_id"], "run-example"))
+        attempt = (await session.scalars(select(WorkerAttempt))).one()
+        assert run.manifest == original_manifest
+        assert (attempt.attempt_id, attempt.prepared_request) == original_attempt
+        assert run.state == "expired"
+        if revoke_after_inventory:
+            assert run.native_job_ref is None and attempt.status == "outcome_unknown"
+            assert run.monitoring["state"] == "recovery_blocked" and not state.queue
+        else:
+            assert attempt.status == "accepted" and attempt.native_job_ref == run.native_job_ref
+            assert run.native_job_ref["generation_id"] == "original-generation"
+            assert len(state.queue) == 1
+
+
 @pytest.mark.parametrize("destination", ["product-context", "engineering-insights"])
 @pytest.mark.parametrize("response_kind", ["valid", "revoked", "changed_projection"])
 async def test_installed_publication_requires_current_delegation_and_exact_readback(installed, destination, response_kind):

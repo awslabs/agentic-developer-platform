@@ -361,13 +361,21 @@ def test_no_additional_fee_stores_the_input_rate_not_zero(snapshot):
 
 
 def test_full_rate_write_is_125_percent_of_input(snapshot):
-    """Every full_rate frontier row publishes write at exactly 1.25× input."""
+    """Every full_rate frontier row publishes write at exactly 1.25× input.
+
+    Cache-read is 0.10x input for every reviewed card except GPT-6.1 Sol/Terra,
+    whose cards explicitly publish 0.05x instead (half the established ratio);
+    see ``pricing_policy.aws_sources.CACHE_READ_RATIO``.
+    """
+    from pricing_policy.aws_sources import CACHE_READ_RATIO
+
     checked = 0
     for row in (rate for rate in snapshot.rates if is_openai_model(rate.model_id)):
         if row.cache_write_policy != CacheWritePolicy.FULL_RATE:
             continue
         assert row.cache_write_price_per_1k_tokens == row.input_price_per_1k_tokens * Decimal("1.25")
-        assert row.cache_read_price_per_1k_tokens == row.input_price_per_1k_tokens / Decimal("10")
+        read_ratio = CACHE_READ_RATIO.get(row.model_id, Decimal("0.10"))
+        assert row.cache_read_price_per_1k_tokens == row.input_price_per_1k_tokens * read_ratio
         checked += 1
     assert checked > 0
 
@@ -864,10 +872,10 @@ def test_curated_table_has_no_openai_entries(snapshot):
 # ---------------------------------------------------------------------------
 
 
-def test_snapshot_covers_all_fourteen_openai_models_and_required_variants(snapshot):
-    assert len([model for model in snapshot.models if is_openai_model(model)]) == 14
-    assert len([model for model in snapshot.models if model.startswith("anthropic.")]) == 19
-    assert len(snapshot.rates) == len(snapshot.required_variants) == 1652
+def test_snapshot_covers_all_sixteen_openai_models_and_required_variants(snapshot):
+    assert len([model for model in snapshot.models if is_openai_model(model)]) == 16
+    assert len([model for model in snapshot.models if model.startswith("anthropic.")]) == 21
+    assert len(snapshot.rates) == len(snapshot.required_variants) == 1906
     present = {r.variant_key for r in snapshot.rates}
     assert present == set(snapshot.required_variants)
 

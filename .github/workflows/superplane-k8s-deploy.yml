@@ -31,14 +31,16 @@ name: superplane-k8s-deploy
 # SkyPilot API service (digest resolved: sha256:de41a5c6…) and must not pretend it can roll
 # out the other three. The preflight fails closed on any manifest that references them.
 #
-# This is why the lane is dispatch-only rather than push-triggered like cyber's: with three
-# of four components unbuildable, an automatic rollout on every k8s/** merge would be an
-# automatic partial deploy.
+# Main pushes select and verify release inputs and backup prerequisites. Applicable
+# API migrations run only with a retained claim and same-attempt scoped verification;
+# other selected domain components require a compatible live schema readback.
 #
-# MIGRATIONS ARE NOT HERE. See superplane-migrate.yml — a separate lane, per the issue, and
-# blocked on #5045 (U13) because the upstream Alembic chain has no single head.
+# The existing superplane-migrate.yml remains separate; the automatic dev API
+# stage uses the protected installer migration Job. SkyPilot upgrade remains #10279.
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -58,7 +60,7 @@ on:
         type: boolean
 
 concurrency:
-  group: superplane-k8s-deploy-${{ inputs.environment }}
+  group: superplane-k8s-deploy-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 
 env:
@@ -67,8 +69,488 @@ env:
   LOCK_FILE: modules/domain-apps/superplane/releases/superplane.lock.yaml
 
 jobs:
+  select-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Select dev release inputs
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+    outputs:
+      selected: ${{ steps.scope.outputs.selected }}
+      components: ${{ steps.scope.outputs.components }}
+      source_sha: ${{ steps.scope.outputs.source_sha }}
+      environment: ${{ steps.scope.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install PyYAML
+      - name: Classify entire main push
+        id: scope
+        env:
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_BEFORE: ${{ github.event.before }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/superplane_release_scope.py
+
+  checks:
+    needs: select-release
+    if: needs.select-release.outputs.selected == 'true'
+    uses: ./.github/workflows/superplane-domain-ci.yml
+    permissions:
+      contents: read
+
+  build-api:
+    needs: [select-release, checks]
+    if: >-
+      needs.select-release.outputs.source_sha == github.sha &&
+      needs.select-release.outputs.environment == 'dev' &&
+      contains(fromJSON(needs.select-release.outputs.components), 'api')
+    uses: ./.github/workflows/superplane-api-build.yml
+    with:
+      coordinated: true
+    permissions:
+      contents: read
+      id-token: write
+
+  build-controller:
+    needs: [select-release, checks]
+    if: >-
+      needs.select-release.outputs.source_sha == github.sha &&
+      needs.select-release.outputs.environment == 'dev' &&
+      contains(fromJSON(needs.select-release.outputs.components), 'controller')
+    uses: ./.github/workflows/superplane-controller-build.yml
+    with:
+      coordinated: true
+    permissions:
+      contents: read
+      id-token: write
+
+  build-monitor:
+    needs: [select-release, checks]
+    if: >-
+      needs.select-release.outputs.source_sha == github.sha &&
+      needs.select-release.outputs.environment == 'dev' &&
+      contains(fromJSON(needs.select-release.outputs.components), 'monitor')
+    uses: ./.github/workflows/superplane-monitor-build.yml
+    with:
+      coordinated: true
+    permissions:
+      contents: read
+      id-token: write
+
+  build-executor:
+    needs: [select-release, checks]
+    if: >-
+      needs.select-release.outputs.source_sha == github.sha &&
+      needs.select-release.outputs.environment == 'dev' &&
+      contains(fromJSON(needs.select-release.outputs.components), 'executor')
+    uses: ./.github/workflows/superplane-executor-build.yml
+    with:
+      coordinated: true
+    permissions:
+      contents: read
+      id-token: write
+
+  build-paid-worker:
+    needs: [select-release, checks]
+    if: >-
+      needs.select-release.outputs.source_sha == github.sha &&
+      needs.select-release.outputs.environment == 'dev' &&
+      contains(fromJSON(needs.select-release.outputs.components), 'paid-worker')
+    uses: ./.github/workflows/superplane-paid-worker-build.yml
+    with:
+      coordinated: true
+      environment: dev
+    permissions:
+      contents: read
+      id-token: write
+
+  build-skypilot:
+    needs: [select-release, checks]
+    if: >-
+      needs.select-release.outputs.source_sha == github.sha &&
+      needs.select-release.outputs.environment == 'dev' &&
+      contains(fromJSON(needs.select-release.outputs.components), 'skypilot')
+    uses: ./.github/workflows/superplane-api-build.yml
+    with:
+      coordinated: true
+      component: skypilot-api
+    permissions:
+      contents: read
+      id-token: write
+
+  release-artifact:
+    name: Verify and retain dev release lock
+    needs: [select-release, checks, build-api, build-controller, build-monitor, build-executor, build-paid-worker, build-skypilot]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.select-release.outputs.selected == 'true' && needs.checks.result == 'success'
+    runs-on: arc-runner-org
+    environment: adp-build-dev
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      artifact_id: ${{ steps.release-upload.outputs.artifact-id }}
+      lock_sha256: ${{ steps.assemble.outputs.lock_sha256 }}
+      manifest_uri: ${{ steps.retain.outputs.manifest-uri }}
+      manifest_version: ${{ steps.retain.outputs.manifest-version }}
+    env:
+      RELEASE_SOURCE: ${{ needs.select-release.outputs.source_sha }}
+      RELEASE_SELECTED: ${{ needs.select-release.outputs.components }}
+      RELEASE_OUTCOMES: >-
+        {"api":"${{ needs.build-api.result }}","controller":"${{ needs.build-controller.result }}","monitor":"${{ needs.build-monitor.result }}","executor":"${{ needs.build-executor.result }}","paid-worker":"${{ needs.build-paid-worker.result }}","skypilot":"${{ needs.build-skypilot.result }}"}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - name: Establish protected build identity
+        uses: ./.github/actions/aws-workflow-config
+        with:
+          profile: superplane-build
+          environment: dev
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install installer verification dependencies
+        run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt
+      - name: Assemble exact registry-verified lock
+        id: assemble
+        run: |
+          set -euo pipefail
+          python3 modules/domain-apps/superplane/releases/release_artifact.py assemble \
+            --source-sha "$RELEASE_SOURCE" \
+            --selected "$RELEASE_SELECTED" --outcomes "$RELEASE_OUTCOMES" \
+            --account "$RELEASE_ACCOUNT" --region "$RELEASE_REGION" \
+            --directory "$RUNNER_TEMP/superplane-dev-release"
+          echo "lock_sha256=$(sha256sum "$RUNNER_TEMP/superplane-dev-release/release.lock.yaml" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Retain same-run release artifact
+        uses: actions/upload-artifact@v4
+        id: release-upload
+        with:
+          name: superplane-dev-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/superplane-dev-release/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Retain private release provenance
+        id: retain
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: superplane-dev-release
+          path: ${{ runner.temp }}/superplane-dev-release/
+          retention-days: 90
+
+  verify-release-artifact:
+    name: Consume exact same-run dev release
+    needs: [select-release, release-artifact]
+    if: needs.release-artifact.result == 'success'
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/superplane-dev-release/
+      - name: Verify release digest, source and environment
+        run: >-
+          python3 modules/domain-apps/superplane/releases/release_artifact.py verify
+          --source-sha "${{ needs.select-release.outputs.source_sha }}"
+          --expected-sha256 "${{ needs.release-artifact.outputs.lock_sha256 }}"
+          --directory "$RUNNER_TEMP/superplane-dev-release"
+
+  delivery-gate:
+    name: Verify compatible Gateway, CLI and worker delivery
+    needs: [select-release, release-artifact, verify-release-artifact]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.verify-release-artifact.result == 'success'
+    runs-on: arc-runner-org
+    timeout-minutes: 45
+    environment: adp-skypilot-deploy-dev
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      artifact_id: ${{ steps.delivery-upload.outputs.artifact-id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SOURCE: ${{ needs.select-release.outputs.source_sha }}
+      RELEASE_LOCK_SHA256: ${{ needs.release-artifact.outputs.lock_sha256 }}
+      RELEASE_ATTEMPT: ${{ github.run_attempt }}
+      RELEASE_SELECTED: ${{ needs.select-release.outputs.components }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - uses: ./.github/actions/aws-workflow-config
+        with:
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt 'PyJWT[crypto]==2.14.0'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/superplane-dev-release/
+      - name: Read protected target and exact delivery receipts
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/superplane-package-docker
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          [[ "$RELEASE_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$RELEASE_ACCOUNT"
+          aws eks update-kubeconfig --name "adp-dev-eks-cluster" --region "$RELEASE_REGION" --kubeconfig "$RUNNER_TEMP/superplane-readonly-kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/superplane-readonly-kubeconfig"
+          python3 modules/domain-apps/superplane/releases/delivery_gate.py \
+            --directory "$RUNNER_TEMP/superplane-dev-release" \
+            --source-sha "$RELEASE_SOURCE" \
+            --expected-sha256 "$RELEASE_LOCK_SHA256" \
+            --selected "$RELEASE_SELECTED" --account "$RELEASE_ACCOUNT" --region "$RELEASE_REGION"
+      - uses: actions/upload-artifact@v4
+        id: delivery-upload
+        with:
+          name: superplane-dev-delivery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/superplane-dev-release/delivery-receipt.json
+          if-no-files-found: error
+          retention-days: 90
+
+  migration-preflight:
+    name: Verify protected backup before applicable dev migrations
+    needs: [select-release, release-artifact, delivery-gate]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.delivery-gate.result == 'success'
+    runs-on: arc-runner-org
+    environment: adp-skypilot-deploy-dev
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      artifact_id: ${{ steps.preflight-upload.outputs.artifact-id }}
+    env:
+      RELEASE_SOURCE: ${{ needs.select-release.outputs.source_sha }}
+      RELEASE_LOCK_SHA256: ${{ needs.release-artifact.outputs.lock_sha256 }}
+      RELEASE_ATTEMPT: ${{ github.run_attempt }}
+      RELEASE_SELECTED: ${{ needs.select-release.outputs.components }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - uses: ./.github/actions/aws-workflow-config
+        with:
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION,RELEASE_ENV_URI
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+          CONFIG_RELEASE_ENV_URI: ${{ env.SUPERPLANE_DEV_INSTALL_ENV_S3_URI }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/superplane-dev-release/
+      - name: Read protected installation target and validate backup
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          [[ "$RELEASE_ENV_URI" =~ ^s3://adp-terraform-state-${RELEASE_ACCOUNT}/dev/modules/superplane/[a-zA-Z0-9_-]+\.yaml$ ]]
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$RELEASE_ACCOUNT"
+          aws s3 cp "$RELEASE_ENV_URI" "$RUNNER_TEMP/superplane-dev-environment.yaml" --only-show-errors
+          chmod 600 "$RUNNER_TEMP/superplane-dev-environment.yaml"
+          PYTHONPATH=modules/domain-apps/superplane python3 -m installation.migration_preflight \
+            --directory "$RUNNER_TEMP/superplane-dev-release" \
+            --environment "$RUNNER_TEMP/superplane-dev-environment.yaml" \
+            --source-sha "$RELEASE_SOURCE" \
+            --expected-sha256 "$RELEASE_LOCK_SHA256" \
+            --selected "$RELEASE_SELECTED" \
+            --account "$RELEASE_ACCOUNT" --region "$RELEASE_REGION" \
+            --output "$RUNNER_TEMP/superplane-migration-preflight"
+      - uses: actions/upload-artifact@v4
+        id: preflight-upload
+        with:
+          name: superplane-dev-migration-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/superplane-migration-preflight/migration-preflight.json
+          if-no-files-found: error
+          retention-days: 90
+
+  automatic-domain-release:
+    name: Roll out selected dev components under one promotion claim
+    needs: [select-release, release-artifact, delivery-gate, migration-preflight]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.delivery-gate.result == 'success' &&
+      needs.migration-preflight.result == 'success' &&
+      contains(fromJSON(needs.select-release.outputs.components), 'domain')
+    runs-on: arc-runner-org
+    environment: adp-skypilot-deploy-dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_SOURCE: ${{ needs.select-release.outputs.source_sha }}
+      RELEASE_LOCK_SHA256: ${{ needs.release-artifact.outputs.lock_sha256 }}
+      RELEASE_ATTEMPT: ${{ github.run_attempt }}
+      RELEASE_SELECTED: ${{ needs.select-release.outputs.components }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - uses: ./.github/actions/aws-workflow-config
+        with:
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: RELEASE_ACCOUNT,RELEASE_REGION,RELEASE_ENV_URI
+          CONFIG_RELEASE_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_RELEASE_REGION: ${{ env.ADP_DEPLOY_REGION }}
+          CONFIG_RELEASE_ENV_URI: ${{ env.SUPERPLANE_DEV_INSTALL_ENV_S3_URI }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/superplane-dev-release/
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.delivery-gate.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/superplane-dev-release/
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.migration-preflight.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/superplane-migration-preflight/
+      - name: Recheck protected target, migrate and verify before releasing lock
+        env:
+          SUPERPLANE_VERIFICATION_TOKEN: ${{ secrets.SUPERPLANE_DEV_VERIFICATION_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          [[ "$RELEASE_ENV_URI" =~ ^s3://adp-terraform-state-${RELEASE_ACCOUNT}/dev/modules/superplane/[a-zA-Z0-9_-]+\.yaml$ ]]
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$RELEASE_ACCOUNT"
+          aws s3 cp "$RELEASE_ENV_URI" "$RUNNER_TEMP/superplane-dev-environment.yaml" --only-show-errors
+          chmod 600 "$RUNNER_TEMP/superplane-dev-environment.yaml"
+          PYTHONPATH=modules/domain-apps/superplane python3 -m installation.automatic_release \
+            --directory "$RUNNER_TEMP/superplane-dev-release" \
+            --environment "$RUNNER_TEMP/superplane-dev-environment.yaml" \
+            --source-sha "$RELEASE_SOURCE" \
+            --expected-sha256 "$RELEASE_LOCK_SHA256" \
+            --selected "$RELEASE_SELECTED" \
+            --preflight "$RUNNER_TEMP/superplane-migration-preflight/migration-preflight.json" \
+            --account "$RELEASE_ACCOUNT" --region "$RELEASE_REGION" \
+            --output "$RUNNER_TEMP/superplane-automatic-release"
+
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     name: Roll out Superplane manifests
     runs-on: arc-runner-org
     environment: adp-skypilot-deploy-${{ inputs.environment || 'dev' }}
@@ -91,10 +573,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted deployment identity
-        uses: ./.github/actions/trusted-deployment
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          profile: superplane-deploy
+          environment: ${{ inputs.environment || 'dev' }}
 
       - name: Verify reviewed runner tools
         run: |

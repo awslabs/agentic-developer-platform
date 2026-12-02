@@ -3,6 +3,8 @@
 output "release_configuration" {
   description = "Account-local deployment settings for subsequent release upgrades."
   sensitive   = true
+  # Retain GitLab inputs when reconciling this optional runtime independently.
+  depends_on = [aws_lambda_function.gitlab_webhook]
   value = {
     agent_authority_enabled                = var.agent_authority_enabled
     agent_authority_legacy_workers_drained = var.agent_authority_legacy_workers_drained
@@ -20,6 +22,7 @@ output "release_configuration" {
     codex_github_personas                  = var.codex_github_personas
     codex_reviewer_model                   = var.codex_reviewer_model
     codex_task_personas                    = var.codex_task_personas
+    codex_validation_service_endpoint      = var.codex_validation_service_endpoint
     engine_operations_executor_enabled     = var.engine_operations_executor_enabled
     enable_adversarial_e2e                 = var.enable_adversarial_e2e
     enable_agent_otel                      = var.enable_agent_otel
@@ -29,12 +32,26 @@ output "release_configuration" {
     gateway_api_url                        = var.gateway_api_url
     gateway_authority_managed_policies     = var.gateway_authority_managed_policies
     internal_api_key_parameter_name        = var.internal_api_key_parameter_name
+    internal_human_tasks_enabled           = var.internal_human_tasks_enabled
+    internal_human_tasks_admission_ready   = var.internal_human_tasks_admission_ready
+    internal_task_artifact_bucket_name     = var.internal_task_artifact_bucket_name
     persona_model_mapping_enabled          = var.persona_model_mapping_enabled
+    persona_model_probe_enabled            = var.persona_model_probe_enabled
+    persona_model_probe_schedule           = var.persona_model_probe_schedule
+    persona_model_probe_deadline_seconds   = var.persona_model_probe_deadline_seconds
     shared_run_reporting_enabled           = var.shared_run_reporting_enabled
     shared_worker_continuation_enabled     = var.shared_worker_continuation_enabled
     task_api_admission_enabled             = var.task_api_admission_enabled
     task_api_human_enabled                 = var.task_api_human_enabled
     task_api_recovery_enabled              = var.task_api_recovery_enabled
     task_api_worker_enabled                = var.task_api_worker_enabled
+    task_persona_tools                     = var.task_persona_tools
+    task_tool_invoke_resources             = var.task_tool_invoke_resources
+    gitlab_automation_table                = var.gitlab_automation_table
+    gitlab_automation_instance             = var.gitlab_automation_instance
+    gitlab_webhook_enabled                 = var.gitlab_webhook_enabled
+    gitlab_legacy_webhook_secret_enabled   = var.gitlab_legacy_webhook_secret_enabled
+    gitlab_model_policy_enabled            = var.gitlab_model_policy_enabled
+    gitlab_project_registry_enabled        = var.gitlab_project_registry_enabled
   }
 }

@@ -74,6 +74,17 @@ function makeIdToken(claims: Partial<CognitoIdTokenPayload>): string {
   return `header.${btoa(JSON.stringify(payload))}.signature`;
 }
 
+it.each([
+  ['platform_admin', true],
+  ['org_admin', true],
+  ['dept_admin', false],
+  ['member', false],
+  ['unknown', false],
+] as const)('organization activity visibility matches the %s role', (role, allowed) => {
+  const user = parseIdTokenForUser(makeIdToken({ 'custom:role': role }));
+  expect(user?.permissions.includes(Permission.ACTIVITY_READ_ALL)).toBe(allowed);
+});
+
 describe('Issue #4389 — member permissions on the ID-token path', () => {
   beforeEach(() => {
     vi.clearAllMocks();

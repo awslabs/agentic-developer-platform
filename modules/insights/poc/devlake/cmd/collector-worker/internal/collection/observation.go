@@ -79,7 +79,9 @@ func MapPreparedObservations(batch PreparedBatch, sources []Source) ([]Observati
 			!containsSourceKey(batch.SourceKeys, key) {
 			return nil, ErrBatch
 		}
-		bySource[key] = source
+		base := source
+		base.FeedMode = ""
+		bySource[SourceCheckpointKey(base)] = source
 	}
 	if len(bySource) != len(sources) {
 		return nil, ErrBatch
@@ -97,7 +99,7 @@ func MapPreparedObservations(batch PreparedBatch, sources []Source) ([]Observati
 		}
 		key := SourceCheckpointKey(Source{CellID: item.Key.CellID, TenantID: item.Key.TenantID,
 			ProjectID: item.Key.ProjectID, Tool: item.Key.Tool, ConnectionID: item.Key.ConnectionID, Scope: item.Key.Scope})
-		_, exists := bySource[key]
+		source, exists := bySource[key]
 		if !exists {
 			return nil, ErrBatch
 		}
@@ -125,7 +127,7 @@ func MapPreparedObservations(batch PreparedBatch, sources []Source) ([]Observati
 			SubjectRef: qualify(item.Key, item.Revision), SourceRef: qualify(item.Key, item.Revision),
 			SourceNativeKey: item.Key, SourceRevision: item.Revision,
 			SourceSnapshot: ObservationSnapshot{batch.BatchID, batch.Generation, batch.ContentSHA256, batch.ItemDigests[index].SHA256},
-			Binding:        batch.SourceBindings[key], RawDataOrigin: rawOrigin,
+			Binding:        batch.SourceBindings[SourceCheckpointKey(source)], RawDataOrigin: rawOrigin,
 			NativeBytes: bytes.Clone(item.NativeBytes), NativeSHA256: hex.EncodeToString(nativeDigest[:]),
 			NormalizedBytes: bytes.Clone(item.NormalizedBytes), NormalizedSHA256: hex.EncodeToString(normalizedDigest[:]),
 			FieldMapVersion: item.FieldMapVersion, SourceSchema: item.SchemaVersion, SourcePolicy: item.PolicyVersion,

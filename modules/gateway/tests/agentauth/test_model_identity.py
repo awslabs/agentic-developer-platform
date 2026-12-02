@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -101,15 +102,18 @@ async def test_identity_and_flow_derive_from_protected_run_and_preserve_raw_body
 @pytest.mark.parametrize(
     "headers", [[], [(b"x-adp-run-credential", b"credential")], PROOF + [(b"x-agent-runid", b"sibling")], PROOF + [(b"x-agent-orgid", b"other")]]
 )
-async def test_missing_proof_and_forged_attribution_never_reach_model(context, runtime, headers):
+@pytest.mark.parametrize("kind", ["gate_decision", "gitlab_event"])
+async def test_missing_proof_and_forged_attribution_never_reach_model(context, runtime, headers, kind):
+    runtime.authenticate("credential", "pod")[3].authority.kind = kind
     sent, consumed = await call(context, headers)
     assert sent[0]["status"] == 403
     assert not consumed
     assert context._protected_run_binding is None
 
 
-async def test_unavailable_authority_has_no_legacy_fallback(context, runtime):
-    runtime.validate_flow.side_effect = AuthorityStoreError("unavailable")
+@pytest.mark.parametrize("error", [AuthorityStoreError("unavailable"), HTTPException(status_code=503, detail="unavailable")])
+async def test_unavailable_authority_has_no_legacy_fallback(context, runtime, error):
+    runtime.validate_flow.side_effect = error
     sent, consumed = await call(context, PROOF)
     assert sent[0]["status"] == 503
     assert not consumed

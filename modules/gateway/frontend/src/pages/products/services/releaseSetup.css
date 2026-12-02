@@ -1,0 +1,15 @@
+.devops-release-setup { margin-block: 1.25rem; }
+.l5-setup-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block: 1rem; }
+.l5-setup-fields label, .l5-setup-agent label { display: flex; flex-direction: column; gap: .4rem; }
+.l5-setup-fields input, .l5-setup-fields select, .l5-setup-fields textarea, .l5-setup-agent textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.l5-setup-fields small, .l5-setup-agent small { color: var(--text-secondary, #64748b); font-size: .8rem; }
+.l5-setup-agent > summary { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; cursor: pointer; }
+.l5-setup-agent > summary::before { content: '▸'; }
+.l5-setup-agent[open] > summary::before { content: '▾'; }
+.l5-setup-agent > summary span { font-size: .85rem; }
+.l5-setup-agent textarea { min-height: 4.5rem; margin-block-end: .75rem; }
+.l5-setup-agent button { margin-inline-end: .5rem; margin-block: .35rem; }
+.l5-setup-timeline { padding-inline-start: 1.25rem; max-height: 16rem; overflow-y: auto; }
+.l5-setup-timeline li { padding-block: .35rem; }
+.l5-setup-timeline time { font-size: .8rem; margin-inline-end: .75rem; color: var(--text-secondary, #64748b); }
+@media (max-width: 640px) { .l5-setup-fields { grid-template-columns: minmax(0, 1fr); } }

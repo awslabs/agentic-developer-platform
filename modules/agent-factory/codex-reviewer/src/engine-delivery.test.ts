@@ -30,7 +30,7 @@ function fixture() {
     tenant_id: "tenant", installation_id: 1, repository: "org/repo", issue_number: 42,
     cycle: { repo: "org/repo", pr_number: 7, head_sha: head, action: "review", findings: [], allow_story_repairs: true, reviewer_owned_delivery: true } };
   const observation: ReviewerChecks = { head_sha: head, base_sha: base, state: "passed", open: true, merged: false,
-    base_repair_required: false, checks: [], failures: [], reasons: [], merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7" };
+    base_repair_required: false, checks: [], failures: [], reasons: [], merge_state: "eligible", merge_reasons: [], merge_method: "rebase", pr_node_id: "PR_7", ci_receipt: "d".repeat(64) };
   const publish = async () => { events.push("publish"); };
   const checks = async (sha: string, forMerge: boolean) => {
     assert.equal(sha, head); assert.equal(forMerge, true); events.push("authorize"); return observation;
@@ -45,6 +45,19 @@ test("publishes evidence, checks current permission, merges expected head and ve
   assert.deepEqual(f.events, ["publish", "authorize", "merge"]);
   assert.equal((await f.deliver()).state, "merged");
   assert.equal(f.events.filter(x => x === "merge").length, 1);
+});
+
+test("native reviewer delivery carries the inspected base to the control plane", async () => {
+  const f = fixture();
+  f.observation.merge_method = 'squash';
+  const github = { ...f.github,
+    merge: async () => { throw new Error('Project-token merge must not run'); },
+    mergeReviewed: async (number: number, sha: string, method: string, base: string) => {
+      assert.equal(number, 7); assert.equal(sha, f.result.sha); assert.equal(method, 'squash');
+      assert.equal(base, f.result.reviewed_base_sha); f.merged(); return 'c'.repeat(40);
+    },
+  };
+  assert.equal((await deliverEngineReview(github, f.result, f.envelope, f.publish, f.checks)).state, 'merged');
 });
 
 test("a merge with a lost response is observed without repeating review or merge", async () => {
@@ -150,3 +163,45 @@ for (const condition of ["permission", "checks", "verdict", "incomplete_review",
     assert.ok(f.pr.draft);
   });
 }
+
+for (const provider of ["github", "gitlab"]) {
+  test(`${provider}: absent CI waits, failure repairs, and only passing final CI permits merge`, async () => {
+    const f = fixture();
+    // Both provider clients implement the same deterministic delivery interface.
+    f.observation.state = "pending";
+    f.observation.merge_state = "waiting";
+    f.observation.reasons = ["required_check_pending"];
+    f.observation.checks = [{ source: provider === "github" ? "github_workflow" : "gitlab_pipeline", state: "pending" }];
+    assert.equal((await f.deliver()).state, "pending");
+    assert.ok(!f.events.includes("merge"));
+    f.observation.state = "failed";
+    f.observation.merge_state = "blocked";
+    f.observation.reasons = ["required_check_failed"];
+    assert.equal((await f.deliver()).state, "repair");
+    assert.ok(!f.events.includes("merge"));
+    f.observation.state = "passed";
+    f.observation.merge_state = "eligible";
+    f.observation.reasons = [];
+    assert.equal((await f.deliver()).state, "merged");
+    assert.equal(f.events.filter(event => event === "merge").length, 1);
+  });
+}
+
+
+test("an older gateway waits for a persisted CI receipt without merging or exiting", async () => {
+  const f = fixture();
+  delete f.observation.ci_receipt;
+  assert.equal((await f.deliver()).state, "pending");
+  assert.ok(!f.events.includes("merge"));
+});
+
+
+test("App quota refusal during merge reconciles and stays retryable instead of requiring a permission decision", async () => {
+  const f = fixture(); let attempts = 0;
+  f.github.merge = async () => {
+    attempts++;
+    throw new GitHubRequestError(403, "quota", new Headers({ "x-ratelimit-remaining": "0", "retry-after": "60" }));
+  };
+  await assert.rejects(f.deliver(), error => error instanceof Error && "retryable" in error && error.retryable === true);
+  assert.equal(attempts, 1);
+});

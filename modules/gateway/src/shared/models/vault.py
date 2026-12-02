@@ -6,7 +6,7 @@ Issue #134: Vault Phase 1 — schema + secret-store substrate
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, false
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from src.shared.identity.providers import SUPPORTED_PROVIDERS, IdentityProvider
@@ -114,24 +114,10 @@ class UserIdentity(Base, TenantMixin):
 class UserCredential(Base, TenantMixin):
     """Per-scope credential metadata. Secret values live in AWS Secrets Manager.
 
-    Issue #440: Scope relaxation — supports four ownership scopes:
-      - user:       user_id IS NOT NULL, team_id IS NULL, domain_app_id IS NULL
-      - team:       team_id IS NOT NULL, user_id IS NULL, domain_app_id IS NULL
-      - org:        org_id (from TenantMixin) IS NOT NULL, user_id IS NULL,
-                    team_id IS NULL, domain_app_id IS NULL  (implicit via both
-                    other columns being NULL — org-scoped creds are identified
-                    by having no narrower owner set)
-      - domain-app: domain_app_id IS NOT NULL, user_id IS NULL, team_id IS NULL
-
-    The CHECK constraint on PostgreSQL enforces that exactly one of
-    (user_id, team_id, domain_app_id) is non-NULL.  Org-scoped credentials
-    are the "all three NULL" case; this is intentional and distinct from
-    the domain-app scope — a domain-app cred belongs to a specific installed
-    app within an org, while an org cred belongs to the org itself.
-
-    NOTE: The CHECK constraint is only enforced at the database level on
-    PostgreSQL.  Application code (and the model validator below) enforces
-    the same invariant for SQLite / other backends.
+    Ownership is user, team, domain-app or product; organization-owned rows have
+    all narrower owner columns NULL. Product ownership is tenant-bound and cannot
+    coexist with another owner. Generic credential resolution excludes products:
+    the broker must first prove current membership or an authorized product run.
     """
 
     __tablename__ = "user_credentials"
@@ -140,8 +126,36 @@ class UserCredential(Base, TenantMixin):
         # Each scope has its own uniqueness domain: two credentials with the
         # same (scope_id, service, label) cannot coexist within the same scope.
         Index("uq_user_credentials_user_service_label", "user_id", "service", "label", unique=True),
-        Index("uq_user_credentials_team_service_label", "team_id", "service", "label", unique=True),
-        Index("uq_user_credentials_domain_app_service_label", "domain_app_id", "service", "label", unique=True),
+        Index(
+            "uq_user_credentials_team_service_label",
+            "team_id",
+            "service",
+            "label",
+            unique=True,
+            postgresql_where=text("team_id IS NOT NULL AND deletion_completed_at IS NULL"),
+            sqlite_where=text("team_id IS NOT NULL AND deletion_completed_at IS NULL"),
+        ),
+        Index(
+            "uq_user_credentials_domain_app_service_label",
+            "domain_app_id",
+            "service",
+            "label",
+            unique=True,
+            postgresql_where=text("domain_app_id IS NOT NULL AND deletion_completed_at IS NULL"),
+            sqlite_where=text("domain_app_id IS NOT NULL AND deletion_completed_at IS NULL"),
+        ),
+        Index(
+            "uq_user_credentials_product_service_label",
+            "org_id",
+            "product_id",
+            "service",
+            "label",
+            unique=True,
+            postgresql_where=text("expires_at IS NULL"),
+            sqlite_where=text("expires_at IS NULL"),
+        ),
+        ForeignKeyConstraint(["org_id", "product_id"], ["products.tenant_id", "products.id"]),
+        CheckConstraint("product_id IS NULL OR (user_id IS NULL AND team_id IS NULL AND domain_app_id IS NULL)", name="ck_credential_product_owner"),
         Index("ix_user_credentials_org_id_service", "org_id", "service"),
         Index("ix_user_credentials_org_id_team_id_service", "org_id", "team_id", "service"),
     )
@@ -168,6 +182,8 @@ class UserCredential(Base, TenantMixin):
     # tenant (e.g. the cyber app's MISP key per-tenant).
     domain_app_id: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
 
+    product_id: Mapped[str | None] = mapped_column(String(36), nullable=True, default=None)
+
     service: Mapped[str] = mapped_column(String(255), nullable=False)
     credential_type: Mapped[str] = mapped_column(String(20), nullable=False)
     label: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -182,6 +198,8 @@ class UserCredential(Base, TenantMixin):
     aws_verified_binding: Mapped[str | None] = mapped_column(String(64))
     scopes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deletion_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When strict=True the resolver does NOT fall back to wider scopes.
     # Use this for high-sensitivity credentials where an agent should only
@@ -201,6 +219,8 @@ class UserCredential(Base, TenantMixin):
     @property
     def owner_scope(self) -> str:
         """Return the ownership scope name for this credential."""
+        if self.product_id is not None:
+            return "product"
         if self.user_id is not None:
             return "user"
         if self.team_id is not None:
@@ -405,13 +425,20 @@ class CredentialServiceDelegation(Base):
     __tablename__ = "credential_service_delegations"
     __table_args__ = (
         Index("ix_service_delegations_principal", "service_id", "tenant_id", "product_id", "project_id"),
-        CheckConstraint("(credential_id IS NOT NULL) != (installation_id IS NOT NULL)", name="ck_service_delegation_source"),
+        ForeignKeyConstraint(["tenant_id", "managed_gitlab_product_id"], ["product_gitlab_homes.tenant_id", "product_gitlab_homes.product_id"]),
+        CheckConstraint(
+            "(CASE WHEN credential_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN installation_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN managed_gitlab_product_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
+            name="ck_service_delegation_source",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
     credential_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"))
     installation_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("channel_tenant_map.id", ondelete="CASCADE"))
+    managed_gitlab_product_id: Mapped[str | None] = mapped_column(String(36))
     service_id: Mapped[str] = mapped_column(String(255), nullable=False)
     product_id: Mapped[str] = mapped_column(String(36), nullable=False)
     project_id: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -528,6 +555,8 @@ class OAuthConnectionBinding(Base, TenantMixin):
     provider_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
     observed_scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     observed_resources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    # Cosmetic provider metadata is separate from the immutable consent evidence.
+    display_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     selected_site_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

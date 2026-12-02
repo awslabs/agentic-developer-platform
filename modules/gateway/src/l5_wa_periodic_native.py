@@ -5,6 +5,7 @@ import os
 from datetime import UTC, datetime
 from hashlib import sha256
 
+from l5_services.adapters.well_architected.profile_contract import is_source_only_aggregation
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.l5_owner_delegation import _error
@@ -18,7 +19,7 @@ def native_snapshot(provider, identity, profile, generation_ids=()):
     contexts = client.list_agent_contexts(profileArn=profile)
     if contexts.get("nextToken") or contexts.get("items") != []:
         raise ValueError("selected Profile is not source-only")
-    if observed.get("profileArn", observed.get("arn")) != profile or observed.get("aggregationConfiguration") != []:
+    if observed.get("profileArn", observed.get("arn")) != profile or not is_source_only_aggregation(observed.get("aggregationConfiguration")):
         raise ValueError("selected Profile identity or source-only scope changed")
     evidence = {
         "arn": profile,
@@ -65,7 +66,8 @@ def native_snapshot(provider, identity, profile, generation_ids=()):
         "profile_hash": profile_hash,
         "architecture_eligible": observed.get("eligibleForArchitectureGeneration"),
         "native_scheduled_eligible": observed.get("eligibleForScheduledGeneration"),
-        "aggregation_configuration": observed["aggregationConfiguration"],
+        # A validated source-only summary; the hash above retains raw null/[] evidence.
+        "aggregation_configuration": [],
         "contexts": [],
         "generations": sorted(generations, key=lambda item: item["id"]),
         "generation_details": details,

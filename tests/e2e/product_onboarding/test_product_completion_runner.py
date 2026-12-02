@@ -37,12 +37,15 @@ def test_all_original_cases_have_unique_check_names_and_an_execution_slot():
     assert cases["issue-8250-ac-01"].fixture_owner == "product_scope_fixture"
 
 
-def test_current_inventory_refuses_missing_deployed_guidance_producer():
-    """8256 now selects its deployed producers; 8258 guidance is still unwired."""
+def test_missing_deployed_guidance_producer_is_rejected():
+    """Registered producers do not permit a later accidental omission."""
+    assert len(required_cases()) == 27
+    inventory = {issue: dict(criteria) for issue, criteria in CASES.items()}
+    inventory[8258]["AC-02"] = replace(inventory[8258]["AC-02"], producers=())
     with pytest.raises(
         ValueError, match="issue-8258-ac-02 has no deployed test producer"
     ):
-        required_cases()
+        required_cases(inventory)
 
 
 @pytest.mark.parametrize(
@@ -363,8 +366,10 @@ def test_complete_inventory_preflights_missing_producer_before_claiming_fixtures
 ):
     from tests.e2e.product_onboarding.product_completion_runner import run_inventory
 
+    inventory = {issue: dict(criteria) for issue, criteria in CASES.items()}
+    inventory[8258]["AC-02"] = replace(inventory[8258]["AC-02"], producers=())
     with pytest.raises(ValueError, match="no deployed test producer"):
-        run_inventory(tmp_path, cli_case=lambda _: pytest.fail("CLI ran"))
+        run_inventory(tmp_path, inventory=inventory, cli_case=lambda _: pytest.fail("CLI ran"))
     assert list(tmp_path.iterdir()) == []
 
 
@@ -387,6 +392,10 @@ def test_suite_dispatches_original_issues_in_order_to_owned_directories(
 
     def fake_run(spec, **kwargs):
         recorded.append((spec, kwargs["evidence_dir"]))
+        if kwargs["evidence_dir"].name == "issue-8267-ac-03":
+            assert kwargs["environment_overrides"] == {"PRODUCT_V10_PRIOR_ATTEMPTS": str(tmp_path / "v10-prior-attempts.json")}
+        else:
+            assert "environment_overrides" not in kwargs
         return [{"status": "passed"}]
 
     def fake_shared(cases, issue, **kwargs):
@@ -412,6 +421,17 @@ def test_suite_dispatches_original_issues_in_order_to_owned_directories(
     monkeypatch.setattr(runner, "run_catalog_suite", lambda cases, **kwargs: fake_shared(cases, 8273, **kwargs))
     monkeypatch.setattr(runner, "run_case", fake_run)
     monkeypatch.setattr(runner, "verify_fixture_providers", lambda cases: None)
+    from tests.e2e.product_onboarding import product_v10_attempts
+
+    handoffs = []
+
+    def retain(root, results, environment):
+        assert "issue-8267-ac-01" in results and "issue-8267-ac-02" in results
+        assert "issue-8267-ac-03" not in results
+        handoffs.append(root)
+        return str(root / "v10-prior-attempts.json")
+
+    monkeypatch.setattr(product_v10_attempts, "retain_prior_attempts", retain)
     completed = runner.run_inventory(
         tmp_path, inventory=complete_inventory(), cli_case=lambda _: None
     )
@@ -424,6 +444,7 @@ def test_suite_dispatches_original_issues_in_order_to_owned_directories(
     assert {path.name for spec, path in recorded} == set(completed)
     assert all(path.stat().st_mode & 0o777 == 0o700 for spec, path in recorded)
     assert all(path.parent == tmp_path for spec, path in recorded)
+    assert handoffs == [tmp_path]
 
 
 def test_scope_suite_runs_browser_once_before_cli_and_retains_shared_junit(tmp_path):
@@ -637,14 +658,17 @@ def test_shared_browser_suite_refuses_missing_case_before_claiming_fixture(tmp_p
 
 
 def test_incomplete_owned_provider_inventory_refuses_before_claiming_any_fixtures(
-    tmp_path,
+    tmp_path, monkeypatch,
 ):
-    from tests.e2e.product_onboarding.product_completion_runner import run_inventory
+    from tests.e2e.product_onboarding import product_completion_runner as runner
+
+    verify = runner.verify_fixture_providers
+    monkeypatch.setattr(runner, "verify_fixture_providers", lambda cases: verify(cases, available=set()))
 
     with pytest.raises(
         ValueError, match="issue-8261-ac-01 is missing owned fixture providers"
     ):
-        run_inventory(
+        runner.run_inventory(
             tmp_path,
             inventory=complete_inventory(),
             cli_case=lambda _: pytest.fail("CLI ran"),

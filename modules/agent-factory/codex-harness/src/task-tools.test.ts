@@ -29,9 +29,9 @@ test("Task tool dispatch uses canonical turn and preserves receipts across repai
   let response: TextResponsesResult = { id: "response", status: "completed", output: [call], usage: { input_tokens: 10, output_tokens: 10 } };
   const requests: TextResponsesRequest[] = [];
   let effects = 0;
-  const progress: string[] = [];
+  const progress: [string, string][] = [];
   const adapter = new TaskTools([tool], {
-    progress: message => { progress.push(message); },
+    progress: (message, stage) => { progress.push([message, stage]); },
     responses: async request => { requests.push(request); return { operationStatus: "confirmed", turnId, response }; },
     tool: async (name, args, binding) => {
       assert.equal(name, tool.permission); assert.deepEqual(args, { count: 2 });
@@ -53,5 +53,34 @@ test("Task tool dispatch uses canonical turn and preserves receipts across repai
   assert.equal(history[0]!.type, "function_call"); assert.equal(history[1]!.type, "function_call_output");
   assert.equal(JSON.stringify(history).includes("verified"), true);
   assert.equal(effects, 1);
-  assert.deepEqual(progress, ["Running tool: validation.run", "Tool completed: validation.run"]);
+  assert.deepEqual(progress, [["Running tool: validation.run", "validation"], ["Tool completed: validation.run", "validation"]]);
 });
+
+for (const [permission, stage] of [["repository.read", "evidence_inventory"], ["repository.write", "implementation"],
+  ["repository.commit", "implementation"], ["change.create", "publication"], ["task_board.update", "analysis"]]) {
+  test(`${permission} reports its execution stage and retains a corrective result for the next model turn`, async () => {
+    const tool = descriptor(); tool.permission = permission!; tool.definition.name = taskToolName(permission!);
+    const progress: [string, string][] = [];
+    const requests: TextResponsesRequest[] = [];
+    let count = 0;
+    const adapter = new TaskTools([tool], {
+      progress: (message, stage) => { progress.push([message, stage]); },
+      responses: async request => { requests.push(request); return {
+        operationStatus: "confirmed", turnId: randomUUID(), response: { id: "response", status: "completed",
+          output: [{ type: "function_call", id: "item", namespace: "mcp__adp", call_id: `call_${requests.length}`,
+            name: tool.definition.name, arguments: '{"count":2}' }], usage: { input_tokens: 1, output_tokens: 1 } },
+      }; },
+      tool: async () => ({ operation_status: "confirmed", content: ++count === 1 ? "task_board_update_required" : "executed", is_error: count === 1 }),
+    }, 4);
+    const signal = new AbortController().signal;
+    const first = adapter.session();
+    await first.model(request, signal);
+    assert.equal((await first.toolBroker.execute(tool.definition.name, { count: 2 }, signal)).isError, true);
+    const second = adapter.session();
+    await second.model(request, signal);
+    assert.match(JSON.stringify(requests[1]), /task_board_update_required/);
+    assert.equal((await second.toolBroker.execute(tool.definition.name, { count: 2 }, signal)).isError, false);
+    assert.deepEqual(progress, [[`Running tool: ${permission}`, stage], [`Tool failed: ${permission}`, stage],
+      [`Running tool: ${permission}`, stage], [`Tool completed: ${permission}`, stage]]);
+  });
+}

@@ -1,0 +1,234 @@
+name: Smart Endpoint
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'modules/smart-gateway/**'
+      - '.github/workflows/smart-endpoint.yml'
+      - 'codebuild/bs-smart-endpoint-build.yml'
+      - 'tests/performance/gateway/**'
+  push:
+    branches: [main]
+    paths:
+      - 'modules/smart-gateway/**'
+      - '.github/workflows/smart-endpoint.yml'
+      - 'codebuild/bs-smart-endpoint-build.yml'
+      - 'tests/performance/gateway/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-endpoint-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  static:
+    name: Smart Endpoint Static
+    runs-on: arc-runner-org
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.15.7'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check Terraform formatting and configuration
+        working-directory: modules/smart-gateway/endpoint/infra
+        run: |
+          terraform fmt -check
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Parse Kubernetes manifests
+        run: |
+          python -m pip install PyYAML
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          for manifest in Path('modules/smart-gateway/endpoint/k8s').glob('*.yaml'):
+              list(yaml.safe_load_all(manifest.read_text()))
+          workflow = yaml.load(Path('.github/workflows/smart-endpoint.yml').read_text(), Loader=yaml.BaseLoader)
+          assert "workflow_dispatch" in workflow["on"]
+          assert workflow["jobs"]["live-verify"]["if"] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+          PY
+
+  test:
+    name: Smart Endpoint Test
+    runs-on: arc-runner-org
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run manifest and image dependency tests
+        run: |
+          python -m pip install pytest pytest-asyncio 'sqlalchemy[asyncio]==2.0.46' aiosqlite pydantic-settings boto3 PyYAML python-hcl2==7.3.1 uv==0.12.17 kubernetes==33.1.0
+          PYTHONPATH=modules/gateway:modules/smart-gateway/endpoint pytest modules/smart-gateway/endpoint/tests
+
+  deploy:
+    name: Smart Endpoint Deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [static, test]
+    runs-on: arc-runner-deploy
+    environment: adp-smart-endpoint-deploy-dev
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          duration_seconds: '10800'
+      - name: Load deployment config
+        uses: ./.github/actions/load-deploy-config
+        with:
+          environment: dev
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.15.7'
+          terraform_wrapper: false
+      - name: Apply bounded GPU pool and image repositories
+        working-directory: modules/smart-gateway/endpoint/infra
+        run: |
+          set -euo pipefail
+          export TF_IN_AUTOMATION=1
+          export TF_VAR_environment=dev TF_VAR_aws_region="$AWS_REGION" TF_VAR_aws_account_id="$ACCOUNT_ID"
+          export TF_VAR_state_bucket="$STATE_BUCKET" TF_VAR_cluster_name="adp-${ENVIRONMENT}-eks-cluster"
+          aws s3api get-object --bucket "$STATE_BUCKET" --key "${ENVIRONMENT}/platform/terraform.tfstate" "$RUNNER_TEMP/smart-endpoint-platform.tfstate" >/dev/null
+          export TF_VAR_subnet_ids="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["outputs"]["private_subnet_ids"]["value"]))' "$RUNNER_TEMP/smart-endpoint-platform.tfstate")"
+          export TF_VAR_security_group_ids="$(python3 -c 'import json,sys; print(json.dumps([json.load(open(sys.argv[1]))["outputs"]["eks_security_group_id"]["value"]]))' "$RUNNER_TEMP/smart-endpoint-platform.tfstate")"
+          export TF_VAR_oidc_provider_arn="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["outputs"]["eks_oidc_provider_arn"]["value"])' "$RUNNER_TEMP/smart-endpoint-platform.tfstate")"
+          export TF_VAR_oidc_issuer_url="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["outputs"]["eks_oidc_issuer_url"]["value"])' "$RUNNER_TEMP/smart-endpoint-platform.tfstate")"
+          export KUBECONFIG="$RUNNER_TEMP/smart-endpoint-kubeconfig"
+          aws eks update-kubeconfig --name "$TF_VAR_cluster_name" --region "$AWS_REGION" --kubeconfig "$KUBECONFIG"
+          export TF_VAR_rds_username="$(kubectl get configmap bedrockgateway-config -n adp-gateway -o jsonpath='{.data.BG_RDS_USERNAME}')"
+          test -n "$TF_VAR_rds_username"
+          NODE_ROLE_ARN="$(aws eks describe-cluster --name "$TF_VAR_cluster_name" --query 'cluster.computeConfig.nodeRoleArn' --output text)"
+          [[ "$NODE_ROLE_ARN" == "arn:aws:iam::${ACCOUNT_ID}:role/"* ]]
+          export TF_VAR_node_role_name="${NODE_ROLE_ARN##*/}"
+          terraform init -input=false -reconfigure \
+            -backend-config="bucket=$STATE_BUCKET" \
+            -backend-config="key=${ENVIRONMENT}/modules/smart-gateway-endpoint/terraform.tfstate" \
+            -backend-config="region=$AWS_REGION" -backend-config='encrypt=true' \
+            -backend-config='dynamodb_table=adp-terraform-locks'
+          terraform plan -input=false -lock-timeout=5m -out="$RUNNER_TEMP/smart-endpoint.tfplan"
+          terraform show -json "$RUNNER_TEMP/smart-endpoint.tfplan" | python3 -c 'import json,sys; changes=json.load(sys.stdin).get("resource_changes",[]); assert not any("delete" in change["change"]["actions"] for change in changes), "destructive Smart Endpoint plan refused"'
+          terraform apply -input=false -lock-timeout=5m "$RUNNER_TEMP/smart-endpoint.tfplan"
+          echo "RECONCILER_ROLE_ARN=$(terraform output -raw reconciler_role_arn)" >> "$GITHUB_ENV"
+      - name: Build and push both images
+        uses: ./.github/actions/codebuild-run
+        with:
+          source_revision: ${{ github.sha }}
+          project_name: adp-dev-smart-endpoint-image-build
+          region: ${{ env.AWS_REGION }}
+          state_bucket: ${{ env.STATE_BUCKET }}
+          environment_variables: >-
+            "name=ACCOUNT_ID,value=${{ env.ACCOUNT_ID }}"
+            "name=AWS_REGION,value=${{ env.AWS_REGION }}"
+            "name=IMAGE_TAG,value=${{ github.sha }}"
+          poll_interval: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply namespaced workloads with published image digests
+        run: |
+          set -euo pipefail
+          python -m pip install kubernetes==33.1.0 PyYAML
+          export KUBECONFIG="$RUNNER_TEMP/smart-endpoint-kubeconfig"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$KUBECONFIG"
+          REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          VON_DIGEST="$(aws ecr describe-images --repository-name smart-gateway-von --image-ids "imageTag=$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text)"
+          RECONCILER_DIGEST="$(aws ecr describe-images --repository-name smart-endpoint-reconciler --image-ids "imageTag=$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text)"
+          [[ "$VON_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$RECONCILER_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$RECONCILER_ROLE_ARN" == "arn:aws:iam::${ACCOUNT_ID}:role/"* ]]
+          kubectl apply -f modules/smart-gateway/endpoint/k8s/namespace.yaml
+          sed "s|REPLACE_WITH_SMART_GATEWAY_VON_IMAGE|$REGISTRY/smart-gateway-von@$VON_DIGEST|g" \
+            modules/smart-gateway/endpoint/k8s/von-deployment.yaml | python modules/smart-gateway/endpoint/deploy_von.py
+          for manifest in von-networkpolicy.yaml von-service.yaml reconciler.yaml; do
+            sed -e "s|REPLACE_WITH_SMART_GATEWAY_VON_IMAGE|$REGISTRY/smart-gateway-von@$VON_DIGEST|g" \
+                -e "s|REPLACE_WITH_SMART_ENDPOINT_RECONCILER_IMAGE|$REGISTRY/smart-endpoint-reconciler@$RECONCILER_DIGEST|g" \
+                -e "s|REPLACE_WITH_RECONCILER_ROLE_ARN|$RECONCILER_ROLE_ARN|g" \
+                "modules/smart-gateway/endpoint/k8s/$manifest" | kubectl apply -f -
+          done
+          kubectl rollout status deployment/smart-endpoint-reconciler -n adp-gateway --timeout=5m
+
+  live-verify:
+    name: Smart Endpoint Live Verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [static, test]
+    runs-on: arc-runner-deploy
+    environment: adp-smart-endpoint-deploy-dev
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - name: Confirm dispatch and required test configuration
+        env:
+          SMART_ENDPOINT_VERIFY_TOKEN: ${{ secrets.SMART_ENDPOINT_VERIFY_TOKEN }}
+          SMART_ENDPOINT_TEST_TOKEN: ${{ secrets.SMART_ENDPOINT_TEST_TOKEN }}
+          SMART_ENDPOINT_GATEWAY_URL: ${{ vars.SMART_ENDPOINT_GATEWAY_URL }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$SMART_ENDPOINT_VERIFY_TOKEN"
+          test -n "$SMART_ENDPOINT_TEST_TOKEN"
+          test -n "$SMART_ENDPOINT_GATEWAY_URL"
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Load deployment config
+        uses: ./.github/actions/load-deploy-config
+        with:
+          environment: dev
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify endpoint cycle
+        env:
+          SMART_ENDPOINT_VERIFY_TOKEN: ${{ secrets.SMART_ENDPOINT_VERIFY_TOKEN }}
+          SMART_ENDPOINT_TEST_TOKEN: ${{ secrets.SMART_ENDPOINT_TEST_TOKEN }}
+          SMART_ENDPOINT_GATEWAY_URL: ${{ vars.SMART_ENDPOINT_GATEWAY_URL }}
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/smart-endpoint-verify-kubeconfig"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$KUBECONFIG"
+          python3 modules/smart-gateway/endpoint/scripts/live_verify.py \
+            --gateway-url "$SMART_ENDPOINT_GATEWAY_URL" --output "$RUNNER_TEMP/smart-endpoint-verify.json"
+      - name: Upload verification result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smart-endpoint-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/smart-endpoint-verify.json
+          if-no-files-found: warn

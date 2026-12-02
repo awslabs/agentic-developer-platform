@@ -183,7 +183,11 @@ async def authorize_observation(
         )
         .with_for_update()
     )
-    if (
+    if "metadata_refresh" in claims:
+        from src.internal.tool_adapter_metadata import refresh_scopes
+
+        await refresh_scopes(db, claims=claims, attempt=attempt, config_revision=get_settings().atlassian_metadata_sha256)
+    elif (
         attempt is None
         or attempt.identity_completed_at is None
         or attempt.consumed_at is not None
@@ -204,7 +208,7 @@ async def authorize_observation(
         )
     )
     previous = await db.get(OAuthConnectionBinding, existing.id) if existing else None
-    if attempt.connection_snapshot != {
+    if "metadata_refresh" not in claims and attempt.connection_snapshot != {
         "credential_sha256": credential_digest(existing) if existing else None,
         "binding_revision": previous.revision if previous else None,
         "config_revision": claims["config_revision"],
@@ -622,6 +626,7 @@ async def _current_binding(db, *, tenant_id, owner_id, operation, expected_conne
             UserCredential.user_id == owner_id,
             UserCredential.team_id.is_(None),
             UserCredential.domain_app_id.is_(None),
+            UserCredential.product_id.is_(None),
             UserCredential.service == "atlassian-mcp",
             UserCredential.provider == "agentcore-identity",
         )
@@ -948,6 +953,7 @@ async def current_atlassian_read(db, *, tenant_id, owner_id, operation, argument
             UserCredential.user_id == owner_id,
             UserCredential.team_id.is_(None),
             UserCredential.domain_app_id.is_(None),
+            UserCredential.product_id.is_(None),
             UserCredential.service == "atlassian-mcp",
             UserCredential.provider == "agentcore-identity",
         )

@@ -1,5 +1,6 @@
 """Same-name CI checks need authenticated workflow and current-attempt identity."""
 
+import asyncio
 import copy
 import itertools
 from types import SimpleNamespace
@@ -95,7 +96,16 @@ async def observe(data):
         run = next(run for run in data.runs.values() if run["id"] == run_id)
         return httpx.Response(200, json={**run, **data.fresh_change})
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+    async def delayed_transport(request):
+        data.active = getattr(data, "active", 0) + 1
+        data.peak = max(getattr(data, "peak", 0), data.active)
+        try:
+            await asyncio.sleep(getattr(data, "delay", 0))
+            return transport(request)
+        finally:
+            data.active -= 1
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(delayed_transport)) as client:
         provider = RepositoryEvidenceProvider(client=client)
         provider.token = AsyncMock(return_value="read-only-fixture-token")
         return await provider.required_checks(SimpleNamespace(repo="o/r", provider_repository_id=123), data.source)
@@ -116,6 +126,39 @@ async def test_qualified_namesakes_keep_all_check_and_workflow_identities(checks
     listings = [params for path, params in checks.calls if path == f"{PREFIX}/actions/runs"]
     assert {row["check_suite_id"] for row in listings} == {"101", "102", "103"}
     assert len(listings) == 3  # Cache provenance only inside this one observation.
+
+
+async def test_independent_workflow_reads_overlap_and_finish_before_return(checks):
+    checks.delay = 0.01
+    receipts = await observe(checks)
+    assert len(receipts) == 3
+    assert checks.peak == 3
+    assert checks.active == 0
+
+
+async def test_provider_read_limit_and_failed_child_leave_no_requests_running():
+    provider = RepositoryEvidenceProvider()
+    active, peak = 0, 0
+    full = asyncio.Event()
+
+    async def read(index):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        if active == 8:
+            full.set()
+        try:
+            await full.wait()
+            if index == 0:
+                raise CycleBlockedError("provider_failure")
+            await asyncio.Event().wait()
+        finally:
+            active -= 1
+
+    with pytest.raises(CycleBlockedError, match="provider_failure"):
+        await asyncio.wait_for(provider.parallel_check_reads(read, range(20)), 2)
+    assert peak == 8
+    assert active == 0
 
 
 async def test_many_checks_share_one_attempt_job_read_and_final_run_fence(checks):
@@ -266,8 +309,12 @@ async def test_workflow_provenance_reads_keep_existing_pagination_bounds(checks,
     with pytest.raises(CycleBlockedError, match="deployment_provider_history_limit"):
         await observe(checks)
     suffix = "/actions/runs" if listing == "runs" else "/jobs"
-    pages = [int(params["page"]) for path, params in checks.calls if path.endswith(suffix)]
-    assert pages == list(range(1, 11))
+    pages = {}
+    for path, params in checks.calls:
+        if path.endswith(suffix):
+            pages.setdefault((path, params.get("check_suite_id")), []).append(int(params["page"]))
+    assert any(values == list(range(1, 11)) for values in pages.values())
+    assert all(values == list(range(1, len(values) + 1)) and len(values) <= 10 for values in pages.values())
 
 
 @pytest.mark.parametrize("change", [dict(run_attempt=2), dict(status="in_progress"), dict(conclusion="failure")])
@@ -290,7 +337,11 @@ async def test_workflow_read_denial_is_not_a_reason_to_fall_back_to_another_chec
     checks.denied = True
     with pytest.raises(httpx.HTTPStatusError):
         await observe(checks)
-    assert len(checks.calls) == 2
+    denied = checks.calls[1:]
+    assert 1 <= len(denied) <= 3
+    assert all(path == f"{PREFIX}/actions/runs" for path, _ in denied)
+    assert len({params["check_suite_id"] for _, params in denied}) == len(denied)
+    assert checks.active == 0
 
 
 def test_qualified_contracts_require_complete_strict_workflow_identity(checks):

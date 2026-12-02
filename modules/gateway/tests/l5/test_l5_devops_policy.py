@@ -73,6 +73,25 @@ def test_known_native_job_cannot_start_another_investigation(selected_work, kind
     assert {"aidevops:GetBacklogTask", "aidevops:ListJournalRecords", "aidevops:GetRecommendation"}.issubset(actions)
 
 
+def test_custom_review_worker_can_only_observe_and_retire_exact_space(selected_work):
+    binding, run = selected_work
+    run.input = {"capability": "prevention", "sources": []}
+    run.admission.update(causal_origin="operational_review", review_id="review", native_asset_ref={"asset_id": "asset"})
+    policy = json.loads(run_policy(binding, run, datetime.now(UTC) + timedelta(seconds=30), work_kind="operational_review"))
+    statement = policy["Statement"][0]
+    assert statement["Resource"] == "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one"
+    assert statement["Condition"]["StringEquals"] == {"aws:RequestedRegion": "us-east-1"}
+    assert "aidevops:UpdateTrigger" in statement["Action"]
+    assert not any(action.startswith("aidevops:Create") for action in statement["Action"])
+    assert len(policy["Statement"]) == 1
+    for kind in ("submit", "reconcile", "poll", "cancel"):
+        with pytest.raises(HTTPException):
+            run_policy(binding, run, datetime.now(UTC), work_kind=kind)
+    run.admission["causal_origin"] = "incident"
+    with pytest.raises(HTTPException):
+        run_policy(binding, run, datetime.now(UTC), work_kind="operational_review")
+
+
 @pytest.mark.parametrize(
     ("target", "field", "value"),
     [
@@ -173,7 +192,8 @@ def test_adoption_policy_cannot_create_or_modify_native_resources(selected_setup
     assert statement["Resource"] == "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one"
 
 
-def test_resource_verification_fits_sts_limit_with_full_length_names(selected_work):
+@pytest.mark.parametrize("replacement", [False, True])
+def test_resource_verification_fits_sts_limit_with_full_length_names(selected_work, replacement):
     binding, _ = selected_work
     binding.product_id, binding.scope, binding.state = "product-one", {"product_id": "product-one"}, "ready"
     binding.native_resource_ref["record_id"] = "00000000-0000-0000-0000-000000000001"
@@ -195,6 +215,18 @@ def test_resource_verification_fits_sts_limit_with_full_length_names(selected_wo
         "resource_arn": "arn:aws:lambda:us-east-1:123456789012:function:" + "f" * 64,
         "telemetry_arn": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/" + "f" * 64 + ":*",
     }
+    if replacement:
+        from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
+
+        selection["manage_role"] = True
+        selection["diagnostic_access"] = True
+        selection["role_arn"] = managed_role_spec(
+            ResourceSelection(**selection), "arn:aws:aidevops:us-east-1:123456789012:agentspace/" + binding.native_resource_ref["record_id"]
+        )["role_arn"]
+        selection["replace_association"] = {
+            "association_id": "00000000-0000-0000-0000-000000000002",
+            "role_arn": "arn:aws:iam::123456789012:role/prior",
+        }
     intent = SimpleNamespace(
         tenant_id=binding.tenant_id,
         product_id=binding.product_id,
@@ -213,10 +245,31 @@ def test_resource_verification_fits_sts_limit_with_full_length_names(selected_wo
     assert set(reads["Action"]) == {"aidevops:GetAgentSpace", "aidevops:ListGoals", "aidevops:ListAssociations", "aidevops:GetAssociation"}
     space = "arn:aws:aidevops:us-east-1:123456789012:agentspace/00000000-0000-0000-0000-000000000001"
     assert reads["Resource"] == [space, space + "/association/*"]
-    assert statements[-1]["Action"] == ["lambda:GetFunction", "logs:FilterLogEvents"]
-    assert statements[-1]["Resource"] == [selection["resource_arn"], selection["telemetry_arn"]]
-    for statement in statements:
-        assert statement["Condition"]["DateLessThan"] == {"aws:CurrentTime": deadline.isoformat()}
+    assert statements[1]["Action"] == ("aidevops:UpdateAssociation" if replacement else "aidevops:AssociateService")
+    assert statements[1]["Resource"] == ([space, space + "/association/00000000-0000-0000-0000-000000000002"] if replacement else space)
+    reads = statements[4]
+    assert set(reads["Action"]) == (
+        {"lambda:GetFunction", "logs:FilterLogEvents", "lambda:GetFunctionEventInvokeConfig"}
+        if replacement
+        else {"lambda:GetFunction", "logs:FilterLogEvents"}
+    )
+    assert reads["Resource"] == [selection["resource_arn"], selection["telemetry_arn"]]
+    if replacement:
+        assert statements[-2] == {
+            "Effect": "Deny",
+            "NotAction": "iam:*",
+            "Resource": "*",
+            "Condition": {"StringNotEquals": {"aws:RequestedRegion": selection["region"]}},
+        }
+        assert statements[-1] == {
+            "Effect": "Deny",
+            "Action": "*",
+            "Resource": "*",
+            "Condition": {"DateGreaterThanEquals": {"aws:CurrentTime": deadline.isoformat()}},
+        }
+    else:
+        for statement in statements:
+            assert statement["Condition"]["DateLessThan"] == {"aws:CurrentTime": deadline.isoformat()}
     assert statements[1]["Condition"]["StringEquals"]["aidevops:ServiceType"] == "aws"
     assert statements[2]["Condition"]["StringEquals"]["iam:PassedToService"] == "aidevops.amazonaws.com"
 

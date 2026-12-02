@@ -15,7 +15,7 @@ import logging
 from datetime import datetime
 from typing import Any, Literal
 
-from src.chat_logging.comprehend_client import PII_DETECTION_FAILED_PLACEHOLDER, ComprehendPiiDetector
+from src.chat_logging.comprehend_client import PII_DETECTION_FAILED_PLACEHOLDER, ComprehendPiiDetector, scan_org_id
 from src.chat_logging.config import ScrubLevel, get_chat_logging_settings
 from src.chat_logging.s3_writer import ChatLogS3Writer
 from src.chat_logging.schemas import ChatLog, ChatLogRequest, ChatLogResponse, ScrubbingMetadata, UsageInfo
@@ -74,6 +74,7 @@ class ChatLoggingService:
         # Store config for lazy initialization
         self._bucket_name = chat_settings.chat_logging_bucket
         self._region = settings.aws_region
+        self._comprehend_daily_char_budget = chat_settings.chat_logging_comprehend_daily_char_budget_per_org
 
     def _get_s3_writer(self) -> ChatLogS3Writer:
         """Get or create the S3 writer."""
@@ -87,7 +88,7 @@ class ChatLoggingService:
     def _get_comprehend_detector(self) -> ComprehendPiiDetector:
         """Get or create the Comprehend detector."""
         if self._comprehend_detector is None:
-            self._comprehend_detector = ComprehendPiiDetector(region_name=self._region)
+            self._comprehend_detector = ComprehendPiiDetector(region_name=self._region, daily_char_budget_per_org=self._comprehend_daily_char_budget)
         return self._comprehend_detector
 
     @staticmethod
@@ -291,7 +292,10 @@ class ChatLoggingService:
 
             # Step 2: Apply Comprehend PII detection if standard level
             pii_detection_failed = False
+            comprehend_billed_chars = 0
             if self._scrub_level == ScrubLevel.STANDARD:
+                # Scopes the detector's per-org daily budget to this log task.
+                scan_org_id.set(org_id)
                 pii_detection_failures: list[tuple[str, str]] = []
                 try:
                     comprehend = self._get_comprehend_detector()
@@ -305,6 +309,7 @@ class ChatLoggingService:
                     try:
                         scrubbed_request, req_pii_result = await comprehend.detect_and_redact_dict(scrubbed_request)
                         total_redactions += req_pii_result.redactions_count
+                        comprehend_billed_chars += req_pii_result.billed_chars
                         pii_types_found.extend(req_pii_result.pii_types_found)
                         if req_pii_result.error:
                             pii_detection_failures.append(("request", req_pii_result.error))
@@ -317,6 +322,7 @@ class ChatLoggingService:
                     try:
                         scrubbed_response, resp_pii_result = await comprehend.detect_and_redact_dict(scrubbed_response)
                         total_redactions += resp_pii_result.redactions_count
+                        comprehend_billed_chars += resp_pii_result.billed_chars
                         pii_types_found.extend(resp_pii_result.pii_types_found)
                         if resp_pii_result.error:
                             pii_detection_failures.append(("response", resp_pii_result.error))
@@ -340,6 +346,20 @@ class ChatLoggingService:
                             "scrub_level_effective": "fail_closed",
                         },
                     )
+
+            if comprehend_billed_chars:
+                # Cost Explorer cannot attribute Comprehend spend; this line can
+                # (CloudWatch Logs Insights: sum(comprehend_billed_chars) by org_id).
+                logger.info(
+                    "Comprehend PII scan billed",
+                    extra={
+                        "request_id": request_id,
+                        "org_id": org_id,
+                        "user_id": user_id,
+                        "model": model,
+                        "comprehend_billed_chars": comprehend_billed_chars,
+                    },
+                )
 
             # Step 3: Build chat log record
             chat_log = self._build_chat_log(

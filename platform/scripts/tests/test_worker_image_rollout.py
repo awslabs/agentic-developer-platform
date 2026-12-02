@@ -25,6 +25,7 @@ class Fake(m.Rollout):
         self.saved = None
         self.fail_gateway = False
         self.worker = obj('agent-scaledjob', {'jobTargetRef': {'template': {'spec': {'containers': [{'name': 'agent-worker', 'image': REGISTRY + '@' + OLD}]}}}})
+        self.probe = None
         self.cm = obj('adp-worker-authority-config', data={k: OLD for k in m.KEYS})
         self.gateway = obj('bedrockgateway', {'selector': {'matchLabels': {'app': 'gateway'}}, 'template': {'spec': {'containers': [{'name': 'bedrockgateway', 'envFrom': [{'configMapRef': {'name': 'adp-worker-authority-config'}}]}]}}})
 
@@ -41,7 +42,7 @@ class Fake(m.Rollout):
         raise AssertionError(args)
 
     def get(self, namespace, kind, name):
-        return copy.deepcopy({'scaledjob': self.worker, 'configmap': self.cm, 'deployment': self.gateway}.get(kind)) if name not in ('agent-warm-pool', 'agent-image-prepull') else None
+        return copy.deepcopy({'scaledjob': self.worker, 'configmap': self.cm, 'deployment': self.gateway, 'cronjob': self.probe}.get(kind)) if name not in ('agent-warm-pool', 'agent-image-prepull') else None
 
     def put(self, name, value, kind='String', key_id=None):
         if kind == 'SecureString':
@@ -75,6 +76,30 @@ class Fake(m.Rollout):
 
 
 class WorkerRolloutTests(unittest.TestCase):
+    def test_probe_rollout_changes_only_future_job_image_and_preserves_native_gates(self):
+        r = Fake()
+        r.probe = obj(m.PROBE_NAME, {'suspend': True, 'schedule': '17 2 * * *', 'jobTemplate': {'spec': {
+            'backoffLimit': 0, 'template': {'spec': {'serviceAccountName': 'persona-model-probe-sa',
+                'containers': [{'name': 'persona-model-probe', 'image': REGISTRY + '@' + OLD,
+                    'env': [{'name': 'ADP_PERSONA_MODEL_PROBE_ENABLED', 'value': 'false'}]}]}}}}})
+        before = copy.deepcopy(r.probe)
+        r.deploy(REVISION)
+        probe_index = next(i for i, e in enumerate(r.events) if e[:2] == ('patch', 'cronjob'))
+        self.assertEqual(r.events[probe_index][2], [{'op': 'replace',
+            'path': '/spec/jobTemplate/spec/template/spec/containers/0/image', 'value': REGISTRY + '@' + NEW}])
+        self.assertLess(max(i for i, e in enumerate(r.events) if e[0] == 'kube' and e[1][0] == 'exec'), probe_index)
+        self.assertLess(probe_index, len(r.events) - 1)
+        self.assertEqual(r.probe, before)
+        self.assertFalse(any(e[:2] == ('patch', 'job') for e in r.events))
+
+    def test_probe_with_separate_image_is_refused_before_mutation(self):
+        r = Fake()
+        r.probe = obj(m.PROBE_NAME, {'jobTemplate': {'spec': {'template': {'spec': {'containers': [
+            {'name': 'persona-model-probe', 'image': 'example/custom-probe@' + OLD}]}}}}})
+        with self.assertRaisesRegex(RuntimeError, 'different image repository'):
+            r.deploy(REVISION)
+        self.assertEqual(r.events, [])
+
     def test_trust_and_gateway_precede_worker_and_retained_pin(self):
         r = Fake()
         r.deploy(REVISION)
@@ -233,3 +258,95 @@ class TrustBoundTests(unittest.TestCase):
         self.assertNotIn(stale[0], trust)  # pushed outside the retention window
         self.assertLessEqual(len(trust), m.Rollout.TRUST_MAX_ENTRIES)
         self.assertLess(len(','.join(sorted(trust))), 8192)
+
+
+class PersonaFake(Fake):
+    def __init__(self):
+        super().__init__()
+        self.saved = {'revision': REVISION, 'image': REGISTRY + '@' + NEW}
+        container = self.worker['spec']['jobTargetRef']['template']['spec']['containers'][0]
+        container.update(image=self.saved['image'], env=[
+            {'name': 'ADP_TASK_API_WORKER_ENABLED', 'value': 'true'},
+            {'name': m.TASK_PERSONAS_ENV, 'value': 'agent-task-gpt-developer'},
+            {'name': 'UNCHANGED', 'valueFrom': {'configMapKeyRef': {'name': 'original', 'key': 'key'}}},
+        ])
+        self.worker['spec']['paused'] = True
+        self.worker['spec']['rollout'] = {'strategy': 'gradual', 'propagationPolicy': 'orphan'}
+
+    def patch(self, namespace, kind, obj, changes):
+        super().patch(namespace, kind, obj, changes)
+        assert kind == 'scaledjob'
+        for change in changes:
+            path = change['path'].lstrip('/').split('/')
+            value = self.worker
+            for part in path[:-1]:
+                value = value[int(part)] if isinstance(value, list) else value[part]
+            key = int(path[-1]) if isinstance(value, list) else path[-1]
+            if change['op'] == 'test':
+                assert value[key] == change['value']
+            else:
+                value[key] = copy.deepcopy(change['value'])
+
+    def put(self, name, value, kind='String', key_id=None):
+        super().put(name, value, kind, key_id)
+        if name == self.release_name:
+            self.saved = json.loads(value)
+
+
+class PersonaRolloutTests(unittest.TestCase):
+    def enable(self, rollout, persona='agent-task-gpt-l5-service-setup'):
+        with patch.object(m, 'command', return_value=REVISION):
+            rollout.enable_task_personas(REVISION, [persona])
+
+    def test_activation_changes_only_personas_and_retains_future_terraform_inputs(self):
+        r = PersonaFake()
+        before = copy.deepcopy(r.worker)
+        self.enable(r)
+        expected = copy.deepcopy(before)
+        expected['spec']['jobTargetRef']['template']['spec']['containers'][0]['env'][1]['value'] += ',agent-task-gpt-l5-service-setup'
+        self.assertEqual(r.worker, expected)
+        self.assertEqual(r.terraform_vars()['codex_task_personas'], ['agent-task-gpt-developer', 'agent-task-gpt-l5-service-setup'])
+        self.assertEqual([e[1] for e in r.events if e[0] == 'patch'], ['scaledjob'])
+        self.assertEqual([e[1] for e in r.events if e[0] == 'put'], [r.release_name])
+        self.enable(r)
+        self.assertEqual(len([e for e in r.events if e[0] == 'patch']), 1)
+
+    def test_missing_or_ambiguous_explicit_setting_refuses_before_writes(self):
+        for entries in ([], [{'name': m.TASK_PERSONAS_ENV, 'valueFrom': {'secretKeyRef': {}}}],
+                        [{'name': m.TASK_PERSONAS_ENV, 'value': ''}] * 2):
+            r = PersonaFake()
+            r.worker['spec']['jobTargetRef']['template']['spec']['containers'][0]['env'] = entries
+            with self.assertRaisesRegex(RuntimeError, 'Ambiguous'):
+                self.enable(r)
+            self.assertEqual(r.events, [])
+
+    def test_uninstalled_persona_or_wrong_live_image_refuses_before_writes(self):
+        r = PersonaFake()
+        with self.assertRaisesRegex(ValueError, 'not installed'):
+            self.enable(r, 'agent-task-gpt-invented')
+        r.worker['spec']['jobTargetRef']['template']['spec']['containers'][0]['image'] = REGISTRY + '@' + OLD
+        with self.assertRaisesRegex(RuntimeError, 'Live worker image'):
+            self.enable(r)
+        self.assertEqual(r.events, [])
+
+    def test_lost_patch_receipt_does_not_replay_or_persist(self):
+        r = PersonaFake()
+        with patch.object(r, 'patch', side_effect=RuntimeError('unknown patch result')):
+            with self.assertRaisesRegex(RuntimeError, 'unknown patch'):
+                self.enable(r)
+        self.assertEqual(r.events, [])
+
+    def test_retained_personas_cannot_silently_disagree_with_live_worker(self):
+        r = PersonaFake()
+        r.saved['codex_task_personas'] = ['agent-task-gpt-l5-service-setup']
+        with self.assertRaisesRegex(RuntimeError, 'differ from the live'):
+            r.terraform_vars()
+
+    def test_later_image_rollout_retains_the_installed_persona_selection(self):
+        r = Fake()
+        selected = ['agent-task-gpt-developer', 'agent-task-gpt-l5-service-setup']
+        r.saved = {'revision': REVISION, 'image': REGISTRY + '@' + OLD, 'codex_task_personas': selected}
+        r.worker['spec']['jobTargetRef']['template']['spec']['containers'][0]['env'] = [
+            {'name': m.TASK_PERSONAS_ENV, 'value': ','.join(selected)}]
+        r.deploy(REVISION)
+        self.assertEqual(json.loads(r.events[-1][2])['codex_task_personas'], selected)

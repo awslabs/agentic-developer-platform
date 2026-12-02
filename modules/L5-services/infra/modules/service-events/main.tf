@@ -3,7 +3,9 @@ terraform {
 }
 variable "name_prefix" { type = string }
 variable "functions" {
-  type = map(object({ handler = string, schedule = optional(string), event_pattern = optional(string) }))
+  type = map(object({ handler = string, schedule = optional(string), event_pattern = optional(string),
+    registry_id = optional(string), credential_scopes = optional(list(string), ["l5:credential-session"]),
+  timeout = optional(number, 25), failure_queue = optional(bool, false), gateway_route = optional(string) }))
 }
 variable "permissions_boundary_arn" { type = string }
 variable "private_subnet_ids" { type = list(string) }
@@ -40,14 +42,14 @@ resource "aws_iam_role_policy" "function" {
   role     = aws_iam_role.function[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.function[each.key].arn}:*" },
       { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = var.work_queue_arn },
       { Effect = "Allow", Action = ["rds-db:connect"], Resource = var.rds_connect_arn },
-      { Effect = "Allow", Action = ["execute-api:Invoke"], Resource = var.gateway_api_arn },
+      { Effect = "Allow", Action = ["execute-api:Invoke"], Resource = each.value.gateway_route == null ? var.gateway_api_arn : "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}${each.value.gateway_route}" },
       { Effect = "Allow", Action = local.network_actions, Resource = "*" },
       { Effect = "Deny", Action = local.network_actions, Resource = "*", Condition = { ArnEquals = { "lambda:SourceFunctionArn" = "${local.function_prefix}-${each.key}" } } }
-    ]
+    ], each.value.failure_queue ? [{ Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.failures[each.key].arn }] : [])
   })
 }
 resource "aws_lambda_function" "event" {
@@ -56,7 +58,7 @@ resource "aws_lambda_function" "event" {
   role              = aws_iam_role.function[each.key].arn
   runtime           = "python3.12"
   handler           = each.value.handler
-  timeout           = 25
+  timeout           = each.value.timeout
   memory_size       = 512
   s3_bucket         = var.worker_artifact_bucket
   s3_key            = var.worker_artifact_key
@@ -69,6 +71,21 @@ resource "aws_lambda_function" "event" {
   }
   lifecycle { ignore_changes = [s3_bucket, s3_key, s3_object_version, source_code_hash] }
   depends_on = [aws_cloudwatch_log_group.function, aws_iam_role_policy.function]
+}
+resource "aws_sqs_queue" "failures" {
+  for_each                  = { for key, value in var.functions : key => value if value.failure_queue }
+  name                      = "${var.name_prefix}-${each.key}-failures"
+  sqs_managed_sse_enabled   = true
+  message_retention_seconds = 1209600
+}
+resource "aws_lambda_function_event_invoke_config" "failures" {
+  for_each                     = aws_sqs_queue.failures
+  function_name                = aws_lambda_function.event[each.key].function_name
+  maximum_event_age_in_seconds = 3600
+  maximum_retry_attempts       = 2
+  destination_config {
+    on_failure { destination = each.value.arn }
+  }
 }
 resource "aws_cloudwatch_event_rule" "event" {
   for_each            = var.functions
@@ -100,7 +117,7 @@ resource "aws_dynamodb_table_item" "function" {
   table_name = var.agent_registry_table_name
   hash_key   = "agent_id"
   item = jsonencode({
-    agent_id          = { S = aws_iam_role.function[each.key].name }
+    agent_id          = { S = coalesce(each.value.registry_id, aws_iam_role.function[each.key].name) }
     role_arn          = { S = aws_iam_role.function[each.key].arn }
     iam_role_id       = { S = aws_iam_role.function[each.key].unique_id }
     agent_name        = { S = aws_iam_role.function[each.key].name }
@@ -108,7 +125,7 @@ resource "aws_dynamodb_table_item" "function" {
     team_id           = { S = "__agents__" }
     owner             = { S = "platform" }
     scope             = { S = "internal" }
-    credential_scopes = { SS = ["l5:credential-session"] }
+    credential_scopes = { SS = each.value.credential_scopes }
     status            = { S = "active" }
   })
 }

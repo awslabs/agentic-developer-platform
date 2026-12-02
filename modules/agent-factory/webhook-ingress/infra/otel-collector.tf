@@ -243,6 +243,20 @@ resource "kubernetes_deployment" "otel_collector" {
       }
     }
   }
+
+  lifecycle {
+    # CloudWatch admission owns these additional language annotations and adds
+    # them back on every update. Keep the explicit Java opt-outs above, and all
+    # other annotations and workload fields, under Terraform drift detection.
+    ignore_changes = [
+      spec[0].template[0].metadata[0].annotations["cloudwatch.aws.amazon.com/auto-annotate-python"],
+      spec[0].template[0].metadata[0].annotations["cloudwatch.aws.amazon.com/auto-annotate-nodejs"],
+      spec[0].template[0].metadata[0].annotations["cloudwatch.aws.amazon.com/auto-annotate-dotnet"],
+      spec[0].template[0].metadata[0].annotations["instrumentation.opentelemetry.io/inject-python"],
+      spec[0].template[0].metadata[0].annotations["instrumentation.opentelemetry.io/inject-nodejs"],
+      spec[0].template[0].metadata[0].annotations["instrumentation.opentelemetry.io/inject-dotnet"],
+    ]
+  }
 }
 
 # -----------------------------------------------------------------------------

@@ -288,7 +288,12 @@ async def test_chain_guard_uses_existing_meter_and_unchanged_caps(cycle, monkeyp
     monkeypatch.setattr(BudgetEnforcementService, "_resolve_scope_cap", caps)
     meter = SimpleNamespace(snapshot=AsyncMock(return_value=None if total is None else SimpleNamespace(total_usd=total)))
     monkeypatch.setattr("src.orchestration.flow_budget.get_flow_reservations", lambda: meter)
-    policy = SimpleNamespace(_shared_run_spend_usd=None, _shared_chain_spend_usd=None, limits=SimpleNamespace(max_spend_usd=Decimal(500)))
+    policy = SimpleNamespace(
+        _budget_enforcement_enabled=True,
+        _shared_run_spend_usd=None,
+        _shared_chain_spend_usd=None,
+        limits=SimpleNamespace(max_spend_usd=Decimal(500)),
+    )
     args = dict(
         node=SimpleNamespace(org_id="org"),
         raw={"flow_id": {"S": "original-chain"}},
@@ -307,6 +312,68 @@ async def test_chain_guard_uses_existing_meter_and_unchanged_caps(cycle, monkeyp
             assert error.value.reason == "retained_budget_exhausted" and error.value.code is BlockCode.BUDGET_EXHAUSTED
     target = meter.snapshot.call_args.args[0]
     assert target.entity_id == "original-chain" and target.headroom_usd == Decimal(150)
+
+
+@pytest.mark.parametrize("recovery_mode", ["retained", "released"])
+@pytest.mark.parametrize("reenable_at", [None, "accept", "dispatch"])
+async def test_disabled_budget_recovery_preserves_failed_work_without_a_meter(cycle, monkeypatch, recovery_mode, reenable_at):
+    from src.budget.enforcement_service import BudgetEnforcementService
+    from src.orchestration import released_reviewer_recovery, retained_work_recovery, review_cycle_dispatch
+    from src.shared.schemas.budget import EntityType
+
+    if recovery_mode == "released":
+        from tests.orchestration.test_released_reviewer_recovery import failed_reviewer
+
+        request, protected = await failed_reviewer(cycle, monkeypatch)
+    else:
+        request, protected = await failed_work(cycle, monkeypatch)
+    prior_calls = len(cycle.calls)
+    monkeypatch.setattr(retained_work_recovery, "require_budget", require_budget)
+    monkeypatch.setattr(released_reviewer_recovery, "require_budget", require_budget)
+    load_policy = review_cycle_dispatch.load_in_force_policy
+    enabled = False
+
+    async def policy(*args, **kwargs):
+        result = await load_policy(*args, **kwargs)
+        result.policy._budget_enforcement_enabled = enabled
+        return result
+
+    async def cap(_self, _session, _org_id, entity_type, **kwargs):
+        return Decimal(100) if entity_type is EntityType.RUN else Decimal(150)
+
+    monkeypatch.setattr(review_cycle_dispatch, "load_in_force_policy", policy)
+    monkeypatch.setattr(BudgetEnforcementService, "_resolve_scope_cap", cap)
+    monkeypatch.setattr("src.orchestration.flow_meter.read_flow_meter", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.orchestration.flow_meter.reconcile_flow_meter", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "src.orchestration.flow_budget.get_flow_reservations",
+        lambda: pytest.fail("Disabled enforcement must not require or create a financial ledger"),
+    )
+    preview = await call(cycle, request)
+    assert preview["limits"] == {
+        "enforcement_enabled": False,
+        "chain_cap_usd": "150",
+        "run_cap_usd": "100",
+        "flow_cap_usd": "25",
+    }
+    request.expected_snapshot = preview["snapshot"]
+    enabled = reenable_at == "accept"
+    if enabled:
+        with pytest.raises(CycleBlockedError):
+            await call(cycle, request, accept=True)
+        assert (await state(cycle))[1].state == "released" and len(cycle.calls) == prior_calls
+    else:
+        await call(cycle, request, accept=True)
+        cycle.identity = replace(cycle.identity, claim_generation=(await state(cycle))[1].generation)
+        enabled = reenable_at == "dispatch"
+        result = await tick(cycle)
+        if enabled:
+            assert result.effects_succeeded == 0 and len(cycle.calls) == prior_calls
+        else:
+            assert result.effects_succeeded == 1, (result, (await state(cycle))[0].block_detail)
+            assert len(cycle.calls) == prior_calls + 1 and cycle.calls[-1]["persona"] == "agent-codex-reviewer"
+    assert (await state(cycle))[2].attempts == 3
+    assert {run: cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run}") for run in protected} == protected
 
 
 @pytest.mark.parametrize(

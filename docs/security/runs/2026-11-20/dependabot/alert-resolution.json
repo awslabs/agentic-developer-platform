@@ -1,0 +1,210 @@
+[
+  {
+    "alert": 698,
+    "package": "github.com/containerd/containerd/v2",
+    "manifest": "modules/agent-context/images/ingestion/high-security/locks/syft/go.mod",
+    "advisory": "GHSA-vwhp-8p66-mq4f",
+    "resolved_version": "v2.3.7",
+    "minimum_fixed_version": "2.3.7"
+  },
+  {
+    "alert": 697,
+    "package": "github.com/containerd/containerd/v2",
+    "manifest": "modules/agent-context/images/ingestion/high-security/locks/trivy/go.mod",
+    "advisory": "GHSA-vwhp-8p66-mq4f",
+    "resolved_version": "v2.3.7",
+    "minimum_fixed_version": "2.3.7"
+  },
+  {
+    "alert": 687,
+    "package": "dnspython",
+    "manifest": "modules/gateway/uv.lock",
+    "advisory": "GHSA-vvf4-9x63-8xvv",
+    "resolved_version": "2.9.2",
+    "minimum_fixed_version": "2.9.2"
+  },
+  {
+    "alert": 684,
+    "package": "dnspython",
+    "manifest": "modules/domain-apps/superplane/src/superplane-api/uv.lock",
+    "advisory": "GHSA-vvf4-9x63-8xvv",
+    "resolved_version": "2.9.2",
+    "minimum_fixed_version": "2.9.2"
+  },
+  {
+    "alert": 656,
+    "package": "oauthlib",
+    "manifest": "modules/domain-apps/superplane/src/superplane-api/uv.lock",
+    "advisory": "GHSA-3jp2-3mrg-2vxc",
+    "resolved_version": "4.0.1",
+    "minimum_fixed_version": "4.0.1"
+  },
+  {
+    "alert": 655,
+    "package": "oauthlib",
+    "manifest": "modules/agent-context/uv.lock",
+    "advisory": "GHSA-3jp2-3mrg-2vxc",
+    "resolved_version": "4.0.1",
+    "minimum_fixed_version": "4.0.1"
+  },
+  {
+    "alert": 572,
+    "package": "oauthlib",
+    "manifest": "modules/domain-apps/superplane/src/superplane-api/uv.lock",
+    "advisory": "GHSA-7984-qgvg-3j9c",
+    "resolved_version": "4.0.1",
+    "minimum_fixed_version": "4.0.0"
+  },
+  {
+    "alert": 565,
+    "package": "oauthlib",
+    "manifest": "modules/agent-context/uv.lock",
+    "advisory": "GHSA-7984-qgvg-3j9c",
+    "resolved_version": "4.0.1",
+    "minimum_fixed_version": "4.0.0"
+  },
+  {
+    "alert": 555,
+    "package": "github.com/klauspost/compress",
+    "manifest": "modules/connectors/devlake/oci/go.mod",
+    "advisory": "GHSA-259r-337f-4rfw",
+    "resolved_version": "v1.18.7",
+    "minimum_fixed_version": "1.18.7"
+  },
+  {
+    "alert": 553,
+    "package": "github.com/docker/cli",
+    "manifest": "modules/connectors/devlake/oci/go.mod",
+    "advisory": "GHSA-p436-gjf2-799p",
+    "resolved_version": "v29.2.0+incompatible",
+    "minimum_fixed_version": "29.2.0"
+  },
+  {
+    "alert": 551,
+    "package": "github.com/go-jose/go-jose/v4",
+    "manifest": "modules/gateway/infra/tests/go.mod",
+    "advisory": "GHSA-mgcc-cww5-fp2q",
+    "resolved_version": "v4.1.6",
+    "minimum_fixed_version": "4.1.6"
+  },
+  {
+    "alert": 550,
+    "package": "github.com/go-jose/go-jose/v4",
+    "manifest": "modules/agent-context/images/ingestion/high-security/locks/trivy/go.mod",
+    "advisory": "GHSA-mgcc-cww5-fp2q",
+    "resolved_version": "v4.1.6",
+    "minimum_fixed_version": "4.1.6"
+  },
+  {
+    "alert": 549,
+    "package": "github.com/go-jose/go-jose/v4",
+    "manifest": "modules/agent-context/images/ingestion/high-security/locks/syft/go.mod",
+    "advisory": "GHSA-mgcc-cww5-fp2q",
+    "resolved_version": "v4.1.6",
+    "minimum_fixed_version": "4.1.6"
+  },
+  {
+    "alert": 548,
+    "package": "dnspython",
+    "manifest": "modules/gateway/uv.lock",
+    "advisory": "GHSA-45c3-73f7-pv4m",
+    "resolved_version": "2.9.2",
+    "minimum_fixed_version": "2.9.0"
+  },
+  {
+    "alert": 547,
+    "package": "dnspython",
+    "manifest": "modules/domain-apps/superplane/src/superplane-api/uv.lock",
+    "advisory": "GHSA-45c3-73f7-pv4m",
+    "resolved_version": "2.9.2",
+    "minimum_fixed_version": "2.9.0"
+  },
+  {
+    "alert": 526,
+    "package": "body-parser",
+    "manifest": "modules/agent-factory/task-agents/cyber/package-lock.json",
+    "advisory": "GHSA-27r3-jxmh-p828",
+    "resolved_version": "2.4.0",
+    "minimum_fixed_version": "2.4.0"
+  },
+  {
+    "alert": 441,
+    "package": "github.com/klauspost/compress",
+    "manifest": "modules/gateway/infra/tests/integration/go.mod",
+    "advisory": "GHSA-259r-337f-4rfw",
+    "resolved_version": "v1.18.7",
+    "minimum_fixed_version": "1.18.7"
+  },
+  {
+    "alert": 440,
+    "package": "github.com/klauspost/compress",
+    "manifest": "modules/gateway/infra/tests/go.mod",
+    "advisory": "GHSA-259r-337f-4rfw",
+    "resolved_version": "v1.18.7",
+    "minimum_fixed_version": "1.18.7"
+  },
+  {
+    "alert": 437,
+    "package": "github.com/klauspost/compress",
+    "manifest": "modules/agent-context/images/zoekt/go.mod",
+    "advisory": "GHSA-259r-337f-4rfw",
+    "resolved_version": "v1.18.7",
+    "minimum_fixed_version": "1.18.7"
+  },
+  {
+    "alert": 427,
+    "package": "google.golang.org/grpc",
+    "manifest": "modules/agent-factory/tests/k8s/celcheck/go.mod",
+    "advisory": "GHSA-2v4p-qf9q-27wj",
+    "resolved_version": "v1.83.2",
+    "minimum_fixed_version": "1.82.2"
+  },
+  {
+    "alert": 425,
+    "package": "google.golang.org/grpc",
+    "manifest": "modules/agent-factory/tests/k8s/celcheck/go.mod",
+    "advisory": "GHSA-vp52-pcj8-j9qc",
+    "resolved_version": "v1.83.2",
+    "minimum_fixed_version": "1.83.1"
+  },
+  {
+    "alert": 423,
+    "package": "google.golang.org/grpc",
+    "manifest": "modules/agent-factory/tests/k8s/celcheck/go.mod",
+    "advisory": "GHSA-hrxh-6v49-42gf",
+    "resolved_version": "v1.83.2",
+    "minimum_fixed_version": "1.82.1"
+  },
+  {
+    "alert": 421,
+    "package": "go.opentelemetry.io/otel",
+    "manifest": "modules/agent-factory/tests/k8s/celcheck/go.mod",
+    "advisory": "GHSA-mh2q-q3fh-2475",
+    "resolved_version": "v1.44.0",
+    "minimum_fixed_version": "1.41.0"
+  },
+  {
+    "alert": 420,
+    "package": "go.opentelemetry.io/otel/sdk",
+    "manifest": "modules/agent-factory/tests/k8s/celcheck/go.mod",
+    "advisory": "GHSA-hfvc-g4fc-pqhx",
+    "resolved_version": "v1.44.0",
+    "minimum_fixed_version": "1.43.0"
+  },
+  {
+    "alert": 418,
+    "package": "go.opentelemetry.io/otel/sdk",
+    "manifest": "modules/agent-factory/tests/k8s/celcheck/go.mod",
+    "advisory": "GHSA-9h8m-3fm2-qjrq",
+    "resolved_version": "v1.44.0",
+    "minimum_fixed_version": "1.40.0"
+  },
+  {
+    "alert": 413,
+    "package": "github.com/containerd/containerd/v2",
+    "manifest": "modules/agent-context/images/ingestion/high-security/locks/trivy/go.mod",
+    "advisory": "GHSA-p7v4-vr35-mj6f",
+    "resolved_version": "v2.3.7",
+    "minimum_fixed_version": "2.3.4"
+  }
+]

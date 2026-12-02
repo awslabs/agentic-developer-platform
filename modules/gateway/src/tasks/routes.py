@@ -30,10 +30,12 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from src.shared.database import get_db, get_session_factory
-from src.tasks import authz, errors, http, snapshot, streaming
+from src.tasks import authz, errors, http, publication_status, snapshot, streaming, validation_results
 from src.tasks.events import CursorError, parse_cursor
+from src.tasks.product_artifact_access import require_current_human_product_artifact
 from src.tasks.read_store import TaskRecord, TaskStore
 from src.tasks.response import TaskStreamingResponse
 from src.tasks.stream_leases import configured_registry
@@ -167,13 +169,26 @@ async def read_task(task_id: str, request: Request, db: AsyncSession = Depends(g
     is not a second-class consumer.
     """
     caller = await caller_for(request, db)
-    record = authz.authorize_task(caller, get_store(), task_id)
-    return http.ok(snapshot.render(record, request_id=http.request_id(request)))
+    store = get_store()
+    record = authz.authorize_task(caller, store, task_id)
+    projection = await run_in_threadpool(validation_results.snapshot, store, record)
+    publication = await run_in_threadpool(publication_status.snapshot, store, record)
+    if projection is not None or publication is not None:
+        record = authz.authorize_task(caller, store, task_id)
+    await require_current_human_product_artifact(db, store, record)
+    return http.ok(
+        snapshot.render(
+            record,
+            request_id=http.request_id(request),
+            validation_results=validation_results.for_record(projection, record),
+            publication_status=publication_status.for_record(publication, record),
+        )
+    )
 
 
 @router.get("/{task_id}/events")
 @http.contract_errors
-async def read_events(task_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+async def read_events(task_id: str, request: Request):
     """Durable, resumable SSE progress.
 
     The response headers matter as much as the body. ``X-Accel-Buffering: no``
@@ -183,9 +198,11 @@ async def read_events(task_id: str, request: Request, db: AsyncSession = Depends
     FAILS"). The transport has to be told not to do the thing the criterion
     forbids.
     """
-    caller = await caller_for(request, db)
-    store = get_store()
-    record = authz.authorize_task(caller, store, task_id)
+    async with get_session_factory()() as session:
+        caller = await caller_for(request, session)
+        store = get_store()
+        record = authz.authorize_task(caller, store, task_id)
+        await require_current_human_product_artifact(session, store, record)
     after = resolve_after(request, record)
 
     async def recheck() -> TaskRecord:
@@ -208,17 +225,17 @@ async def read_events(task_id: str, request: Request, db: AsyncSession = Depends
         may extend that bound" — a caller object carried for ten minutes is such a
         cache.
 
-        A fresh session per recheck rather than the request-scoped one: that session
-        is closed when the ASGI request scope ends, which for a StreamingResponse is
-        before most of the stream's life. Reusing it would make every recheck after
-        the first fail on a closed connection — an authorization check that errors is
-        an authorization check that does not run.
+        Both the initial check and each recheck use a short-lived session. Closing
+        each session before streaming releases authority row locks so revocation
+        can commit while the connection remains open.
         """
         context, scopes = authz.authenticate(request)
         async with get_session_factory()() as session:
             current = await authz.resolve_caller(context, scopes, session)
-        current.require(authz.SCOPE_READ)
-        return authz.authorize_task(current, store, task_id)
+            current.require(authz.SCOPE_READ)
+            record = authz.authorize_task(current, store, task_id)
+            await require_current_human_product_artifact(session, store, record)
+            return record
 
     # Reserve before response headers so cap refusals retain their JSON body.
     # The response owns release even if its first send fails before iteration.

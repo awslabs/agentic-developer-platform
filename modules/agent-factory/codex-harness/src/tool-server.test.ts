@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { startToolServer, type ToolHost, type ToolServerPolicy } from "./tool-server.js";
+import { readFile } from "node:fs/promises";
+import { planVerifiedRun, HARNESS_CONTRACT_REVISION } from "./admission.js";
+import type { Capability, snapshotPersona } from "./persona.js";
+import { startToolServer, ToolOutcomeError, type ToolHost, type ToolServerPolicy } from "./tool-server.js";
 
 const tools = [{ name: "read_change", description: "Read the admitted change.", capability: "repository.read" as const,
   input: z.object({ number: z.number().int().positive() }), readOnly: true }];
@@ -15,6 +18,35 @@ async function post(server: Awaited<ReturnType<typeof startToolServer>>, value: 
   return { status: result.status, text: await result.text() };
 }
 const host: ToolHost = { async assertCurrent() {}, async execute() { return { status: "confirmed", content: "admitted change" }; } };
+
+test("packaged developer admits both release tools only through every capability layer", async () => {
+  const catalogue = JSON.parse(await readFile(new URL('../../../gateway/src/agentauth/codex-task-catalogue.json', import.meta.url), 'utf8'));
+  const snapshot: ReturnType<typeof snapshotPersona> = catalogue.snapshots.find((entry: ReturnType<typeof snapshotPersona>) => JSON.parse(entry.definition).key === 'gpt-developer');
+  const definition = JSON.parse(snapshot.definition);
+  const capabilities: Capability[] = [...definition.requiredCapabilities, ...definition.optionalCapabilities];
+  const releaseTools = catalogue.tools.filter((tool: { permission: string }) => tool.permission.startsWith('release.'));
+  assert.equal(releaseTools.length, 2);
+  for (const revoked of [false, true]) {
+    const admitted = planVerifiedRun(snapshot, {
+      personaKey: definition.key, personaDigest: snapshot.digest, compatibilityClass: 'codex-sdk',
+      harnessRevision: HARNESS_CONTRACT_REVISION, canonicalModel: 'registered-model-id', allowedEfforts: [definition.effort],
+      limits: definition.limits, deadlineMs: Date.now() + 60000,
+      capabilityLayers: { tenant: capabilities, principal: capabilities, run: capabilities, surface: capabilities,
+        runtime: revoked ? capabilities.filter(value => !value.startsWith('actions.')) : capabilities },
+    }, { kind: 'task-api', taskId: 'release-task', generation: 1 },
+    { provider: 'github', repositoryId: '123', sourceRevision: 'a'.repeat(40) }, capabilities, Date.now());
+    const tools = releaseTools.map((tool: { definition: { name: string; description: string }; capability: Capability }) => ({
+      name: tool.definition.name, description: tool.definition.description, capability: tool.capability, input: z.object({}), readOnly: tool.capability === 'actions.read',
+    }));
+    const startup = startToolServer(tools, host, { ...policy(), capabilities: admitted.capabilities });
+    if (revoked) await assert.rejects(startup, /not admitted/);
+    else {
+      const server = await startup;
+      try { for (const [index, tool] of tools.entries()) assert.equal((await post(server, body(index + 1, {}, tool.name))).status, 200); }
+      finally { await server.close(); }
+    }
+  }
+});
 
 test("host catalogue requires capabilities and rejects duplicate definitions", async () => {
   await assert.rejects(startToolServer(tools, host, { ...policy(), capabilities: [] }), /not admitted/);
@@ -30,6 +62,7 @@ test("bad token, tool and injected arguments never reach privileged execution", 
     assert.match((await post(server, body(1, { number: 1, repository: "other/repo" }))).text, /refused/);
     assert.match((await post(server, body(2, { number: 1 }, "merge_change"))).text, /refused/);
     assert.equal(calls, 0);
+    assert.equal(server.failure, undefined, "Rejected input is not an uncertain host outcome");
     assert.match((await post(server, body(3))).text, /"text":"ok"/);
     assert.equal(calls, 1);
     assert.match((await post(server, body(3))).text, /refused/);
@@ -67,7 +100,14 @@ test("unknown outcomes and oversized results poison the session without replay",
     try {
       const result = await post(server, body(1));
       assert.match(result.text, /refused/); assert.doesNotMatch(result.text, /provider-token/);
+      const failure = server.failure;
+      assert.ok(failure instanceof ToolOutcomeError);
+      assert.equal(failure.code, "tool_outcome_unconfirmed");
+      assert.equal(failure.cause, undefined);
+      assert.doesNotMatch(String(failure) + JSON.stringify(failure), /provider-token|4096/);
       assert.equal((await post(server, body(2))).status, 409);
+      assert.equal(server.failure, failure, "Later requests cannot replace the first diagnosis");
+      assert.throws(() => server.advanceClient(), /cannot advance/);
       assert.equal(calls, 1);
     } finally { await server.close(); }
   }
@@ -79,6 +119,7 @@ test("confirmed tool errors can continue only within the operation limit", async
   } }, { ...policy(), maxCalls: 1 });
   try {
     assert.equal(JSON.parse((await post(server, body(1))).text).result.isError, true);
+    assert.equal(server.failure, undefined, "A confirmed tool error remains usable evidence");
     assert.match((await post(server, body(2))).text, /refused/);
   } finally { await server.close(); }
 });

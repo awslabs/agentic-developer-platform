@@ -38,17 +38,34 @@ def _qualify(
 
     before, expiry = read_snapshot(), read_expiry()
     expired(descriptor, expiry)
-    require("attempt_extension" not in descriptor)
     closure = repeat.validate(descriptor["settled_bootstrap"])
+    extension = None
+    if "attempt_extension" in descriptor:
+        extension = repeat.validate_attempt_extension(
+            descriptor["attempt_extension"],
+            closure,
+            subject=enrollment["authority"]["subject"],
+        )
+        require(
+            extension["recorded_attempts"] == expiry["attempts"]
+            and extension["previous_limit"] == expiry["max_attempts"]
+        )
     evidence = collect(enrollment, original, descriptor, session, **source_options)
+    if extension is not None:
+        evidence["attempt_extension"] = dict(extension)
     schema = contract()
     schema.validate_source(source_contract().qualified_source(evidence["source_image"]))
     row = repeat.journals_bound(closure, before["journals"])
     if source_options.get("provenance_assumption") is not None:
         source_options["provenance_assumption"].bind_journal(row)
+    anchor = repeat.component_anchor(closure)
+    if "retained_progress" not in anchor:
+        schema.validate_first_source(
+            source_contract().qualified_source(evidence["source_image"])
+        )
     identity = schema.transition(
         row,
-        repeat.component_anchor(closure),
+        anchor,
         complete=row["revoked"] if not complete else True,
         grant_identity=acquisition_contract().journal_identity,
     )

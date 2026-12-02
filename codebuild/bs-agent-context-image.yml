@@ -2,25 +2,28 @@ version: 0.2
 
 # Parameterized buildspec for agent-context Docker images.
 #
-# Shared by all 4 agent-context CodeBuild projects. Per-project differences
+# Shared by all 5 agent-context CodeBuild projects. Per-project differences
 # come from CodeBuild environment variables:
 #   BUILD_DIR  — relative path to the image's build context (e.g., modules/agent-context/images/ingestion)
 #   ECR_REPO   — full ECR repository URL (e.g., 123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion)
 #   AWS_REGION — region for ECR login
-#   IMAGE_TAG  — git SHA tag (passed as override from workflow; falls back to CODEBUILD_RESOLVED_SOURCE_VERSION)
+#   IMAGE_TAG  — must equal the verified ADP_SOURCE_SHA; defaults to that commit
 
 phases:
   pre_build:
     commands:
       - |
-        if [ -z "${ADP_SOURCE_SHA:-}" ]; then
+        if [[ ! "${ADP_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
           echo "ERROR: ADP_SOURCE_SHA not set. Build was started without --source-location-override." >&2
           echo "This means the build is reading from the shared mutable key (stale source race)." >&2
           echo "All builds must use codebuild-run.sh or the codebuild-run composite action." >&2
           exit 1
         fi
-      - IMAGE_TAG="${IMAGE_TAG:-${CODEBUILD_RESOLVED_SOURCE_VERSION:-$(date -u +%Y%m%d%H%M%S)}}"
-      - SHORT_TAG="${IMAGE_TAG:0:7}"
+        if [ -n "${IMAGE_TAG:-}" ] && [ "$IMAGE_TAG" != "$ADP_SOURCE_SHA" ]; then
+          echo "ERROR: IMAGE_TAG must match the verified source commit." >&2
+          exit 1
+        fi
+        IMAGE_TAG="$ADP_SOURCE_SHA"
       - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ECR_REPO"
       # Stage out-of-context dependencies into the build dir.
       # The ingestion image needs alembic/ from the module root for in-cluster
@@ -86,11 +89,9 @@ phases:
   build:
     commands:
       - cd "$BUILD_DIR"
-      - docker build --no-cache --pull -t "$ECR_REPO:$IMAGE_TAG" -t "$ECR_REPO:$SHORT_TAG" -t "$ECR_REPO:latest" .
+      - docker build --no-cache --pull -t "$ECR_REPO:$IMAGE_TAG" .
 
   post_build:
     commands:
       - docker push "$ECR_REPO:$IMAGE_TAG"
-      - docker push "$ECR_REPO:$SHORT_TAG"
-      - docker push "$ECR_REPO:latest"
-      - echo "Pushed $ECR_REPO:$IMAGE_TAG (and :$SHORT_TAG, :latest)"
+      - echo "Pushed immutable source image $ECR_REPO:$IMAGE_TAG"

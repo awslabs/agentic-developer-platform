@@ -204,7 +204,7 @@ resource "aws_iam_policy" "lambda_secrets" {
         }
       ] : [],
       # Issue #3324: GitLab webhook secret read permission
-      var.gitlab_webhook_enabled ? [
+      local.gitlab_legacy_secret_enabled ? [
         {
           Sid      = "ReadGitLabWebhookSecret"
           Effect   = "Allow"

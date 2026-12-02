@@ -13,6 +13,7 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import verified_connection_evidence
+from src.auth.product_aws_authority import credential_owner_access
 from src.products.models import Product, Project
 from src.shared.config import get_settings
 from src.shared.models.vault import UserCredential
@@ -140,7 +141,12 @@ async def resolve_access_policy(backend, *, project_id, product_id=None, binding
             try:
                 result = access_policy_document(binding, receipt, now=datetime.now(UTC))
             except PolicyUnavailable as exc:
-                raise HTTPException(409, detail={"code": str(exc)}) from None
+                if str(exc) != "access_policy_expired":
+                    raise HTTPException(409, detail={"code": str(exc)}) from None
+                from src.l5_devops_resource_revalidation import revalidate
+
+                readback = await revalidate(db, binding, receipt, configuration.owner_id)
+                result = access_policy_document(binding, receipt, now=datetime.now(UTC), readback=readback)
             if reference is not None and reference != result["policy_ref"]:
                 raise HTTPException(409, detail={"code": "access_policy_changed"})
             resource = result["document"]["resource_observation"]["resource_selection"]
@@ -152,7 +158,7 @@ async def resolve_access_policy(backend, *, project_id, product_id=None, binding
                 if (
                     credential is None
                     or credential.org_id != actor.org_id
-                    or credential.user_id != configuration.owner_id
+                    or not await credential_owner_access(db, credential, configuration.owner_id, project_id)
                     or credential.id != connection["record_id"]
                     or credential.service != "aws"
                     or credential.credential_type != "aws_role"

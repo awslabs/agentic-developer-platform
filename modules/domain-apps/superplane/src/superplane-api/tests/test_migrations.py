@@ -32,6 +32,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import io
+import logging
 from pathlib import Path
 
 import pytest
@@ -394,10 +395,19 @@ class TestChainCompilesForPostgres:
 
         # `--sql` mode writes the migration script to stdout, so capture it there.
         buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            # No revision argument beyond "head": if the chain had more than one head this
-            # raises rather than silently picking one.
-            command.upgrade(config, "head", sql=True)
+        logger_states = {
+            logger: logger.disabled
+            for logger in logging.root.manager.loggerDict.values()
+            if isinstance(logger, logging.Logger)
+        }
+        try:
+            with contextlib.redirect_stdout(buffer):
+                # No revision argument beyond "head": if the chain had more than one head this
+                # raises rather than silently picking one.
+                command.upgrade(config, "head", sql=True)
+        finally:
+            for logger, disabled in logger_states.items():
+                logger.disabled = disabled
 
         sql = buffer.getvalue()
         assert "CREATE TABLE organizations" in sql, "the chain rendered no base schema"

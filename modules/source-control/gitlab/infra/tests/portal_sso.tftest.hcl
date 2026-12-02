@@ -1,4 +1,7 @@
 mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
   mock_data "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/example-gateway" }
   }
@@ -56,6 +59,11 @@ run "separate_reconciler_and_gateway_credentials" {
   }
 
   assert {
+    condition     = output.release_configuration.flow_engine_role_name == "" && length(data.aws_iam_role.portal_engine) == 0
+    error_message = "Fresh GitLab installation must leave engine access unselected unless explicitly configured."
+  }
+
+  assert {
     condition = (
       aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].source_security_group_id == aws_security_group.instance.id &&
       aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].protocol == "tcp" &&
@@ -87,7 +95,121 @@ run "separate_reconciler_and_gateway_credentials" {
     error_message = "GitLab repository storage must survive instance termination."
   }
   assert {
+    condition = (
+      !contains(jsondecode(aws_secretsmanager_secret_policy.gitlab_root_password[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], "arn:aws:iam::123456789012:role/example-gateway") &&
+      contains(jsondecode(aws_secretsmanager_secret_policy.gitlab_root_password[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], "arn:aws:iam::123456789012:role/example-operator")
+    )
+    error_message = "Break-glass credentials must remain limited to the GitLab host and approved operator."
+  }
+  assert {
+    condition     = endswith(jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement[1].Resource[1], ":parameter/adp/test/gateway/model-root-bindings")
+    error_message = "The worker must read the exact model-root binding parameter used on every reconciliation pass."
+  }
+  assert {
     condition     = strcontains(aws_iam_role.home_reconciler[0].assume_role_policy, "system:serviceaccount:adp-gateway:gitlab-home-reconciler")
     error_message = "Only the dedicated reconciler service account may assume its role."
+  }
+  assert {
+    condition = (
+      length([for statement in jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement : statement if contains(statement.Action, "cognito-idp:ListUsers")]) == 1 &&
+      alltrue([for statement in jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement :
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["cognito-idp:ListUsers"]) &&
+        statement.Resource == "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_TestPool"
+        if anytrue([for action in statement.Action : startswith(action, "cognito-idp:") || action == "*"])
+      ])
+    )
+    error_message = "First-time login email hydration needs only ListUsers on the gateway's exact Cognito pool, without broader Cognito reads or writes."
+  }
+}
+
+run "reconciler_email_lookup_follows_deployment_pool" {
+  command = plan
+
+  variables {
+    aws_region           = "eu-west-1"
+    cognito_user_pool_id = "eu-west-1_AnotherPool"
+  }
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "210987654321" }
+  }
+
+  assert {
+    condition = (
+      [for statement in jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement : statement.Resource
+        if contains(statement.Action, "cognito-idp:ListUsers")
+      ] == ["arn:aws:cognito-idp:eu-west-1:210987654321:userpool/eu-west-1_AnotherPool"]
+    )
+    error_message = "The reconciler must read the selected deployment's pool, never a fixed account, region, pool or wildcard."
+  }
+}
+
+run "engine_reads_owner_key_but_cannot_write_or_read_admin" {
+  command = apply
+  variables {
+    flow_engine_role_name = "adp-test-orchestration-tick-role"
+  }
+  override_data {
+    target = data.aws_iam_role.portal_engine[0]
+    values = {
+      name = "adp-test-orchestration-tick-role"
+      arn  = "arn:aws:iam::123456789012:role/adp-test-orchestration-tick-role"
+    }
+  }
+  assert {
+    condition     = output.release_configuration.flow_engine_role_name == "adp-test-orchestration-tick-role"
+    error_message = "Canonical upgrades must retain the explicitly selected engine role through release_configuration."
+  }
+  assert {
+    condition = (
+      contains(jsondecode(aws_secretsmanager_secret_policy.gateway_signing_key[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], data.aws_iam_role.portal_engine[0].arn) &&
+      !contains(jsondecode(aws_secretsmanager_secret_policy.gateway_signing_key[0].policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"], data.aws_iam_role.portal_engine[0].arn) &&
+      !contains(jsondecode(aws_secretsmanager_secret_policy.reconciler_admin[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], data.aws_iam_role.portal_engine[0].arn)
+    )
+    error_message = "Only native owner key reads may include the scheduled engine; key writes and administrator access remain denied."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[0].Resource == aws_secretsmanager_secret.gateway_signing_key.arn &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[1].Action[0] == "ssm:GetParameter" &&
+      endswith(jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[1].Resource, "/adp/test/gitlab/url") &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[2].Effect == "Deny" &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[2].Resource == aws_secretsmanager_secret.reconciler_admin.arn &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[3].Effect == "Deny" &&
+      jsondecode(aws_iam_role_policy.engine_signing_key[0].policy).Statement[3].Action[0] == "secretsmanager:PutSecretValue"
+    )
+    error_message = "Engine permissions must bind exact deployment resources and explicitly deny credential mutation and administrator access."
+  }
+}
+
+run "worker_cannot_be_enrolled_as_native_owner_signer" {
+  command = plan
+  variables {
+    flow_engine_role_name = "shared-worker-role"
+  }
+  expect_failures = [data.aws_iam_role.portal_engine]
+}
+
+run "retained_legacy_host_ownership_is_explicit" {
+  command = plan
+  variables {
+    home_reconciler_policy_name           = "terraform-20261027213118489400000004"
+    home_reconciler_runtime_reads_enabled = false
+    root_password_bootstrap_managed       = false
+  }
+  assert {
+    condition     = aws_iam_role_policy.home_reconciler[0].name == "terraform-20261027213118489400000004" && length(jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement) == 3
+    error_message = "Legacy maintenance must preserve the exact inline-policy identity and base reads."
+  }
+  assert {
+    condition = (length(aws_secretsmanager_secret_policy.gitlab_root_password) == 0 &&
+    length(jsondecode(aws_iam_role_policy.instance_portal_sso.policy).Statement[1].Resource) == 1)
+    error_message = "Legacy maintenance must not take over break-glass credential permissions."
+  }
+  assert {
+    condition     = output.release_configuration.home_reconciler_policy_name == var.home_reconciler_policy_name && !output.release_configuration.root_password_bootstrap_managed
+    error_message = "Retained ownership must survive subsequent updates."
   }
 }

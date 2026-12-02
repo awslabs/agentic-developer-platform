@@ -305,13 +305,13 @@ variable "agent_image_prepull_enabled" {
 # -----------------------------------------------------------------------------
 
 variable "persona_model_probe_enabled" {
-  description = "Enable the scheduled Claude Agent SDK invocability probe. Ships false; PMM-09 may enable it only after the destination account and spend ceiling are approved."
+  description = "Enable scheduled SDK and flow-supervisor invocability probes. Ships false; enable only after the destination account and spend ceiling are approved."
   type        = bool
   default     = false
 }
 
 variable "persona_model_probe_schedule" {
-  description = "UTC cron schedule for the server-side invocability-probe tick. The CronJob is suspended while persona_model_probe_enabled is false."
+  description = "UTC probe schedule; keep the interval shorter than the evidence TTL and renewal window. Suspended while persona_model_probe_enabled is false."
   type        = string
   default     = "17 2 * * *"
 
@@ -523,19 +523,17 @@ variable "webhook_lambda_security_group_ids" {
 # Live run control (Issue #3960)
 # -----------------------------------------------------------------------------
 # The control channel lets an authorized owner reach INTO a running agent pod.
-# Every variable here defaults to the off/closed position, and the rollout
-# invariant is that ordinary workloads stay off until each verb's writer and its
-# readers are deployed. Enabling the flag on a shared environment before then is
-# how a control that appears to pause a run without doing so reaches a user.
+# Read-only explanations are part of normal worker startup. Mutation controls
+# are selected independently by the full installer after its authority/readiness checks.
 
 variable "agent_explanations_enabled" {
-  description = "Enable authenticated live explanation reads independently of control mutations. Requires protected worker identity and gateway-only listener ingress."
+  description = "Enable authenticated live explanation reads by default, independently of control mutations. Explicit false is retained across upgrades. Requires protected worker identity and gateway-only listener ingress."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "agent_control_enabled" {
-  description = "Whether agent-worker pods start a live control listener. Strict: the worker acts on the exact string \"true\" and nothing else, so a typo leaves the feature off rather than half-on. Off by default and intended to stay off for ordinary workloads until a verb is actually implemented — this story ships the authenticated path with every verb answering 501. Read INDEPENDENTLY of the gateway's own FEATURE_AGENT_CONTROL_ENABLED: a config change on one side must not be able to start a listener on the other."
+  description = "Enable the worker's signed live control runtime independently of the gateway feature setting. The full installer selects true unless explicitly disabled or in maintenance. Standalone worker modules default off; malformed environment values remain off. Owner, tenant, signing, capability and network checks still apply."
   type        = bool
   default     = false
 }
@@ -700,7 +698,7 @@ variable "codex_task_personas" {
   type        = set(string)
   default     = []
   validation {
-    condition     = alltrue([for persona in var.codex_task_personas : contains(["agent-task-gpt-developer", "agent-task-gpt-intent-refinement", "agent-task-gpt-architect", "agent-task-gpt-product", "agent-task-gpt-pm"], persona)])
+    condition     = alltrue([for persona in var.codex_task_personas : contains(["agent-task-gpt-l5-service-setup", "agent-task-gpt-developer", "agent-task-gpt-intent-refinement", "agent-task-gpt-architect", "agent-task-gpt-product", "agent-task-gpt-pm"], persona)])
     error_message = "Only packaged shared Codex Task personas may be enabled."
   }
 }

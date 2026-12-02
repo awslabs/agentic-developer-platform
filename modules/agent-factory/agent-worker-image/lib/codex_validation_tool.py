@@ -104,13 +104,22 @@ class TaskValidationTool:
         if (
             not isinstance(payload, dict)
             or set(payload) != {"check", "commit"}
-            or payload["check"] not in self.checks
+            or not isinstance(payload["check"], str)
         ):
             raise TaskRunClientError("Validation tool requires an admitted named check")
         attempt = body["attempt"]
         self._authorize(attempt)
         if self.cancelled.is_set():
             raise TaskRunClientError("Validation has been stopped")
+        if payload["check"] not in self.checks:
+            from adp_platform_common.task_validation import check_rejection
+
+            result = check_rejection(attempt=attempt, payload=payload, allowed_checks=list(self.checks))
+            artifact = publish_tool_result(self.client, attempt=attempt, result=result)
+            self._authorize(attempt)
+            return {"schema_version": "1.0", "task_id": attempt["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed",
+                    "result": result, "artifact": artifact}
         self._termination_confirmed = False
         try:
             result = self.executor.run_repository(

@@ -89,7 +89,12 @@ export class ApiClient {
     };
 
     if (body && method !== 'GET') {
-      config.body = JSON.stringify(body);
+      if (body instanceof FormData) {
+        delete requestHeaders['Content-Type'];
+        config.body = body;
+      } else {
+        config.body = JSON.stringify(body);
+      }
     }
 
     // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf — browser-side fetch of own API base; SSRF is not a client-side vulnerability
@@ -125,16 +130,49 @@ export class ApiClient {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(contents));
   }
 
+  async requestVerifiedBlob(endpoint: string, sha256: string, signal?: AbortSignal): Promise<Blob> {
+    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new ArtifactVerificationError('Report digest is invalid.');
+    const response = await this.send(endpoint, { signal });
+    if (!response.ok) return this.handleResponse<Blob>(response);
+    const reader = response.body?.getReader();
+    if (!reader) throw new ArtifactVerificationError('Report body is unavailable.');
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 2 * 1024 * 1024) {
+        await reader.cancel();
+        throw new ArtifactVerificationError('Report exceeds the download limit.');
+      }
+      chunks.push(value);
+    }
+    const contents = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { contents.set(chunk, offset); offset += chunk.byteLength; }
+    const digest = await crypto.subtle.digest('SHA-256', contents);
+    const observed = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (observed !== sha256) throw new ArtifactVerificationError('Report digest changed.');
+    signal?.throwIfAborted();
+    return new Blob([contents], { type: response.headers.get('Content-Type') ?? 'application/octet-stream' });
+  }
+
   async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
     const response = await this.send(endpoint, options);
     return this.handleResponse<T>(response, options.preserveSessionOnUnauthorized);
   }
 
   async requestWithEtag<T>(endpoint: string, options: RequestOptions = {}): Promise<{ value: T; etag: string }> {
+    const { value, etag } = await this.requestWithOptionalEtag<T>(endpoint, options);
+    if (!etag) throw new Error('The service did not return a revision token. Refresh before editing.');
+    return { value, etag };
+  }
+
+  async requestWithOptionalEtag<T>(endpoint: string, options: RequestOptions = {}): Promise<{ value: T; etag: string | null }> {
     const response = await this.send(endpoint, options);
     const value = await this.handleResponse<T>(response, options.preserveSessionOnUnauthorized);
     const etag = response.headers.get('ETag');
-    if (!etag) throw new Error('The service did not return a revision token. Refresh before editing.');
     return { value, etag };
   }
 

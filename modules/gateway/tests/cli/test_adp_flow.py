@@ -629,6 +629,72 @@ def test_explicit_project_selection_is_sent_to_intake(server):
     assert (started[0]["product_id"], started[0]["project_id"]) == ("product-1", "project-2")
 
 
+def test_gitlab_start_resolves_registered_repository_and_resume_retains_connection(server):
+    connection = {"provider": "gitlab", "instance": "https://gitlab.example.test", "project_id": 5}
+    route(
+        server,
+        "GET",
+        "/api/orchestration/intake/gitlab-repositories",
+        [
+            {"repository": "acme/product/service", "project_id": "project-base", "repository_connection": connection},
+        ],
+    )
+    _intake_started(server)
+    session = _session(
+        updated_at=200,
+        repository="acme/product/service",
+        requested_issue="12",
+        product_id="product-1",
+        project_id="project-base",
+        repository_connection=connection,
+    )
+    route(server, "GET", f"/api/orchestration/intake/sessions/{SESSION_ID}", session)
+    code, _ = run_cli(
+        ["start", "Deliver feature", "--provider", "gitlab", "--product", "product-1", "--repo", "acme/product/service", "--issue", "12", "--json"]
+    )
+    assert code == 0
+    started = [body for method, path, body in server.received if method == "POST" and path.endswith("/intake/sessions")]
+    assert len(started) == 1
+    assert started[0]["repository_connection"] == connection
+    assert started[0]["project_id"] == "project-base"
+    engine_on(server)
+    _planned(server, repository="acme/product/service", prerequisites=["Review bounded plan"])
+    code, _ = run_cli(["start", "--resume", SESSION_ID, "--plan", "--json"])
+    assert code == 4
+    plan = next(body for method, path, body in server.received if method == "POST" and path.endswith("/plan"))
+    assert plan["repository_connection"] == connection
+    assert plan["repository"] == "acme/product/service"
+    before = len(server.received)
+    code, result = run_cli(["start", "--resume", SESSION_ID, "--provider", "github", "--json"])
+    assert code == 1
+    assert result["error"]["code"] == "repository_changed"
+    assert all(method == "GET" for method, _, _ in server.received[before:])
+
+
+def test_gitlab_ambiguous_instance_does_not_open_conversation(server):
+    route(
+        server,
+        "GET",
+        "/api/orchestration/intake/gitlab-repositories",
+        [
+            {
+                "repository": "acme/product/service",
+                "project_id": "project-base",
+                "repository_connection": {
+                    "provider": "gitlab",
+                    "instance": instance,
+                    "project_id": 5,
+                },
+            }
+            for instance in ("https://one.example.test", "https://two.example.test")
+        ],
+    )
+    code, result = run_cli(["start", "Deliver feature", "--provider", "gitlab", "--product", "product-1", "--repo", "acme/product/service", "--json"])
+    assert code == 1
+    assert result["error"]["code"] == "repository_connection_ambiguous"
+    assert all(method == "GET" for method, _, _ in server.received)
+
+
 def test_an_open_question_is_reported_not_answered_without_a_terminal(server):
     """The story's non-interactive requirement, and the failure it rules out.
 
@@ -4182,3 +4248,423 @@ def test_the_engine_not_being_enabled_stops_every_amendment_verb(server):
         assert code == 4, argv
         assert result["status"] == "unavailable"
     assert not [path for _m, path, _b in server.received if "amendments" in path]
+
+
+# --- #9691: blocked nodes carry the options a person can take -----------------------
+
+
+def _option(
+    code,
+    applicable=True,
+    cli=None,
+    ui=None,
+    why="The review and repair cycle used up its allowed attempts without a verified result.",
+    preconditions=None,
+):
+    return {
+        "code": code,
+        "title": code.replace("_", " ").capitalize(),
+        "why": why,
+        "effect": "x",
+        "actor": "owner",
+        "applicable": applicable,
+        "preconditions": preconditions or [],
+        "cli": cli,
+        "api": None,
+        "ui": ui,
+    }
+
+
+def test_a_node_the_engine_marks_stalled_through_display_state_is_listed_with_its_options(server):
+    """2026-11-06: `stalled` was false, `display_state` was stalled, and show said nothing was waiting."""
+    engine_on(server)
+    node = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-pref",
+        "title": "preference",
+        "stalled": False,
+        "display_state": "stalled",
+        "delivery_progress": {
+            "stage": "repairing",
+            "actor": "orchestration-owner",
+            "detail": "continuation_attempts_exhausted",
+            "blocker": "attempts_exhausted",
+            "blockers": ["attempts_exhausted"],
+            "automation": "blocked",
+        },
+        "unblock_options": [
+            _option("review_recovery", cli="adp flow node review-recovery n1 --flow 7f3c2a10 --head <sha> --reason ..."),
+            _option("recover_pr", cli="adp flow recover-pr 7f3c2a10 --node n1 --request-file recover.json"),
+            _option(
+                "node_resume",
+                applicable=False,
+                cli="adp flow node resume n1 --flow 7f3c2a10 --reason ...",
+                preconditions=[
+                    {
+                        "code": "node_state_resumable",
+                        "met": False,
+                        "detail": "Node state is 'running'; only a failed, halted, rejected or awaiting-merge node can be resumed.",
+                    }
+                ],
+            ),
+        ],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([node]))
+
+    code, result = run_cli(["show", FLOW_ID])
+
+    assert code == 0
+    blocked = result["detail"]["blocked"]
+    assert [b["id"] for b in blocked] == ["n1"] and blocked[0]["display_state"] == "stalled"
+    assert blocked[0]["why"].startswith("The review and repair cycle used up")
+    text = result["next_action"]
+    assert "story-pref (running, stalled): The review and repair cycle" in text
+    assert "1. Review recovery (owner): adp flow node review-recovery n1" in text
+    assert "2. Recover pr (owner): adp flow recover-pr" in text
+    assert "not now: Node resume: Node state is 'running'" in text
+    assert "resume or re-plan in the dashboard" not in text
+
+
+def test_show_prints_what_each_review_attempt_did_under_the_block_reason(server):  # #9694 AC-01
+    engine_on(server)
+    summary = (
+        "4 attempts on aws-e/adp#9689: 1 review, 3 repairs. Every attempt ended with 'request-changes' because required check "
+        "DevLake POC / verify failed (heads 1732553d, 756e1489). The allowed attempts are used up."
+    )
+    node = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-pref",
+        "display_state": "stalled",
+        "delivery_progress": {
+            "stage": "repairing",
+            "actor": "orchestration-owner",
+            "detail": summary,
+            "blocker": "attempts_exhausted",
+            "blockers": ["attempts_exhausted"],
+            "automation": "blocked",
+        },
+        "unblock_options": [
+            _option("review_recovery", why=summary, cli="adp flow node review-recovery n1 --flow 7f3c2a10 --head <sha> --reason ...")
+        ],
+        "review_history": {
+            "pull_request": "aws-e/adp#9689",
+            "summary": summary,
+            "truncated": False,
+            "attempts": [
+                {
+                    "sequence": 1,
+                    "action": "review",
+                    "head_sha": "07ebe39061ba8e675f7ed0d65551e02915b6d066",
+                    "run_id": "r1",
+                    "dispatched_at": "2026-11-06T13:30:44Z",
+                    "asked_to_fix": [],
+                    "verdict": "request-changes",
+                    "reviewed_head_sha": "1732553d5e6c022d2b7812493c0943b47d8de1e0",
+                    "complete_review": False,
+                    "failing_checks": ["DevLake POC / verify"],
+                    "findings": [],
+                    "run_status": "failed",
+                    "outcome": "Reviewer posted 'request-changes' on head 1732553d: required check DevLake POC / verify failed.",
+                },
+                {
+                    "sequence": 2,
+                    "action": "repair",
+                    "head_sha": "1732553d5e6c022d2b7812493c0943b47d8de1e0",
+                    "run_id": "r2",
+                    "dispatched_at": "2026-11-06T13:59:36Z",
+                    "asked_to_fix": ["Repair the failing CI checks for this story and rerun validation: DevLake POC / verify: failure"],
+                    "verdict": None,
+                    "reviewed_head_sha": None,
+                    "complete_review": False,
+                    "failing_checks": [],
+                    "findings": [],
+                    "run_status": "failed",
+                    "outcome": "The worker exited failed without recording a verdict.",
+                },
+            ],
+        },
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([node]))
+
+    code, result = run_cli(["show", FLOW_ID])
+
+    assert code == 0
+    blocked = result["detail"]["blocked"]
+    assert blocked[0]["why"] == summary and blocked[0]["review_history"]["attempts"][0]["failing_checks"] == ["DevLake POC / verify"]
+    text = result["next_action"]
+    assert f"- story-pref (running, stalled): {summary}" in text
+    assert f"    What happened: {summary}" in text
+    assert (
+        "      1. review of 07ebe390 at 2026-11-06 13:30: Reviewer posted 'request-changes' on head 1732553d: "
+        "required check DevLake POC / verify failed. Worker failed."
+    ) in text
+    assert "      2. repair of 1732553d at 2026-11-06 13:59: The worker exited failed without recording a verdict. Worker failed." in text
+    assert text.index("What happened") < text.index("1. Review recovery (owner)")
+
+
+def test_resuming_a_running_node_is_refused_up_front_with_the_options(server):
+    engine_on(server)
+    node = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-pref",
+        "title": "preference",
+        "display_state": "stalled",
+        "unblock_options": [_option("review_recovery", cli="adp flow node review-recovery n1 --flow 7f3c2a10 --head <sha> --reason ...")],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([node]))
+    route(
+        server,
+        "GET",
+        "/api/orchestration/nodes/n1/recovery",
+        {
+            "contract": "node-recovery-v1",
+            "flow_id": FLOW_ID,
+            "node_id": "n1",
+            "kind": "story",
+            "state": "running",
+            "attempts": 1,
+            "title": "preference",
+            "issue_ref": "9663",
+            "updated_at": None,
+            "bound_pull_request": None,
+            "revision": "a" * 64,
+        },
+    )
+
+    code, result = run_cli(["node", "resume", "n1", "--flow", FLOW_ID, "--reason", "checks now pass"])
+
+    assert code != 0 and result["error"]["code"] == "invalid_state"
+    message = result["error"]["message"]
+    assert "Node is in 'running'" in message and "adp flow node review-recovery n1" in message
+    assert not any(method == "POST" for method, _, _ in server.received)
+
+
+def test_review_recovery_previews_then_accepts_exactly_the_previewed_snapshot(server):
+    engine_on(server)
+    node = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-pref",
+        "title": "preference",
+        "attempts": 1,
+        "run_id": "orch:dev-run",
+        "execution_history": {
+            "runs": [
+                {"invocation_id": "orch:dev-run", "persona": "agent-codex-developer"},
+                {"invocation_id": "rev-run-4", "persona": "agent-codex-reviewer"},
+            ]
+        },
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([node]))
+    route(
+        server,
+        "GET",
+        f"/api/orchestration/flows/{FLOW_ID}/plans",
+        # The real route answers an array of plan versions, not a wrapper object.
+        [
+            {"version": 2, "plan_hash": "a" * 64, "superseded_at": "2026-11-06T06:14:31Z"},
+            {"version": 3, "plan_hash": "b" * 64, "superseded_at": None},
+        ],
+    )
+    route(
+        server,
+        "POST",
+        "/api/orchestration/nodes/n1/review-recovery/preview",
+        {"snapshot": "b" * 64, "next_action": "fresh_codex_review", "attempts_preserved": True},
+    )
+    route(
+        server,
+        "POST",
+        "/api/orchestration/nodes/n1/review-recovery/accept",
+        {"accepted": True, "created": True, "decision_id": "d-1", "snapshot": "b" * 64},
+    )
+    head = "a5db15fa862d0f2043d431867eaf3c9e57461f21"
+
+    code, result = run_cli(["node", "review-recovery", "n1", "--flow", FLOW_ID, "--head", head, "--reason", "checks pass on the current head"])
+    assert code == 0 and result["status"] == "dry_run", result
+    preview_body = next(body for method, path, body in server.received if method == "POST" and path.endswith("/preview"))
+    assert preview_body == {
+        "expected_attempt": 1,
+        "expected_plan_version": 3,
+        "expected_run_id": "rev-run-4",
+        "expected_head_sha": head,
+        "reason": "checks pass on the current head",
+    }
+    assert not any(path.endswith("/accept") for _, path, _ in server.received)
+
+    code, result = run_cli(
+        ["node", "review-recovery", "n1", "--flow", FLOW_ID, "--head", head, "--reason", "checks pass on the current head", "--yes"]
+    )
+    assert code == 0 and result["status"] == "ok", result
+    accept_body = next(body for method, path, body in server.received if method == "POST" and path.endswith("/accept"))
+    assert accept_body["expected_snapshot"] == "b" * 64 and accept_body["expected_run_id"] == "rev-run-4"
+    assert "adp flow watch" in result["next_action"]
+
+
+def test_review_recovery_refuses_a_malformed_head_before_any_request(server):
+    engine_on(server)
+    code, result = run_cli(["node", "review-recovery", "n1", "--flow", FLOW_ID, "--head", "abc", "--reason", "checks pass on the current head"])
+    assert code != 0 and result["error"]["code"] == "usage_error"
+    assert server.received == []
+
+
+def test_an_option_without_a_command_or_dashboard_location_shows_its_api_call_and_body_fields(server):
+    engine_on(server)
+    option = _option("resume_continuation", cli=None, ui=None, why="The recorded execution belongs to a previous attempt or plan.")
+    option["api"] = {
+        "method": "POST",
+        "path": "/orchestration/nodes/n1/resume-continuation",
+        "body_fields": ["expected_attempt", "expected_plan_version", "expected_run_id", "reason"],
+    }
+    node = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-x",
+        "title": "x",
+        "display_state": "stalled",
+        "unblock_options": [option],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([node]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    assert (
+        "API POST /orchestration/nodes/n1/resume-continuation with body fields expected_attempt, expected_plan_version, expected_run_id, reason"
+        in result["next_action"]
+    )
+
+
+def test_a_budget_block_does_not_hide_the_other_nodes_options(server):
+    engine_on(server)
+    budget = {
+        "id": "n1",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-budget",
+        "title": "budget",
+        "display_state": "stalled",
+        "delivery_progress": {
+            "stage": "development",
+            "actor": "orchestration-owner",
+            "detail": "budget_exhausted",
+            "blocker": "budget_exhausted",
+            "blockers": ["budget_exhausted"],
+            "automation": "blocked",
+        },
+        "unblock_options": [
+            _option(
+                "budget_increase",
+                cli=None,
+                ui="Flow page → Budget panel → Increase",
+                why="A run was refused at a spend ceiling of the flow's budget.",
+            )
+        ],
+    }
+    review = {
+        "id": "n2",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-review",
+        "title": "review",
+        "display_state": "stalled",
+        "unblock_options": [_option("review_recovery", cli="adp flow node review-recovery n2 --flow 7f3c2a10 --head <sha> --reason ...")],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([budget, review]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    text = result["next_action"]
+    assert text.startswith("1 node(s) are waiting on budget (story-budget)")
+    assert "story-budget (running, stalled): A run was refused at a spend ceiling" in text
+    assert "1. Budget increase (owner): dashboard: Flow page → Budget panel → Increase" in text
+    assert "story-review (running, stalled)" in text and "1. Review recovery (owner): adp flow node review-recovery n2" in text
+
+
+def test_superseded_nodes_are_never_listed_as_needing_attention(server):
+    engine_on(server)
+    superseded = {
+        "id": "old",
+        "state": "superseded",
+        "kind": "story",
+        "node_ref": "story-old",
+        "title": "old",
+        "display_state": "stalled",
+        "stalled": True,
+        "delivery_progress": {
+            "stage": "superseded",
+            "actor": "engine",
+            "detail": "This story was superseded.",
+            "blocker": "This story was superseded.",
+            "blockers": [],
+            "automation": "blocked",
+        },
+        "unblock_options": [],
+    }
+    live = {
+        "id": "n2",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "story-live",
+        "title": "live",
+        "display_state": "stalled",
+        "unblock_options": [_option("review_recovery", cli="adp flow node review-recovery n2 --flow 7f3c2a10 --head <sha> --reason ...")],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([superseded, live]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    assert [b["id"] for b in result["detail"]["blocked"]] == ["n2"]
+    assert "story-old" not in result["next_action"] and result["next_action"].startswith("1 node(s) need attention")
+
+
+def test_a_finished_node_with_a_recorded_budget_refusal_raises_no_budget_warning(server):
+    engine_on(server)
+    budget_progress = {
+        "stage": "development",
+        "actor": "orchestration-owner",
+        "detail": "budget_exhausted",
+        "blocker": "budget_exhausted",
+        "blockers": ["budget_exhausted"],
+        "automation": "blocked",
+    }
+    finished = {
+        "id": "old",
+        "state": "superseded",
+        "kind": "story",
+        "node_ref": "finished-story",
+        "title": "old",
+        "delivery_progress": budget_progress,
+        "unblock_options": [],
+    }
+    live = {
+        "id": "n2",
+        "state": "running",
+        "kind": "story",
+        "node_ref": "live-story",
+        "title": "live",
+        "display_state": "stalled",
+        "delivery_progress": budget_progress,
+        "unblock_options": [
+            _option(
+                "budget_increase",
+                cli=None,
+                ui="Flow page → Budget panel → Increase",
+                why="A run was refused at a spend ceiling of the flow's budget.",
+            )
+        ],
+    }
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}", _graph([finished, live]))
+
+    _, result = run_cli(["show", FLOW_ID])
+
+    assert result["detail"]["budget_blocked"] == ["live-story"]
+    assert [b["id"] for b in result["detail"]["blocked"]] == ["n2"]
+    assert "finished-story" not in result["next_action"] and "1 node(s) are waiting on budget (live-story)" in result["next_action"]

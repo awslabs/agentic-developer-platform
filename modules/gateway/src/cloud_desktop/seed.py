@@ -86,7 +86,10 @@ def normalize_spec(spec: dict) -> dict:
         "deployment_id": deployment_id,
         "enabled": spec.get("enabled", True) is True,
         "allowed_sizes": sorted(set(sizes)),
+        "lease_mode": spec.get("lease_mode", "fixed"),
     }
+    if normalized["lease_mode"] not in ("fixed", "inactivity"):
+        raise SeedError("lease_mode must be fixed or inactivity")
     for field in POLICY_INTEGER_FIELDS:
         normalized[field] = _positive_int(spec, field)
     for field in POLICY_DECIMAL_FIELDS:
@@ -96,6 +99,8 @@ def normalize_spec(spec: dict) -> dict:
         normalized["idle_stop_minutes"] = _positive_int(spec, "idle_stop_minutes")
     else:
         normalized["idle_stop_minutes"] = None
+    if normalized["lease_mode"] == "inactivity" and normalized["idle_stop_minutes"] is None:
+        raise SeedError("inactivity leases require a positive idle_stop_minutes")
     template = spec.get("template")
     if not isinstance(template, dict):
         raise SeedError("template is required")
@@ -131,7 +136,7 @@ async def seed(db: AsyncSession, spec: dict, *, allow_ec2_crew_target: bool = Fa
         raise SeedError(f"organization {spec['org_id']!r} does not exist; create the tenant before seeding Dev Box")
     result = {"org_id": spec["org_id"], "deployment_id": spec["deployment_id"], "changed": False}
 
-    policy_fields = ("enabled", "allowed_sizes", *POLICY_INTEGER_FIELDS, *POLICY_DECIMAL_FIELDS, "idle_stop_minutes")
+    policy_fields = ("enabled", "allowed_sizes", *POLICY_INTEGER_FIELDS, *POLICY_DECIMAL_FIELDS, "idle_stop_minutes", "lease_mode")
     policy_values = {field: spec[field] for field in policy_fields}
     policy = await db.scalar(
         select(DevBoxPolicy).where(DevBoxPolicy.org_id == spec["org_id"], DevBoxPolicy.deployment_id == spec["deployment_id"]).with_for_update()

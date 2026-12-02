@@ -49,9 +49,11 @@ The native plan targets `kubernetes_config_map.worker_gateway[0]`. Its dependenc
 graph can include unrelated resources with independently pending changes. Following
 the maintained tick Redis procedure, an exclusive temporary Terraform override
 preserves only the existing shared worker boundary's policy/tags and the marker
-secret's retention/tags. The override does not change these resources. It refuses
-if their source gains lifecycle behavior that the override would replace, and
-is removed after planning. The receipt records the exact preservation declaration
+secret's retention/tags. The override does not change these resources. Terraform
+retains the boundary's reviewed 6144-character quota precondition when merging
+the lifecycle `ignore_changes` arguments. The helper refuses any other lifecycle
+behavior or change to that precondition. The override is removed after planning.
+The receipt records the exact preservation declaration
 and hashes of the relevant source files.
 Fresh observations before and after planning/application also bind the boundary's
 policy identity, default version, document and tags, and the marker secret's live

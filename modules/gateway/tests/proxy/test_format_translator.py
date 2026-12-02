@@ -314,6 +314,27 @@ class TestAnthropicToBedrock:
         assert isinstance(result, BedrockInvokeRequest)
         assert result.max_tokens == sample_anthropic_request.max_tokens
 
+    @pytest.mark.parametrize(
+        ("body_betas", "header_betas", "expected"),
+        [
+            (["prompt-caching-scope-2026-01-05"], ["redact-thinking-2026-02-12"], None),
+            (["redact-thinking-2026-02-12"], ["prompt-caching-scope-2026-01-05"], None),
+            (
+                ["interleaved-thinking-2025-05-14", "prompt-caching-scope-2026-01-05"],
+                ["redact-thinking-2026-02-12", " fine-grained-tool-streaming-2025-05-14 ", "interleaved-thinking-2025-05-14", ""],
+                ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14"],
+            ),
+            (["future-provider-beta"], [], ["future-provider-beta"]),
+        ],
+    )
+    def test_bedrock_translation_omits_only_known_first_party_betas(
+        self, format_translator: FormatTranslator, sample_anthropic_request: AnthropicMessagesRequest, body_betas, header_betas, expected
+    ) -> None:
+        request = sample_anthropic_request.model_copy(update={"anthropic_beta": body_betas})
+        result = format_translator.anthropic_to_bedrock(request, anthropic_beta=header_betas).model_dump(exclude_none=True)
+        assert result.get("anthropic_beta") == expected
+        assert request.anthropic_beta == body_betas
+
     def test_system_message_preservation(
         self,
         format_translator: FormatTranslator,
@@ -696,10 +717,11 @@ class TestAnthropicThinkingBlocks:
             ],
         )
 
-    def test_thinking_blocks_validate_and_pass_through_when_thinking_is_enabled(self, format_translator: FormatTranslator) -> None:
-        result = format_translator.anthropic_to_bedrock(self._request(thinking={"type": "enabled", "budget_tokens": 1024}))
+    @pytest.mark.parametrize("thinking", [{"type": "enabled", "budget_tokens": 1024}, {"type": "adaptive"}])
+    def test_thinking_blocks_validate_and_pass_through_when_thinking_is_enabled(self, format_translator: FormatTranslator, thinking) -> None:
+        result = format_translator.anthropic_to_bedrock(self._request(thinking=thinking))
         assert result.messages[1].content == [self._THINKING, {"type": "redacted_thinking", "data": "opaque"}, {"type": "text", "text": "Hi"}]
-        assert result.thinking == {"type": "enabled", "budget_tokens": 1024}
+        assert result.thinking == thinking
 
     @pytest.mark.parametrize("thinking", [None, {"type": "disabled"}])
     def test_thinking_blocks_are_dropped_when_thinking_is_not_enabled(self, format_translator: FormatTranslator, thinking) -> None:

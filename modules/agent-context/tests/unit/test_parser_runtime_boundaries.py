@@ -15,12 +15,13 @@ from isolated_runner import IsolatedParserRunner  # noqa: E402
 from parser_capability import TestAuthorizer as SyntheticAuthorizer  # noqa: E402
 from parser_manifest import InvocationBinding, LanguageResult, ParseOutputManifest  # noqa: E402
 from parser_publisher import OutputPublisher, PublicationError  # noqa: E402
-from source_snapshot import source_snapshot  # noqa: E402
+from source_snapshot import regular_source_snapshot, source_snapshot  # noqa: E402
 
 
 class FakeParser:
-    def __init__(self):
+    def __init__(self, language="python"):
         self.calls = []
+        self.language = language
 
     def is_available(self):
         return True
@@ -32,16 +33,16 @@ class FakeParser:
         self.calls.append((manifest, source, output))
         assert not Path(source, ".git").exists()
         body = b"validated SCIP fixture"
-        Path(output, "python.scip").write_bytes(body)
+        Path(output, f"{self.language}.scip").write_bytes(body)
         value = ParseOutputManifest(
             invocation_id=manifest.invocation_id,
             asset_id=manifest.asset_id,
             attempt_id=manifest.attempt_id,
             languages=[
                 LanguageResult(
-                    language="python",
+                    language=self.language,
                     success=True,
-                    scip_path="python.scip",
+                    scip_path=f"{self.language}.scip",
                     digest=hashlib.sha256(body).hexdigest(),
                     output_bytes=len(body),
                 )
@@ -97,6 +98,35 @@ def test_private_source_rejects_symlink_before_parser(tmp_path):
         str(tmp_path), "org/repo"
     )
     assert result.status == "error" and not backend.calls
+
+
+def test_product_regular_snapshot_omits_aliases_without_reading_targets(tmp_path):
+    from capability_plan import hash_source
+
+    source = tmp_path / "repository"
+    source.mkdir()
+    (source / "code.py").write_text("value = 1\n")
+    (source / ".git").mkdir()
+    (source / ".git/config").write_text("private transport metadata")
+    (tmp_path / "outside.py").write_text("outside repository secret")
+    (source / "alias.py").symlink_to("code.py")
+    (source / "outside.py").symlink_to(tmp_path / "outside.py")
+    (source / "directory").symlink_to(tmp_path, target_is_directory=True)
+    (source / "cycle").symlink_to("cycle")
+    (source / "broken").symlink_to("absent")
+    with regular_source_snapshot(str(source)) as (prepared, omissions):
+        assert omissions == ["alias.py", "broken", "cycle", "directory", "outside.py"]
+        assert [path.name for path in Path(prepared).iterdir()] == ["code.py"]
+        assert Path(prepared, "code.py").read_bytes() == b"value = 1\n"
+        assert hash_source(prepared) == hash_source(str(source))
+        backend = FakeParser()
+        result = IsolatedParserRunner(backend=backend, authorizer=SyntheticAuthorizer()).run(prepared, "org/repo")
+        try:
+            assert result.status == "complete", result.error
+        finally:
+            result.cleanup()
+    assert not Path(prepared).exists()
+    assert (source / "alias.py").is_symlink()
 
 
 def manifest_fixture(output, *, claimed_size=None, digest=True):
@@ -526,6 +556,38 @@ def test_backend_cannot_return_ungranted_language(tmp_path, monkeypatch):
     assert backend.calls[0][0].allowed_languages == ["go"]
     assert result.status == "error" and "language outside its grant" in result.error
     assert not result.scip_files
+
+
+@pytest.mark.parametrize("granted,extension,family", [
+    ("javascript", "js", "typescript"),
+    ("kotlin", "kt", "java"),
+    ("scala", "scala", "java"),
+])
+@pytest.mark.parametrize("unrelated_output", [False, True])
+def test_shared_indexer_family_preserves_raw_input_grant(
+    tmp_path, monkeypatch, granted, extension, family, unrelated_output
+):
+    from dep_preparation import PreparedDeps
+
+    Path(tmp_path, f"code.{extension}").write_text("// source fixture\n")
+    Path(tmp_path, "ungranted.py").write_text("x = 1\n")
+    prepare = Mock(return_value=PreparedDeps())
+    monkeypatch.setattr("isolated_runner.prepare_dependencies", prepare)
+    backend = FakeParser(language="python" if unrelated_output else family)
+    result = IsolatedParserRunner(
+        backend=backend, authorizer=NarrowingAuthorizer(allowed_languages=[granted])
+    ).run(str(tmp_path), "org/repo")
+    try:
+        assert prepare.call_args.args[1] == [granted]
+        assert backend.calls[0][0].allowed_languages == [granted]
+        if unrelated_output:
+            assert result.status == "error" and "language outside its grant" in result.error
+            assert not result.scip_files
+        else:
+            assert result.status == "complete", result.error
+            assert set(result.scip_files) == {family}
+    finally:
+        result.cleanup()
 
 
 def test_explicit_test_subprocess_enforces_granted_deadline(tmp_path, monkeypatch):

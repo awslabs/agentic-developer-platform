@@ -43,6 +43,11 @@ aws s3 cp "s3://${BUCKET}/daily/${TIMESTAMP}_gitlab_backup.tar" \
 # Download configuration files
 aws s3 cp "s3://${BUCKET}/config/${TIMESTAMP}_gitlab.rb" /tmp/gitlab.rb.restore
 aws s3 cp "s3://${BUCKET}/config/${TIMESTAMP}_gitlab-secrets.json" /tmp/gitlab-secrets.json.restore
+
+# Required when the saved gitlab.rb includes the managed container registry.
+if grep -Fxq "from_file '/etc/gitlab/adp-container-registry.rb'" /tmp/gitlab.rb.restore; then
+  aws s3 cp "s3://${BUCKET}/config/${TIMESTAMP}_adp-container-registry.rb" /tmp/adp-container-registry.rb.restore
+fi
 ```
 
 ### Step 3: Restore configuration (if instance is new/replaced)
@@ -51,6 +56,9 @@ aws s3 cp "s3://${BUCKET}/config/${TIMESTAMP}_gitlab-secrets.json" /tmp/gitlab-s
 # Only needed if this is a fresh instance or config was lost
 sudo cp /tmp/gitlab.rb.restore /etc/gitlab/gitlab.rb
 sudo cp /tmp/gitlab-secrets.json.restore /etc/gitlab/gitlab-secrets.json
+if grep -Fxq "from_file '/etc/gitlab/adp-container-registry.rb'" /tmp/gitlab.rb.restore; then
+  sudo install -m 0600 /tmp/adp-container-registry.rb.restore /etc/gitlab/adp-container-registry.rb
+fi
 sudo gitlab-ctl reconfigure
 ```
 
@@ -122,6 +130,6 @@ aws s3api head-object \
 
 ## Important Notes
 
-- `gitlab-backup` does NOT include `/etc/gitlab/gitlab.rb` or `/etc/gitlab/gitlab-secrets.json` — these are backed up separately to the `config/` prefix.
+- `gitlab-backup` does NOT include `/etc/gitlab/gitlab.rb`, `/etc/gitlab/gitlab-secrets.json` or the optional `adp-container-registry.rb` include. These are backed up separately to the `config/` prefix. Restore all referenced fragments from the same timestamp before reconfiguring.
 - `gitlab-secrets.json` contains encryption keys for CI/CD variables and 2FA. Without it, encrypted data in the database cannot be decrypted.
 - Always restore configuration files from the same timestamp as the database backup.

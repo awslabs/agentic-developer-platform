@@ -33,10 +33,18 @@ class OperationInstaller(Installer):
         )
 
 
-def preparation_plan(installer, schema):
+def preparation_plan(installer, schema, *, secret_generation=None):
     import re
 
     env = installer.env
+    secret_prefix = f"adp/{env['environment']}/superplane"
+    if secret_generation is not None:
+        require(
+            isinstance(secret_generation, str)
+            and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", secret_generation),
+            "Secret generation must be a bounded lowercase installation label",
+        )
+        secret_prefix += "/" + secret_generation
     require(
         isinstance(schema, str)
         and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema)
@@ -99,7 +107,7 @@ def preparation_plan(installer, schema):
             for kind in ("runtime", "migration", "skypilot")
         ],
         "secrets": {
-            kind: f"adp/{env['environment']}/superplane/{kind}-database"
+            kind: f"{secret_prefix}/{kind}-database"
             for kind in ("operation", "operation-worker", "domain")
         },
         "worker_secret": "superplane-paid-worker-db",
@@ -110,9 +118,12 @@ def preparation_plan(installer, schema):
         ],
         "backup_id": env["database"]["backup_id"],
     }
-    plan["marker"] = "adp-harness-installation-v1:" + digest(
-        {k: plan[k] for k in ("installation_id", "database", "schema", "roles")}
-    )
+    ownership = {k: plan[k] for k in ("installation_id", "database", "schema", "roles")}
+    if secret_generation is not None:
+        # A fresh credential family cannot reset passwords on roles created for
+        # another family. Harness verifies this marker inside its transaction.
+        ownership["secrets"] = plan["secrets"]
+    plan["marker"] = "adp-harness-installation-v1:" + digest(ownership)
     if env.get("paid_worker"):
         require(
             env["paid_worker"].get("operation_schema") == schema
@@ -309,8 +320,9 @@ def execute(installer, plan, approved, admin_url):
 
 def project_runtime_secrets(installer, plan, *, domain_dsn, operation_dsns, ca_pem):
     """Project authenticated roles without replacing an existing Secret."""
-    from .config import LABEL
     import base64
+
+    from .config import LABEL
 
     projections = {
         plan["worker_secret"]: {
@@ -368,6 +380,10 @@ def main(argv=None):
     for arg in ("environment", "release-lock", "output"):
         parser.add_argument("--" + arg, required=True, type=Path)
     parser.add_argument("--schema", required=True)
+    parser.add_argument(
+        "--secret-generation",
+        help="Select a reviewed secret family below the app prefix for a rebuilt database; existing secrets are never rotated",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--execute", action="store_true")
     mode.add_argument("--recover-lock", action="store_true")
@@ -382,7 +398,9 @@ def main(argv=None):
             installer = OperationInstaller(
                 env, lock, args.output.resolve(), control_plane_only=True
             )
-            plan = preparation_plan(installer, args.schema)
+            plan = preparation_plan(
+                installer, args.schema, secret_generation=args.secret_generation
+            )
             if installer.receipt_path.exists():
                 previous = load(installer.receipt_path)
                 require(
@@ -448,7 +466,7 @@ def main(argv=None):
                 )
             )
         return 0
-    except Exception:
+    except Exception:  # noqa: BLE001 - database/SDK errors may contain credentials.
         print(
             json.dumps(
                 {

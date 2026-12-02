@@ -41,7 +41,9 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
-from src.tasks import errors
+from starlette.concurrency import run_in_threadpool
+
+from src.tasks import errors, publication_status, validation_results
 from src.tasks.events import (
     encode_event,
     encode_heartbeat,
@@ -172,9 +174,15 @@ async def stream_events(
     # retryable.
     try:
         record = await request.recheck()
+        projection = await run_in_threadpool(validation_results.snapshot, store, record)
+        publication = await run_in_threadpool(publication_status.snapshot, store, record)
+        if projection is not None or publication is not None:
+            record = await request.recheck()
     except TaskStoreError:
         logger.warning("Task API stream refused: task storage unavailable", exc_info=True)
         raise errors.prerequisite_unavailable("Task storage is unavailable.") from None
+
+    from src.tasks.snapshot import artifact_evidence
 
     yield encode_snapshot(
         snapshot_frame(
@@ -183,6 +191,10 @@ async def stream_events(
             status=record.status,
             high_water_cursor=record.latest_event_cursor,
             oldest_event_cursor=record.oldest_event_cursor,
+            task_board=record.task_board,
+            validation_results=validation_results.for_record(projection, record),
+            publication_status=publication_status.for_record(publication, record),
+            **artifact_evidence(record),
         )
     )
 

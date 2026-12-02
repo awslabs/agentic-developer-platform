@@ -8,6 +8,7 @@ import boto3
 from fastapi import HTTPException
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity
+from src.auth.product_aws_authority import product_session_tags
 from src.internal.sts_assume_service import assume_role
 from src.shared.models.vault import UserCredential
 from src.shared.services.secrets_manager import SecretsManagerHelper
@@ -68,6 +69,7 @@ async def read(backend, product_id, project_id, binding_id, http):
                 user_id=backend.actor.user_id,
                 agent_id="l5-security",
                 task_id=binding_id,
+                **product_session_tags(credential, project_id),
                 label=credential.label,
                 session_policy=json.dumps(
                     {

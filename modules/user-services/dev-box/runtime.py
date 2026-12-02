@@ -224,6 +224,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
                         f"{gateway_arn}/GET/agent/crew/orchestration/*",
                         f"{gateway_arn}/POST/agent/crew/orchestration/flows/drafts",
                         f"{gateway_arn}/POST/agent/crew/orchestration/flows/drafts/preview",
+                        f"{gateway_arn}/POST/agent/crew/orchestration/owner-session",
                     ],
                 }
             ],
@@ -232,7 +233,11 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
     controller_attached = iam.list_attached_role_policies(RoleName=controller)
     require(not controller_attached.get("IsTruncated") and not controller_attached.get("AttachedPolicies"), "controller managed grants mismatch")
     policies = iam.list_role_policies(RoleName=controller)
-    expected_controller_policies = {"owned-host-lifecycle", "selected-ebs-key-only"}
+    # checkpoint-health-metrics is created unconditionally alongside the controller role
+    # (infra/alarms.tf): the controller publishes the Crew-home backup gauge with its own
+    # fenced role. It was added to the module without being registered here, so this
+    # read-back refused every release with "controller policies mismatch".
+    expected_controller_policies = {"owned-host-lifecycle", "selected-ebs-key-only", "checkpoint-health-metrics"}
     if run_table_arn:
         expected_controller_policies.add("owner-bound-host-runs")
     require(not policies.get("IsTruncated") and set(policies.get("PolicyNames", [])) == expected_controller_policies, "controller policies mismatch")

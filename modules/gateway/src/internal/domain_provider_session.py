@@ -1,6 +1,7 @@
 """Short-lived provider sessions derived exclusively from a live paid operation."""
 
 import asyncio
+import hashlib
 import json
 import re
 from dataclasses import replace
@@ -139,6 +140,198 @@ async def verify_cleanup_session(result, entry_identity, entry_arn, region):
             raise HTTPException(403, REFUSED)
 
 
+async def product_preflight(db, sm, binding, operation, credential_id, account):
+    """Read the current Product run and connection, never the approver's vault."""
+    from src.auth.product_aws_authority import connection_for_product, current_project
+    from src.products.models import ProjectRun
+    from src.products.work_scope import resolve_project
+
+    parameters = harness("identity").decode_payload(operation["request_payload"]).parameters
+    run_id = parameters.get("product_run_id")
+    if not isinstance(run_id, str) or not 1 <= len(run_id) <= 255:
+        raise HTTPException(403, REFUSED)
+    identity = await current_human_identity(db, subject=operation["requester"], adp_org_id=binding.adp_org_id)
+    if (
+        identity.get("subject") != operation["requester"]
+        or identity.get("adp_org_id") != binding.adp_org_id
+        or identity.get("principal_type") != "human"
+        or identity.get("active") is not True
+        or identity.get("enabled") is not True
+        or not identity.get("membership_id")
+    ):
+        raise HTTPException(403, REFUSED)
+    user = await db.scalar(
+        select(User)
+        .join(TenantMembership, TenantMembership.user_id == User.id)
+        .where(
+            TenantMembership.id == identity["membership_id"],
+            TenantMembership.tenant_id == binding.adp_org_id,
+            TenantMembership.revoked_at.is_(None),
+            User.org_id == binding.adp_org_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if user is None or user.user_kind != "human" or user.is_shadow:
+        raise HTTPException(403, REFUSED)
+    run = await db.get(ProjectRun, (binding.adp_org_id, run_id), populate_existing=True)
+    if run is None or run.owner_user_id != user.id or run.tenant_id != binding.adp_org_id:
+        raise HTTPException(403, REFUSED)
+    project = await resolve_project(db, tenant_id=binding.adp_org_id, product_id=run.product_id, project_id=run.project_id)
+    if project.relationship_revision != run.relationship_revision:
+        raise HTTPException(403, REFUSED)
+    await current_project(db, org_id=binding.adp_org_id, product_id=run.product_id, project_id=run.project_id)
+    credential = await connection_for_product(
+        db,
+        credential_id=credential_id,
+        product_id=run.product_id,
+        org_id=binding.adp_org_id,
+        user_id=user.id,
+    )
+    scopes = credential.scopes or {}
+    role = scopes.get("role_arn")
+    if (
+        credential.agent_consent is not True
+        or credential.user_id is not None
+        or credential.product_id != run.product_id
+        or scopes.get("account_id") != account
+        or not isinstance(role, str)
+        or not re.fullmatch(r"arn:aws:iam::" + re.escape(account) + r":role/[A-Za-z0-9+=,.@_/-]+", role)
+    ):
+        raise HTTPException(403, REFUSED)
+    evidence = verified_connection_evidence(credential)
+    secret_version = evidence[1]
+    if await asyncio.to_thread(sm.current_version_id, credential.secret_arn) != secret_version:
+        raise HTTPException(403, REFUSED)
+    try:
+        raw, served_version = await asyncio.to_thread(sm.get_secret_at_version, credential.secret_arn, secret_version)
+        if served_version != secret_version:
+            raise HTTPException(403, REFUSED)
+        selected_role, _, selected_account = connection_material(json.loads(raw), scopes, credential)
+        if (selected_role, selected_account) != (role, account):
+            raise HTTPException(403, REFUSED)
+    except HTTPException as error:
+        if error.status_code >= 500:
+            raise
+        raise HTTPException(403, REFUSED) from None
+    except Exception:
+        raise HTTPException(403, REFUSED) from None
+    if (
+        verified_connection_evidence(credential) != evidence
+        or await asyncio.to_thread(sm.current_version_id, credential.secret_arn) != secret_version
+    ):
+        raise HTTPException(403, REFUSED)
+    return {"product_id": run.product_id, "project_id": run.project_id, "product_run_id": run_id, "role_arn": role}
+
+
+async def registered_product_session(request, body, db, sm, *, initial, target, product, credential_id, account, label, deadline):
+    from src.products.models import ProjectRun
+    from src.shared.models.vault import UserCredential
+
+    binding, principal, _, _, operation, _ = initial
+    authority = snapshot(initial)
+
+    async def refresh(*, expiry=None):
+        latest = await current(request, body.operation_id)
+        if snapshot(latest) != authority or session_deadline(latest[3], latest[4], latest[5], require_session=expiry is None) < deadline:
+            raise HTTPException(403, REFUSED)
+        if expiry is not None and not datetime.now(UTC) < expiry <= deadline:
+            raise HTTPException(403, REFUSED)
+        if await product_preflight(db, sm, binding, operation, credential_id, account) != product:
+            raise HTTPException(403, REFUSED)
+        from src.internal.domain_registered_target import registered_target
+
+        if await registered_target(binding, operation, account=account, credential_id=credential_id, region=body.region) != target:
+            raise HTTPException(403, REFUSED)
+        if snapshot(await current(request, body.operation_id)) != authority:
+            raise HTTPException(403, REFUSED)
+
+    await refresh()
+    run = await db.get(ProjectRun, (binding.adp_org_id, product["product_run_id"]), populate_existing=True)
+    credential = await db.get(UserCredential, credential_id, populate_existing=True)
+    if (
+        run is None
+        or credential is None
+        or run.owner_user_id is None
+        or credential.user_id is not None
+        or credential.agent_consent is not True
+        or credential.product_id != product["product_id"]
+        or credential.org_id != binding.adp_org_id
+        or (credential.scopes or {}).get("role_arn") != target["role_arn"]
+        or (credential.scopes or {}).get("account_id") != account
+    ):
+        raise HTTPException(403, REFUSED)
+    evidence = verified_connection_evidence(credential)
+    try:
+        raw, version = await asyncio.to_thread(sm.get_secret_at_version, credential.secret_arn, evidence[1])
+        if version != evidence[1]:
+            raise HTTPException(403, REFUSED)
+        role, external_id, selected_account = connection_material(json.loads(raw), credential.scopes or {}, credential)
+        if (role, selected_account) != (target["role_arn"], account):
+            raise HTTPException(403, REFUSED)
+    except HTTPException as error:
+        if error.status_code >= 500:
+            raise
+        raise HTTPException(403, REFUSED) from None
+    except Exception:
+        raise HTTPException(403, REFUSED) from None
+    await refresh()
+    if verified_connection_evidence(credential) != evidence:
+        raise HTTPException(403, REFUSED)
+    issued_at = datetime.now(UTC)
+    result = await asyncio.to_thread(
+        assume_role,
+        role_arn=role,
+        external_id=external_id,
+        session_duration_seconds=900,
+        default_region=body.region,
+        user_id=run.owner_user_id,
+        agent_id="superplane-operation",
+        task_id=body.operation_id,
+        label=label,
+        aws_region=body.region,
+        product_id=product["product_id"],
+        project_id=product["project_id"],
+        tenant_id=binding.adp_org_id,
+        run_id=product["product_run_id"],
+    )
+    expiry = verify_session(result, role, deadline, issued_at=issued_at)
+    await refresh(expiry=expiry)
+    if verified_connection_evidence(credential) != evidence:
+        raise HTTPException(403, REFUSED)
+    from src.internal.credential_routes import _write_audit
+
+    await _write_audit(
+        db,
+        event_type="paid_provider_session_issued",
+        org_id=binding.adp_org_id,
+        actor_id=principal,
+        details={
+            "operation_id": body.operation_id,
+            "credential_id": credential_id,
+            "product_run_id": product["product_run_id"],
+            "expires_at": expiry.isoformat(),
+        },
+    )
+    await db.commit()
+    await refresh(expiry=expiry)
+    return {
+        "version": 1,
+        "operation_id": body.operation_id,
+        "credential_id": credential_id,
+        "role_arn": role,
+        "account_id": account,
+        "region": body.region,
+        "assumed_role_arn": result.assumed_role_arn,
+        "assumed_role_id": result.assumed_role_id,
+        "access_key_id": result.access_key_id,
+        "secret_access_key": result.secret_access_key,
+        "session_token": result.session_token,
+        "expiration": expiry.isoformat(),
+        "authority_expires_at": deadline.isoformat(),
+        "access_entry_arn": None,
+    }
+
+
 async def provider_session(request, body, db, sm, *, preflight_only=False):
     initial = await current(request, body.operation_id)
     binding, principal, _, grant, operation, lease = initial
@@ -146,9 +339,69 @@ async def provider_session(request, body, db, sm, *, preflight_only=False):
 
     await verify_preparation(binding, operation, db)
     await verify_repair_delivery(binding, operation)
-    (credential_id, service, label), account = sealed_target(operation, body.region)
+    identity = harness("identity")
+    registered = identity.decode_payload(operation["request_payload"]).parameters.get("product_run_id") is not None
+    if registered:
+        (credential_id, service, label) = identity.admitted_credential_reference(operation["request_payload"], operation["plan_digest"])
+        provider, account = identity.admitted_credential_target(operation["request_payload"], operation["plan_digest"])
+        if (
+            service != "aws"
+            or provider != "aws"
+            or (not preflight_only and (body.region is None or getattr(body, "access_entry_arn", None) is not None))
+        ):
+            raise HTTPException(403, REFUSED)
+        from src.internal.domain_registered_target import FIELDS, registered_target
+
+        target = await registered_target(binding, operation, account=account, credential_id=credential_id, region=body.region)
+        target_binding = {field: target[field] for field in FIELDS}
+    else:
+        if body.region is None:
+            raise HTTPException(403, REFUSED)
+        (credential_id, service, label), account = sealed_target(operation, body.region)
     deadline = session_deadline(grant, operation, lease, require_session=not preflight_only)
     authority = snapshot(initial)
+    if registered:
+        product = await product_preflight(db, sm, binding, operation, credential_id, account)
+        if (product["product_id"], product["project_id"], product["role_arn"]) != (target["product_id"], target["project_id"], target["role_arn"]):
+            raise HTTPException(403, REFUSED)
+        if not preflight_only:
+            return await registered_product_session(
+                request,
+                body,
+                db,
+                sm,
+                initial=initial,
+                target=target,
+                product=product,
+                credential_id=credential_id,
+                account=account,
+                label=label,
+                deadline=deadline,
+            )
+        latest = await current(request, body.operation_id)
+        if snapshot(latest) != authority or session_deadline(latest[3], latest[4], latest[5], require_session=False) < deadline:
+            raise HTTPException(403, REFUSED)
+        if await product_preflight(db, sm, binding, operation, credential_id, account) != product:
+            raise HTTPException(403, REFUSED)
+        if await registered_target(binding, operation, account=account, credential_id=credential_id, region=body.region) != target:
+            raise HTTPException(403, REFUSED)
+        if snapshot(await current(request, body.operation_id)) != authority:
+            raise HTTPException(403, REFUSED)
+        return {
+            "version": 2,
+            "admits_work": False,
+            "operation_id": body.operation_id,
+            "org_id": binding.org_id,
+            "workspace_id": operation["workspace_id"],
+            "credential_id": credential_id,
+            "account_id": account,
+            "authority_expires_at": deadline.isoformat(),
+            "binding_digest": hashlib.sha256(json.dumps(target_binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            "registered_target": target,
+            "adp_org_id": binding.adp_org_id,
+            **product,
+            "checks": {"product_worker_delivery": False, "consent": True},
+        }
     from src.internal.domain_provider_cleanup import cleanup_policy
 
     entry_arn = getattr(body, "access_entry_arn", None)

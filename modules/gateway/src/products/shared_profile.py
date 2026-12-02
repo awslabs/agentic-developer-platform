@@ -9,13 +9,16 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 from sqlalchemy import select
 
+from src.gitlab.ci_schema import CiSettings
+from src.products.delivery_profile import DeliveryPatch
 from src.products.models import ProductProjectBinding, ProductSourceBinding, Project
 
 ResourceID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 EnvironmentID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
+ProfileLinkID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
 Section = Literal["repositories", "environments", "backlog", "knowledge"]
 
 
@@ -29,8 +32,23 @@ class NamedEnvironment(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=200)
     environment_class: Literal["development", "test", "staging", "production", "other"]
-    resource_id: ResourceID
+    resource_id: ResourceID | None = None
     deployment_target: str = Field(default="", max_length=512)
+
+
+class ProfileLink(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    label: str = Field(min_length=1, max_length=200)
+    provider: Literal["jira", "github", "gitlab"]
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def safe_link(cls, value):
+        parsed = HttpUrl(value)
+        if parsed.scheme != "https" or parsed.username or parsed.password or "\\" in value or any(c.isspace() or ord(c) < 32 for c in value):
+            raise ValueError("Use an HTTPS link without embedded credentials")
+        return str(parsed)
 
 
 class SharedProfilePatch(BaseModel):
@@ -38,7 +56,11 @@ class SharedProfilePatch(BaseModel):
     repositories: dict[ResourceID, RepositorySettings] = Field(default_factory=dict, max_length=200)
     default_repository: ResourceID | None = None
     environments: dict[EnvironmentID, NamedEnvironment | None] = Field(default_factory=dict, max_length=200)
+    backlog_links: dict[ProfileLinkID, ProfileLink | None] = Field(default_factory=dict, max_length=200)
+    plan_links: dict[ProfileLinkID, ProfileLink | None] = Field(default_factory=dict, max_length=200)
     not_applicable: list[Section] | None = Field(default=None, max_length=4)
+    gitlab_ci: CiSettings | None = None
+    delivery: DeliveryPatch | None = None
 
     @model_validator(mode="after")
     def distinct_sections(self):
@@ -73,6 +95,7 @@ async def product_bindings(db, product):
                 ProductSourceBinding.unlinked_at.is_(None),
             )
             .order_by(ProductSourceBinding.created_at, ProductSourceBinding.id)
+            .execution_options(populate_existing=True)
         )
     ).all()
 
@@ -165,7 +188,7 @@ def environments(settings, resources):
                 }
     result.update(settings.get("environments", {}))
     allowed = {r["id"] for r in resources if r["kind"] in ("environment", "deployment_application")}
-    return {key: value for key, value in result.items() if value and value["resource_id"] in allowed}
+    return {key: value for key, value in result.items() if value and (not value.get("resource_id") or value["resource_id"] in allowed)}
 
 
 async def apply_patch(db, actor, product, patch):
@@ -194,14 +217,36 @@ async def apply_patch(db, actor, product, patch):
             raise HTTPException(404, detail={"code": "not_found"})
         if value is None and eid not in current_environments and settings.get("environments", {}).get(eid, "absent") is not None:
             raise HTTPException(404, detail={"code": "not_found"})
-        if value and by_id.get(value["resource_id"], {}).get("kind") not in ("environment", "deployment_application"):
+        if value and value.get("resource_id") and by_id.get(value["resource_id"], {}).get("kind") not in ("environment", "deployment_application"):
             raise HTTPException(422, detail={"code": "profile_environment_unavailable"})
         settings.setdefault("environments", {})[eid] = value
     named = environments(settings, resources)
     if patch.get("environments") and (len(named) > 200 or len({v["name"].casefold() for v in named.values()}) != len(named)):
         raise HTTPException(422, detail={"code": "profile_environment_names_must_be_unique"})
+    if patch.get("delivery") is not None or patch.get("environments"):
+        from src.products.delivery_profile import apply as apply_delivery
+
+        apply_delivery(settings, patch.get("delivery") or {}, resources, current_environments, named)
+    for field, error_code in (
+        ("backlog_links", "profile_backlog_labels_must_be_unique"),
+        ("plan_links", "profile_plan_labels_must_be_unique"),
+    ):
+        if field not in patch:
+            continue
+        links = settings.setdefault(field, {})
+        for lid, value in patch[field].items():
+            if value is None:
+                links.pop(lid, None)
+            else:
+                links[lid] = value
+        if len(links) > 200 or len({v["label"].casefold() for v in links.values()}) != len(links):
+            raise HTTPException(422, detail={"code": error_code})
     if patch.get("not_applicable") is not None:
         settings["not_applicable"] = patch["not_applicable"]
+    if patch.get("gitlab_ci") is not None:
+        from src.gitlab.ci_config import configure
+
+        settings["gitlab_ci"] = await configure(db, actor, product, patch["gitlab_ci"], resources, settings)
     return settings
 
 
@@ -213,7 +258,7 @@ def completion(product, resources, settings, named, knowledge_count=None):
             for r in resources
         ),
         "environments": bool(named),
-        "backlog": any(r["kind"] in ("tracker", "tracker_team") for r in resources),
+        "backlog": bool(settings.get("backlog_links")) or any(r["kind"] in ("tracker", "tracker_team") for r in resources),
         "knowledge": any(r["kind"] == "document" for r in resources) or bool(knowledge_count),
     }
     sections = [
@@ -256,6 +301,9 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
             for binding, _ in await product_bindings(db, product)
         ]
     configured_environments = environments(settings, configured_resources)
+    from src.gitlab.ci_config import view as ci_view
+    from src.products.delivery_profile import view as delivery_view
+
     return {
         "product_id": product.id,
         "revision": product.revision,
@@ -264,6 +312,11 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
             {key: value for key, value in resource.items() if key not in {"environment", "environment_selections"}} for resource in resources
         ],
         "environments": [{"id": eid, **value} for eid, value in named.items()],
+        # These are Product metadata, not verified sources or credential grants.
+        "backlog_links": [{"id": lid, **value} for lid, value in settings.get("backlog_links", {}).items()],
+        "plan_links": [{"id": lid, **value} for lid, value in settings.get("plan_links", {}).items()],
         "not_applicable": settings.get("not_applicable", []),
+        "delivery": delivery_view(settings, resources, named),
+        "gitlab_ci": await ci_view(db, actor, product, resources, settings),
         "completion": completion(product, configured_resources, settings, configured_environments, knowledge_count),
     }

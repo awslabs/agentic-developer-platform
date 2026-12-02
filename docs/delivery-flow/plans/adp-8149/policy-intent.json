@@ -1,0 +1,46 @@
+{
+  "status": "proposed_not_authorized",
+  "proposed_execution_policy": {
+    "schema_version": 1,
+    "org_id": "aws-e",
+    "team_ids": [],
+    "repository_ids": [
+      "aws-e/adp"
+    ],
+    "environment_connection_ids": [],
+    "allowed_actions": [
+      "develop",
+      "review",
+      "repair",
+      "merge",
+      "evaluate",
+      "deploy",
+      "operate"
+    ],
+    "human_gates": [],
+    "evaluation_acceptance": {
+      "adp-8149/epic-8149/w1/evidence": "machine",
+      "adp-8149/epic-8149/w2/evidence": "machine",
+      "adp-8149/epic-8149/w3/evidence": "machine"
+    },
+    "expires_at": "2026-11-25T07:06:44Z",
+    "limits": {
+      "max_spend_usd": "1700",
+      "max_wall_clock_seconds": 1209600,
+      "max_attempts_per_node": 3,
+      "max_concurrent_actions": 5
+    }
+  },
+  "evaluation_issues": [
+    "https://github.com/aws-e/adp/issues/9802",
+    "https://github.com/aws-e/adp/issues/9803",
+    "https://github.com/aws-e/adp/issues/9804"
+  ],
+  "unresolved_bindings": [],
+  "financial_limits_status": "separate accepted-plan financial API; not applied by draft registration",
+  "proposed_financial_limits": {
+    "max_spend_usd": "1700",
+    "max_chain_spend_usd": "1700",
+    "max_run_spend_usd": "200"
+  }
+}

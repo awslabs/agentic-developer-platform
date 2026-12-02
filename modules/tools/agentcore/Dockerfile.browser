@@ -1,7 +1,8 @@
 FROM public.ecr.aws/docker/library/python:3.13-slim@sha256:7c61056e61ac89e852de05f3dc6fa51a6dd2181797bceed46aa725dd7cb2cd3b
 # Reuse the reviewed, exact-source CPython backports used by the gateway.
 COPY modules/gateway/security/stdlib/ /opt/adp-stdlib-security/
-RUN apt-get update && apt-get install -y --no-install-recommends patch \
+# Playwright's bundled Node driver needs libatomic even when Chromium runs remotely.
+RUN apt-get update && apt-get install -y --no-install-recommends patch libatomic1 \
     && python /opt/adp-stdlib-security/apply.py \
     && python /opt/adp-stdlib-security/check.py \
     && apt-get purge -y patch && apt-get clean && rm -rf /var/lib/apt/lists/*
@@ -13,4 +14,6 @@ COPY modules/tools/adp_tools/ /app/adp_tools/
 COPY modules/tools/agentcore/agentcore_tools/ /app/agentcore_tools/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app
 USER 1001:1001
+# Exercise the real driver under the runtime user without starting a browser or AWS session.
+RUN python -c "from playwright.sync_api import sync_playwright; driver = sync_playwright().start(); driver.stop()"
 CMD ["python3", "-m", "agentcore_tools.browser_http"]

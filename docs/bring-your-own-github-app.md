@@ -104,6 +104,7 @@ re-prompts for permissions.
 | Checks | **Read and write** | agents publish check runs (pass/fail gates) |
 | Actions | **Read and write** | agents inspect workflow runs, logs and artifacts, and dispatch, rerun or cancel CI workflows |
 | Workflows | **Read and write** | agents publish workflow repairs under `.github/workflows/` |
+| Deployments | **Read** | Engineering Insights reads deployment environments, commit references and outcomes |
 | Metadata | **Read** | mandatory baseline (GitHub forces it) |
 
 Agent tokens are narrowed to the repository assigned to the run. `Actions`
@@ -112,8 +113,10 @@ publishing changes under `.github/workflows/`. These are separate GitHub grants.
 Accepted orchestration policies and independent reviewer tokens retain their
 narrower permission sets; enabling the default does not override those policies.
 
-For an existing App, enable both permissions in **Permissions & events**, then
-accept any requested permission update on its installation. An App's configured
+For an existing App, enable missing permissions in **Permissions & events** and
+**Save changes**. Then an installation owner must approve the requested update
+under **Settings → GitHub Apps → Installed GitHub Apps → Configure**. Selecting
+repositories alone does not request or approve new permissions. An App's configured
 permissions and its installation's approved permissions must both include the
 new grants. Existing agent tokens need renewal (or a new run) after the gateway
 update. The Connections configuration check identifies missing App grants.

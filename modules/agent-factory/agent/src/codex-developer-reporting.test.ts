@@ -53,6 +53,33 @@ test('failure updates the same issue comment and closes the live stream without 
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
+test.each(['agent-codex-developer', 'agent-codex-architect', 'agent-codex-reviewer'])(
+  '%s only receives recovery guidance when it is the developer', async persona => {
+    process.env.ADP_DEVELOPER_RECOVERY_CONTEXT = JSON.stringify({
+      previous_run_id: 'orch:11111111-1111-4111-8111-111111111111', previous_attempt: 1,
+      failure_decision_id: '22222222-2222-4222-8222-222222222222', failure_category: 'unknown',
+    });
+    try {
+      const reporter = await createCodexDeveloperReporter({ ...context, persona });
+      if (persona === 'agent-codex-developer') {
+        expect(reporter.recoveryContext).toContain('orch:11111111-1111-4111-8111-111111111111');
+        expect(reporter.recoveryContext).toContain('accepted story and current issue amendments');
+        expect(reporter.recoveryContext).toContain('Preserve explicit approval, data and deployment boundaries');
+      } else expect(reporter.recoveryContext).toBeUndefined();
+      await reporter.finish({ summary: 'Checkpoint retained.' });
+    } finally { delete process.env.ADP_DEVELOPER_RECOVERY_CONTEXT; }
+  },
+);
+
+test('malformed recovery metadata does not prevent native development', async () => {
+  process.env.ADP_DEVELOPER_RECOVERY_CONTEXT = '{invalid';
+  try {
+    const reporter = await createCodexDeveloperReporter(context);
+    expect(reporter.recoveryContext).toBe('');
+    await reporter.finish({ summary: 'Checkpoint retained.' });
+  } finally { delete process.env.ADP_DEVELOPER_RECOVERY_CONTEXT; }
+});
+
 test('requires a genuine invocation and redacts credentials from public updates', async () => {
   expect(publicDeveloperText('key=private-test-token-value')).not.toContain('private-test-token-value');
   delete process.env.ADP_MESSAGE_ID;
@@ -60,12 +87,22 @@ test('requires a genuine invocation and redacts credentials from public updates'
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-test('a failed final publication can still be reported as failure', async () => {
+test('an optional final comment outage does not turn completed work into failure', async () => {
   const reporter = await createCodexDeveloperReporter(context);
   fetchMock.mockResolvedValueOnce({ ok: false, status: 503, text: async () => 'unavailable' });
-  await expect(reporter.finish({ summary: 'Implementation finished', prUrl: 'https://github.com/acme/repository/pull/9' })).rejects.toThrow('Comment update failed');
+  await expect(reporter.finish({ summary: 'Implementation finished', prUrl: 'https://github.com/acme/repository/pull/9' })).resolves.toBeUndefined();
   await reporter.fail(new Error('Could not publish the final outcome'));
-  expect(fetchMock.mock.calls.some(([, init]) => JSON.parse(init.body).body?.includes('Could not publish the final outcome'))).toBe(true);
+  expect(fetchMock.mock.calls.some(([, init]) => JSON.parse(init.body).body?.includes('Could not publish the final outcome'))).toBe(false);
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test('an unavailable initial comment does not prevent the worker from starting', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 403, text: async () => 'rate limited' });
+  const reporter = await createCodexDeveloperReporter(context);
+  reporter.explanation('Implementation continues while GitHub is unavailable.');
+  await reporter.finish({ summary: 'Implementation finished' });
+  expect(events.publish).toHaveBeenCalledWith('Implementation continues while GitHub is unavailable.');
+  expect(fs.writeFileSync).toHaveBeenCalledWith('/tmp/adp-result-metadata.json', expect.stringContaining('"session_completed":true'), { mode: 0o600 });
 });
 
 test('reviewer uses its own persona and publishes tool activity to the live UI stream', async () => {

@@ -45,11 +45,19 @@ def digest(value):
     ).hexdigest()
 
 
-def review_terms(value, runtime_amendment):
+def review_terms(value, runtime_amendment, *, provenance_assumption=None):
     from .bootstrap_provenance_assumption import FIELD, metadata
 
     closure_sha256 = digest(validate(value))
     assumption = metadata(closure_sha256)
+    if provenance_assumption is not None:
+        from .bootstrap_diagnostic_attestation import validate as validate_attestation
+
+        # Existing exact legacy acceptance cannot be replaced by a caller profile.
+        require(assumption is None)
+        assumption = validate_attestation(
+            provenance_assumption, closure_sha256=closure_sha256
+        )
     return {
         "version": 1,
         "kind": "settled-bootstrap-review-v1",
@@ -305,11 +313,21 @@ async def read(connection, operation, lease, call):
         call["fence_token"],
         lease["fence_token"],
     )
+    unstarted_retries = (
+        await repeated.read_unstarted_retries(connection, operation, lease, call, prior)
+        if prior is not None
+        else []
+    )
     value = validate(
         snapshot(
             {
                 "kind": repeated.KIND if prior is not None else KIND,
                 **({"predecessor": prior} if prior is not None else {}),
+                **(
+                    {"unstarted_retries": unstarted_retries}
+                    if unstarted_retries
+                    else {}
+                ),
                 "operation": {k: operation[k] for k in OPERATION_FIELDS},
                 "lease": dict(lease),
                 "call": dict(call),

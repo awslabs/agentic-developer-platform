@@ -62,6 +62,7 @@ get ``None`` from :meth:`ReservationStore.reserve` to signal exactly that.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -291,11 +292,10 @@ for i = 1, #KEYS do
             redis.call('HDEL', KEYS[i], 'pending:' .. request_id)
             redis.call('HDEL', KEYS[i], 'bounded:' .. request_id)
             redis.call('HDEL', KEYS[i], 'unbounded:' .. request_id)
-            local retained = false
-            for _, field in ipairs(redis.call('HKEYS', KEYS[i])) do
-                if string.sub(field, 1, 9) == 'retained:' then retained = true end
-            end
-            if not retained and redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
+            -- Retained holds make their key persistent when admitted. Preserve
+            -- every persistent key without scanning unrelated request fields.
+            local key_ttl = redis.call('TTL', KEYS[i])
+            if key_ttl >= 0 and key_ttl < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
             adjusted = adjusted + 1
         elseif redis.call('HEXISTS', KEYS[i], '__initialized__') == 0 then
             -- Strict accounting is not a disposable settlement-lag cache.
@@ -564,36 +564,45 @@ class ReservationStore:
         """
         await (await self._get_client()).eval(script, len(targets), *[target.key() for target in targets], request_id, str(amount), self._clock())
 
-    async def observe(self, request_id: str, targets: list[ReservationTarget]) -> bool:
-        """Record an unbounded call while enforcement is off, without cap checks.
+    async def observe(self, request_id: str, targets: list[ReservationTarget], *, maximum_usd: Decimal | None = None) -> bool:
+        """Record exposure while enforcement is off, without checking spending caps.
 
-        The zero field is a placeholder, never a usage receipt: the expired
-        pending marker makes strict reads UNKNOWN until actual usage settles.
+        A verified provider ceiling remains a reservation, including after a
+        failed finalizer. Without one, zero is only an unknown placeholder.
         Preserve all earlier holds and unknown entries, including expired ones.
         Missing initialization is never manufactured by this path.
         """
+        if maximum_usd is not None and (not maximum_usd.is_finite() or maximum_usd <= 0):
+            return False
         if not targets:
             return True
         script = """
         local now = tonumber(ARGV[2])
+        local maximum = ARGV[3]
         for i = 1, #KEYS do
-            local ttl = tonumber(ARGV[1 + 2 * i])
-            if redis.call('HEXISTS', KEYS[i], 'retained:' .. ARGV[1]) == 1
-                or redis.call('EXISTS', KEYS[i] .. ':settled:' .. ARGV[1]) == 1 then return 0 end
+            for _, prefix in ipairs({'', 'pending:', 'bounded:', 'unbounded:', 'retained:'}) do
+                if redis.call('HEXISTS', KEYS[i], prefix .. ARGV[1]) == 1 then return 0 end
+            end
+            if redis.call('EXISTS', KEYS[i] .. ':settled:' .. ARGV[1]) == 1 then return 0 end
         end
         for i = 1, #KEYS do
-            local ttl = tonumber(ARGV[1 + 2 * i])
-            redis.call('HSET', KEYS[i], ARGV[1], '0:' .. (now + ttl))
-            redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
-            if ARGV[2 + 2 * i] == '1' then
+            local ttl = tonumber(ARGV[2 + 2 * i])
+            local previous_ttl = redis.call('TTL', KEYS[i])
+            redis.call('HSET', KEYS[i], ARGV[1], (maximum ~= '' and maximum or '0') .. ':' .. (now + ttl))
+            if maximum ~= '' then
+                redis.call('HSET', KEYS[i], 'bounded:' .. ARGV[1], '0:' .. (now + ttl))
+            else
+                redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
+            end
+            if ARGV[3 + 2 * i] == '1' then
                 redis.call('HSET', KEYS[i], 'retained:' .. ARGV[1], '0:' .. now)
                 redis.call('PERSIST', KEYS[i])
             end
-            local retained = false
-            for _, field in ipairs(redis.call('HKEYS', KEYS[i])) do
-                if string.sub(field, 1, 9) == 'retained:' then retained = true end
+            -- Existing persistent keys retain their obligations. New and
+            -- expiring ordinary keys still receive their bounded retention.
+            if ARGV[3 + 2 * i] ~= '1' and previous_ttl ~= -1 and previous_ttl < ttl then
+                redis.call('EXPIRE', KEYS[i], ttl)
             end
-            if not retained and redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
         end
         return 1
         """
@@ -606,6 +615,7 @@ class ReservationStore:
                     *[t.key() for t in targets],
                     request_id,
                     self._clock(),
+                    str(maximum_usd) if maximum_usd is not None else "",
                     *[value for t in targets for value in (self._ttl_for(t), int(t.retain_until_settlement))],
                 )
             )
@@ -807,7 +817,98 @@ class ReservationStore:
     async def unresolved_requests(self, target: ReservationTarget) -> list[str]:
         """IDs only; the caller must obtain actual amounts from trusted receipts."""
         entries = await (await self._get_client()).hgetall(target.key())
-        return sorted({field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "bounded:"))})
+        return sorted({field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "bounded:", "unbounded:"))})
+
+    async def reconcile_observed_receipt(self, request_id: str, actual_usd: Decimal, target: ReservationTarget) -> bool:
+        """Settle an off-mode observation only from its owner's scoped receipt.
+
+        Unlike bounded settlement, this needs an actual trusted charge. Never
+        create a missing entry, revive an expired one, or release a Project hold.
+        An exact replay succeeds so a SQL rollback after the Redis write can be
+        retried without losing the gap's recovery path.
+        """
+        lifetime = target.entity_type in {"run", "chain"} and target.period_type == "run" and target.period_start == "lifetime"
+        if not actual_usd.is_finite() or actual_usd < 0 or not (self._is_flow_meter(target) or lifetime) or request_id == "__initialized__":
+            return False
+        script = """
+        local key, id, now = KEYS[1], ARGV[1], tonumber(ARGV[3])
+        local value = redis.call('HGET', key, id)
+        if not value or redis.call('HEXISTS', key, 'retained:' .. id) == 1 then return 0 end
+        if redis.call('HEXISTS', key, 'pending:' .. id) == 1
+            or redis.call('HEXISTS', key, 'bounded:' .. id) == 1 then return 0 end
+        local anchor = redis.call('HGET', key, '__initialized__')
+        if ARGV[4] ~= '1' and not anchor then return 0 end
+        local function parse(entry)
+            local a, d = string.match(entry, '^([^:]+):([^:]+)$')
+            a, d = tonumber(a), tonumber(d)
+            if not a or not d or a ~= a or d ~= d or a < 0 or d < 0
+                or a == math.huge or d == math.huge then return nil end
+            return a, d
+        end
+        local a = parse(anchor or '0:0')
+        local amount, deadline = parse(value)
+        if a ~= 0 or not amount or deadline <= now then return 0 end
+        local marker = redis.call('HGET', key, 'unbounded:' .. id)
+        if not marker then
+            if amount == tonumber(ARGV[2]) then return 1 else return 0 end
+        end
+        -- observe() writes a zero placeholder; any other shape needs diagnosis.
+        local marker_amount = parse(marker)
+        if amount ~= 0 or marker_amount ~= 0 then return 0 end
+        redis.call('HSET', key, id, ARGV[2] .. ':' .. deadline)
+        redis.call('HDEL', key, 'unbounded:' .. id)
+        return 1
+        """
+        return bool(
+            await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), self._clock(), "1" if lifetime else "0")
+        )
+
+    async def restore_missing_observation(self, request_id: str, actual_usd: Decimal, target: ReservationTarget, *, observed_at: float) -> bool:
+        """Debit a scoped durable receipt after its initial observation failed.
+
+        Caller must verify the unresolved SQL gap and matching usage identity.
+        Only a missing field in a live, unseeded counter can be added. Existing
+        fields/markers, lost counters and historical aggregates are untouched.
+        The original request time bounds retention; recovery never grants a new
+        lifetime or changes the key TTL. Exact replays use normal reconciliation.
+        """
+        lifetime = target.entity_type in {"run", "chain"} and target.period_type == "run" and target.period_start == "lifetime"
+        now = self._clock()
+        if (
+            not actual_usd.is_finite()
+            or actual_usd < 0
+            or not math.isfinite(observed_at)
+            or observed_at > now
+            or not (self._is_flow_meter(target) or lifetime)
+            or request_id.startswith(("__", "recovery-"))
+        ):
+            return False
+        deadline = observed_at + self._ttl_for(target)
+        if deadline <= now:
+            return False
+        script = """
+        local key, id, now = KEYS[1], ARGV[1], tonumber(ARGV[3])
+        local ttl = redis.call('PTTL', key)
+        if ttl <= 0 or redis.call('HEXISTS', key, '__historical_spend__') == 1 then return 0 end
+        for _, prefix in ipairs({'', 'unbounded:', 'pending:', 'bounded:', 'retained:'}) do
+            if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
+        end
+        local deadline = math.min(tonumber(ARGV[4]), now + ttl / 1000)
+        if ARGV[5] ~= '1' then
+            local anchor = redis.call('HGET', key, '__initialized__')
+            if not anchor then return 0 end
+            local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
+            a, d = tonumber(a), tonumber(d)
+            if a ~= 0 or not d or d ~= d or d == math.huge or d <= now then return 0 end
+            deadline = math.min(deadline, d)
+        end
+        if deadline <= now then return 0 end
+        redis.call('HSET', key, id, ARGV[2] .. ':' .. deadline)
+        return 1
+        """
+        return bool(
+            await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), now, deadline, "1" if lifetime else "0")
+        )
 
     async def reconcile_receipt(self, request_id: str, actual_usd: Decimal, target: ReservationTarget, *, lifetime_receipt: bool = False) -> bool:
         """Retry a durable receipt without resetting deadlines or reviving a lost meter.
@@ -914,6 +1015,8 @@ class ReservationStore:
         request_id: str,
         actual_usd: Decimal,
         targets: list[ReservationTarget],
+        *,
+        require_ack: bool = False,
     ) -> None:
         """Adjust this request's reservation from estimate to settled actual.
 
@@ -929,8 +1032,8 @@ class ReservationStore:
         than revived: by then its spend is settling into Postgres, so re-adding it
         would count it twice.
 
-        Failures are swallowed: this runs on the response path, and the
-        per-reservation deadline already bounds the damage.
+        Response-path callers swallow failures. Durable outbox owners can
+        require an acknowledgement before recording their release as complete.
         """
         if not targets:
             return
@@ -945,6 +1048,8 @@ class ReservationStore:
                 client=client,
             )
         except Exception as exc:
+            if require_ack:
+                raise
             logger.warning(f"Budget reservation reconcile failed (TTL will reap): {exc}")
 
     async def initialize_project_meter(self, target: ReservationTarget, balance: Decimal) -> None:
@@ -997,6 +1102,57 @@ class ReservationStore:
             request_id,
             str(actual),
         )
+
+    async def restore_missing_project_observation(self, request_id: str, actual: Decimal, target: ReservationTarget) -> bool:
+        """Retain a gap's scoped receipt when Project observation never landed.
+
+        The caller verifies the original flow gap and Project-attributed usage.
+        Project preparation precedes provider admission, so this request cannot
+        belong to the meter's opening balance. Never create a missing meter or
+        touch unrelated holds. Settle this request's retained hold, if present,
+        only after the caller verifies attribution. Exact proof prevents replay.
+        """
+        if (
+            target.entity_type != "project"
+            or not target.require_initialization
+            or not target.retain_until_settlement
+            or not actual.is_finite()
+            or actual < 0
+            or request_id.startswith(("__", "recovery-"))
+        ):
+            return False
+        script = """
+        local key, id = KEYS[1], ARGV[1]
+        local function amount(value)
+            if not value then return nil end
+            local a, d = string.match(value, '^([^:]+):([^:]+)$')
+            a, d = tonumber(a), tonumber(d)
+            if not a or not d or a ~= a or d ~= d or a < 0 or a == math.huge
+                or d ~= 1000000000000000 then return nil end
+            return a
+        end
+        if redis.call('PTTL', key) ~= -1 or amount(redis.call('HGET', key, '__initialized__')) ~= 0 then return 0 end
+        local settled = amount(redis.call('HGET', key, '__settled__'))
+        if not settled then return 0 end
+        local retained = redis.call('HEXISTS', key, 'retained:' .. id) == 1
+        local has_fields = false
+        for _, prefix in ipairs({'', 'unbounded:', 'pending:', 'bounded:', 'retained:'}) do
+            if redis.call('HEXISTS', key, prefix .. id) == 1 then has_fields = true end
+        end
+        local proof = key .. ':settled:' .. id
+        local prior = redis.call('GET', proof)
+        if prior then
+            return not has_fields and tonumber(prior) == tonumber(ARGV[2]) and 1 or 0
+        end
+        -- Only a retained Project hold or a wholly missing observation can be
+        -- recovered. Partial markers without their retained proof stay closed.
+        if has_fields and not retained then return 0 end
+        redis.call('HSET', key, '__settled__', tostring(settled + tonumber(ARGV[2])) .. ':1000000000000000')
+        redis.call('SET', proof, ARGV[2])
+        redis.call('HDEL', key, id, 'pending:' .. id, 'retained:' .. id, 'bounded:' .. id, 'unbounded:' .. id)
+        return 1
+        """
+        return bool(await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual)))
 
     async def close(self) -> None:
         """Close the Redis client."""

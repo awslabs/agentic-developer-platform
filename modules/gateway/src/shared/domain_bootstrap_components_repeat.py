@@ -12,6 +12,7 @@ _spec.loader.exec_module(original)
 KIND = "bootstrap-reader-components-revoked-v1"
 SOURCE_FLAG = "reader_management_components_recovery"
 PARTIAL_SOURCE_FLAG = "partial_reader_components_recovery"
+FIRST_SOURCE_FLAG = "first_reader_components_recovery"
 
 
 def validate_source(source):
@@ -22,28 +23,57 @@ def validate_source(source):
 def transition(row, prior, *, complete, grant_identity=None):
     """Check full current plan and prior owned components before/after cleanup."""
     require = original.require
-    previous = {
-        **prior,
-        "plan_json": json.dumps(prior["retained_plan"]),
-        "progress_json": json.dumps(prior["retained_progress"]),
-        "revoked": True,
-    }
-    require(original.journal_identity(previous, grant_identity=grant_identity) == prior)
-    before = prior["retained_progress"]
+    first_components = "retained_progress" not in prior
+    if first_components:
+        require("acquisition_prefix" in prior and "retained_namespace" in prior)
+        require("reader_renewal" not in prior)
+        require(18 <= len(prior["acquisition_prefix"]) <= 25)
+        before = {"workspace-namespace": prior["retained_namespace"]["progress"]}
+    else:
+        previous = {
+            **prior,
+            "plan_json": json.dumps(prior["retained_plan"]),
+            "progress_json": json.dumps(prior["retained_progress"]),
+            "revoked": True,
+        }
+        require(anchor_identity(previous, grant_identity=grant_identity) == prior)
+        before = prior["retained_progress"]
     progress = json.loads(row["progress_json"])
     partial = "component_inventory_complete" not in progress
+    require(not first_components or not partial)
     current = original.reader_journal_identity(
         row, complete=complete, grant_identity=grant_identity, inherited_components=before["components"] if partial else None
     )
     require(current["generation"] != prior["generation"] and current["claim"] != prior["claim"])
     require(all(current[k] == prior[k] for k in ("operation_id", "org_id", "workspace_id", "cluster_arn")))
-    before, after = prior["retained_progress"], current["retained_progress"]
-    require(before["components"] == current.get("inherited_components", after["components"]))
+    after = current["retained_progress"]
+    if not first_components:
+        require(before["components"] == current.get("inherited_components", after["components"]))
     require(before["workspace-namespace"]["identity"] == after["workspace-namespace"]["identity"])
-    if not partial:
+    if first_components:
+        require(after["system_workload_baseline"]["original_allocation_id"] == prior["acquisition_prefix"][17]["original_allocation_id"])
+    if not partial and not first_components:
         require(before["management_observation"]["endpoint"] == after["management_observation"]["endpoint"])
         require(before["system_workload_baseline"]["original_allocation_id"] == after["system_workload_baseline"]["original_allocation_id"])
     return current
+
+
+def anchor_identity(row, *, grant_identity=None):
+    """Read retained syntax without projecting away any component history."""
+    progress = json.loads(row["progress_json"])
+    if "components" not in progress:
+        if grant_identity is None:
+            from src.shared.domain_bootstrap_acquisition import journal_identity as grant_identity
+        original.require(len(json.loads(row["plan_json"])["grants"]) == 25)
+        return grant_identity(row, complete=True)
+    if len(json.loads(row["plan_json"])["grants"]) == 29:
+        return original.reader_journal_identity(row, complete=True, grant_identity=grant_identity)
+    return original.journal_identity(row, grant_identity=grant_identity)
+
+
+def validate_first_source(source):
+    validate_source(source)
+    original.require(source.get(FIRST_SOURCE_FLAG) is True)
 
 
 def validate(value, *, grant_identity=None, repeat_contract=None):
@@ -54,9 +84,11 @@ def validate(value, *, grant_identity=None, repeat_contract=None):
 
     require = original.require
     require(value.get("evidence_kind") == KIND)
-    require(not {"attempt_extension", "denied_grant", "retained_revocation", "precomponent_failures"}.intersection(value))
+    require(not {"denied_grant", "retained_revocation", "precomponent_failures"}.intersection(value))
     repeat = repeat_contract
     closure = repeat.validate(value["settled_bootstrap"])
+    if "attempt_extension" in value:
+        repeat.validate_attempt_extension(value["attempt_extension"], closure)
     prior_receipt = closure["predecessor"]
     previous = repeat.retained_journals(closure)
     revoked = value["revoked_bootstrap"]
@@ -81,7 +113,13 @@ def validate(value, *, grant_identity=None, repeat_contract=None):
         "progress_json": json.dumps(identity["retained_progress"]),
         "revoked": True,
     }
-    require(transition(row, repeat.component_anchor(closure), complete=True, grant_identity=grant_identity) == identity)
+    anchor = repeat.component_anchor(closure)
+    require(transition(row, anchor, complete=True, grant_identity=grant_identity) == identity)
+    if "retained_progress" not in anchor:
+        spec = importlib.util.spec_from_file_location("bootstrap_first_component_source", Path(__file__).with_name("domain_bootstrap_boundary.py"))
+        source = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(source)
+        validate_first_source(source.qualified_source(value["source_image"]))
     if "inherited_components" in identity:
         spec = importlib.util.spec_from_file_location("bootstrap_partial_source_contract", Path(__file__).with_name("domain_bootstrap_boundary.py"))
         source = importlib.util.module_from_spec(spec)

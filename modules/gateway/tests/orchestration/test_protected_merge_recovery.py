@@ -120,13 +120,61 @@ async def legacy_stall(ctx, **overrides):
         return event.id
 
 
-async def test_released_completed_merge_wait_has_no_legacy_worker_stall_clock(merge):
+@pytest.mark.parametrize("status", ["runnable", "blocked"])
+async def test_released_completed_merge_wait_has_no_legacy_worker_stall_clock(merge, status):
+    from src.orchestration.stall import StallConfig, _continuation_clock, detect_stalls
+
+    await stranded(merge, status=status)
+    candidate = SimpleNamespace(org_id=ORG, flow_id=merge.node.flow_id, node_id=merge.node.id, attempts=1)
+    now = datetime.now(UTC)
+    before = await state(merge)
+    async with merge.factory() as db:
+        node = await db.get(OrchestrationNode, merge.node.id)
+        node.updated_at = now - timedelta(hours=10)
+        await db.flush()
+        assert await _continuation_clock(db, candidate) == (True, None)
+        observed = await detect_stalls(db, now=now, config=StallConfig())
+        assert observed.errors == observed.stalls_detected == 0
+        await db.commit()
+    after = await state(merge)
+    assert after[2].state == "running" and after[2].attempts == before[2].attempts
+    assert after[0].status == status and after[0].revision == before[0].revision
+    assert after[1].state == "released" and after[1].active_run_id is None
+    assert after[1].generation == before[1].generation
+
+
+@pytest.mark.parametrize("mismatch", ["failed_release", "pending_action", "phase", "dispatch", "run", "generation", "release_time"])
+async def test_blocked_merge_stall_guard_requires_completed_current_assignment(merge, mismatch):
     from src.orchestration.stall import _continuation_clock
 
-    await stranded(merge)
+    await stranded(merge, status="blocked")
     candidate = SimpleNamespace(org_id=ORG, flow_id=merge.node.flow_id, node_id=merge.node.id, attempts=1)
+    before = await state(merge)
     async with merge.factory() as db:
-        assert await _continuation_clock(db, candidate) == (True, None)
+        claim = await db.get(OrchestrationWorkClaim, before[1].id)
+        execution = await db.get(OrchestrationExecution, before[0].id)
+        dispatch = await db.scalar(
+            select(OrchestrationAction)
+            .where(OrchestrationAction.execution_id == execution.id, OrchestrationAction.kind == "review_cycle_dispatch")
+            .order_by(OrchestrationAction.created_at.desc(), OrchestrationAction.id.desc())
+            .limit(1)
+        )
+        if mismatch == "failed_release":
+            claim.release_reason = "failed"
+        elif mismatch == "pending_action":
+            execution.pending_action_key = "unresolved-effect"
+        elif mismatch == "phase":
+            execution.phase = "awaiting_review"
+        elif mismatch == "dispatch":
+            dispatch.status = "failed"
+        elif mismatch == "run":
+            claim.claim_event_id = "different-reviewer"
+        elif mismatch == "generation":
+            claim.generation += 1
+        else:
+            claim.released_at = dispatch.created_at - timedelta(seconds=1)
+        await db.flush()
+        assert await _continuation_clock(db, candidate) == (False, None)
 
 
 async def test_exact_legacy_stall_settles_existing_merge_without_replaying_attempt(merge):
@@ -274,7 +322,10 @@ async def test_legacy_stall_proposal_rechecks_merge_wait_under_flow_lock(merge, 
     assert (await state(merge))[2].state == "running"
 
 
-@pytest.mark.parametrize("phase,status", [("merge_ready", "runnable"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")])
+@pytest.mark.parametrize(
+    "phase,status",
+    [("merge_ready", "runnable"), ("merge_ready", "awaiting_external"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")],
+)
 async def test_preview_accept_and_replay_preserve_generation_review_attempts_spend_and_plan3(merge, monkeypatch, phase, status):
     ctx = merge
     req, raw = await stranded(ctx, phase=phase, status=status)

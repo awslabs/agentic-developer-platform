@@ -27,7 +27,7 @@ from .operations_release_resolution import recorded_operations_release
 from .operations_repair import RepairMergeRequiredError, repair_revisions
 
 
-async def accepted_release_pins(session, *, node, execution, contract, report):
+async def accepted_release_pins(session, *, node, execution, contract, report, before=None):
     if contract is None or getattr(contract.node, "operational_release_binding", None) is None:
         return None
     pins = await recorded_operations_release(
@@ -57,6 +57,7 @@ async def accepted_release_pins(session, *, node, execution, contract, report):
             pins=pins,
             contract=contract,
             require_merged=True,
+            before=before,
         )
     except RepairMergeRequiredError:
         return None

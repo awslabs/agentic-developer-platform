@@ -7,6 +7,28 @@ repository and never invoke Terraform, Kubernetes rollout or platform deployment
 ECR repositories and the existing build role must already be provisioned through
 separately approved infrastructure work. These lanes do not create platform roles.
 
+## Dev promotion fence
+
+`installation/release_fence.py` records the selected source, image digests and
+stage receipts in the existing protected installation-state bucket. It checks
+bucket ownership and enabled version history before claiming a promotion;
+neither property is assumed from an offline fixture.
+Its conditional writes require the installer's retained exclusive lock; the
+lock and fence are reread before release mutations. A second run at the same
+revision must recover the original receipt, not repeat a global rollout. An
+older or unrelated revision cannot replace a verified newer one. Partial or
+failed promotions stop subsequent releases until the original receipt is
+reconciled. App rollback is never a database downgrade.
+
+The `domain-checked` status only attests scoped domain checks. It is **not**
+full target readiness or permission to promote another source; that requires
+the separately verified target and helper checks before marking a release
+`verified`. Enabling automatic releases requires the protected installer role
+to have conditional read/write access to this existing app-owned key, read
+access to bucket versioning, and access to the existing lock and backup
+sources. Source code and offline fixtures do not confirm those live permissions
+or a deployed target.
+
 ## Where the source comes from
 
 The source-access grant is **resolved** — by removing the need for it. Issue #5326

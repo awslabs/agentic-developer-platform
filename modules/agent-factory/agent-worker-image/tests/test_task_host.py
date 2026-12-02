@@ -8,6 +8,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +19,79 @@ from lib.task_gateway_client import TaskGatewayError
 from lib.task_host import TASK_EXIT_FAILED, TASK_EXIT_RETRYABLE, TaskHost, _stop_process
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "docs/task-api/contracts/v1/fixtures/valid"
+FIXTURE_PYTHON = "/usr/bin/python3"
+
+
+def test_model_host_keeps_signed_blocks_and_binds_them_in_digest(assignment_and_bootstrap, monkeypatch):
+    from lib.task_host import _canonical_digest
+    from lib.task_protocol import validate_child_frame
+
+    assignment, _, bootstrap = assignment_and_bootstrap
+    host = TaskHost(client=FakeClient(bootstrap, []))
+    monkeypatch.setattr(host, "_turn", lambda *args, **kwargs: {"messages": []})
+    turn_id = "00000000-0000-4000-8000-000000000010"
+    content = [
+        {"type": "thinking", "thinking": "", "signature": "opaque-state"},
+        {"type": "text", "text": ' { "inspect": [] }\n'},
+    ]
+    frame = {"protocol_version": 1, "type": "model.request", "task_id": assignment.task_id,
+             "request_id": turn_id, "turn_id": turn_id, "messages": [
+                 {"role": "user", "content": "Read deployment"},
+                 {"role": "assistant", "content": content},
+                 {"role": "user", "content": "Observed workload"},
+             ], "max_tokens": 64}
+    validate_child_frame(frame, assignment.task_id)
+    prepared = host._model_request(assignment, {}, frame, 64)
+    assert prepared["messages"][1]["content"] == content
+    assert prepared["messages"][0]["content"] == [{"type": "text", "text": "Read deployment"}]
+    request = {"messages": prepared["messages"], "max_tokens": 64}
+    assert prepared["request_digest"] == _canonical_digest(request)
+    altered = copy.deepcopy(request)
+    altered["messages"][1]["content"][0]["signature"] = "different-state"
+    assert _canonical_digest(altered) != prepared["request_digest"]
+
+
+@pytest.mark.parametrize("role,content", [
+    ("user", [{"type": "thinking", "thinking": "", "signature": "sig"}]),
+    ("assistant", [{"type": "thinking", "thinking": "", "signature": ""}]),
+    ("assistant", [{"type": "thinking", "thinking": "", "signature": "s" * 16001}]),
+    ("assistant", [{"type": "thinking", "thinking": "x" * 32001, "signature": "sig"}]),
+    ("assistant", [{"type": "thinking", "thinking": "", "signature": "sig", "extra": True}]),
+    ("assistant", [{"type": "tool_use", "id": "tool_1", "name": "Bash", "input": {}}]),
+    ("user", [{"type": "tool_result", "tool_use_id": "tool_1", "content": "unverified"}]),
+    ("assistant", []),
+    ("assistant", [{"type": "text", "text": "x"}] * 17),
+])
+def test_model_host_rejects_invalid_state_or_new_tool_authority(role, content):
+    from lib.task_protocol import TaskProtocolError, normalize_model_messages
+
+    with pytest.raises(TaskProtocolError):
+        normalize_model_messages([{"role": role, "content": content}])
+
+
+@pytest.fixture(scope="module")
+def clean_fixture_python(tmp_path_factory):
+    from lib import task_host
+
+    # setup-python's toolcache interpreter needs LD_LIBRARY_PATH. The real host
+    # correctly strips it from children, so these stdlib-only fixtures use the
+    # distro interpreter, whose loader works in the actual child environment.
+    workspace = tmp_path_factory.mktemp("task-host-fixture-python")
+    probe = subprocess.run(
+        [FIXTURE_PYTHON, "-c", "import ctypes, socket, uuid; print('fixture interpreter ready')"],
+        env=task_host._child_environment(workspace),
+        capture_output=True, text=True, timeout=10,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert probe.stdout.strip() == "fixture interpreter ready"
+    return FIXTURE_PYTHON
+
+
+@pytest.fixture(autouse=True)
+def select_fixture_python(monkeypatch, clean_fixture_python):
+    # Only the host's interpreter selection changes. Keep the real network
+    # wrapper/filter and avoid changing pytest's global sys.executable.
+    monkeypatch.setattr("lib.task_host.sys", SimpleNamespace(executable=clean_fixture_python))
 
 
 def fixture(name: str) -> dict:
@@ -185,7 +259,7 @@ def child_script(path: Path, *, model=False) -> Path:
 import json, os, socket, sys, uuid
 start = json.loads(sys.stdin.readline())
 assert start['type'] == 'start'
-assert not any(name.startswith(('AWS_', 'GH_', 'GITHUB_')) for name in os.environ)
+assert not any(name.startswith(('AWS_', 'GH_', 'GITHUB_', 'LD_')) for name in os.environ)
 try:
     socket.socket()
 except PermissionError:
@@ -299,7 +373,7 @@ def test_progress_and_result_are_durable_before_acknowledgement(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
 
     def acknowledge():
@@ -322,6 +396,123 @@ def test_progress_and_result_are_durable_before_acknowledgement(
     assert list((tmp_path / "work").iterdir()) == []
 
 
+@pytest.mark.parametrize("stop", [None, "poll_cancel", "commit_cancel", "admission_cancel", "expired"])
+def test_large_model_transfer_with_slow_control_keeps_admission_and_stops(
+    tmp_path, monkeypatch, assignment_and_bootstrap, stop
+):
+    import time
+
+    from lib import task_host, task_model_input
+    from tests.test_task_model_input import frames, request
+
+    assignment, envelope, bootstrap = assignment_and_bootstrap
+    bootstrap["model_binding"]["transport"] = "openai_responses"
+    bootstrap["harness"] = fixture("bootstrap-codex-response.json")["harness"]
+    bootstrap["harness"]["model_input_transport"] = task_model_input.POLICY
+    source = request(size=900000)
+    chunks, commit = frames(source)
+    for frame in [*chunks, commit]:
+        frame["task_id"] = assignment.task_id
+    assert len(chunks) > 25
+    wire = tmp_path / "model-input.json"
+    wire.write_text(json.dumps([*chunks, commit]))
+    executable = tmp_path / "task-transfer-child.py"
+    executable.write_text("""
+import json, sys, uuid
+start = json.loads(sys.stdin.readline()); task_id = start['task_id']
+def base(kind): return {'protocol_version': 1, 'type': kind, 'request_id': str(uuid.uuid4()), 'task_id': task_id}
+def send(value): print(json.dumps(value), flush=True)
+ready = base('ready'); ready['capabilities'] = ['cancel']; send(ready)
+for index in range(2):
+    progress = base('progress'); progress.update({'report_id': str(uuid.uuid4()), 'message': f'evidence {index}', 'stage': 'analysis'}); send(progress)
+    assert json.loads(sys.stdin.readline())['type'] == 'report.ack'
+for frame in json.load(open(sys.argv[1])): send(frame)
+response = json.loads(sys.stdin.readline())
+if response['type'] == 'cancel':
+    receipt = base('cancelled'); receipt['command_id'] = response['command_id']; send(receipt)
+else:
+    assert response['type'] == 'model.result' and response['operation_status'] == 'confirmed'
+    result = base('result'); result['report'] = {'summary': 'Completed', 'findings': [], 'uncertainties': [], 'recommendations': [], 'evidence_refs': []}; send(result)
+""")
+    # Advance a local monotonic clock by the control RPC latency instead of
+    # making the suite sleep for minutes. Child pipes and host parsing are real.
+    offset = [0.0]
+    clock = lambda: time.monotonic() + offset[0]
+    monkeypatch.setattr(task_host, "time", SimpleNamespace(monotonic=clock, sleep=time.sleep))
+    state = {"accepted": 0, "committed": False, "controls": [], "models": []}
+    transfers = []
+
+    class ObservedTransfer(task_model_input.ModelInputTransfer):
+        def __init__(self, policy):
+            super().__init__(policy, clock=clock)
+            transfers.append(self)
+
+        def accept(self, frame):
+            if stop == "expired" and state["accepted"] == 1:
+                offset[0] += 30
+            super().accept(frame)
+            state["accepted"] += 1
+            if stop == "poll_cancel":
+                offset[0] += 0.2
+
+        def commit(self, frame):
+            result = super().commit(frame)
+            state["committed"] = True
+            return result
+
+    monkeypatch.setattr(task_model_input, "ModelInputTransfer", ObservedTransfer)
+    monkeypatch.setattr(task_host, "workload_identity", lambda: {"pod_uid": "fixture", "namespace": "test"})
+    events = []
+    client = FakeClient(bootstrap, events)
+    original_control = client.control
+
+    def control(body):
+        state["controls"].append((state["accepted"], state["committed"]))
+        # Longer than the one-second poll period: scheduling from RPC start
+        # makes every subsequent pipe read issue another blocking poll.
+        offset[0] += 2
+        if ((stop == "poll_cancel" and state["accepted"] > 0)
+                or (stop == "commit_cancel" and state["accepted"] == len(chunks))
+                or (stop == "admission_cancel" and state["committed"])):
+            client.cancel = True
+        return original_control(body)
+
+    def model(body):
+        state["models"].append(body)
+        return {"schema_version": "1.0", "task_id": assignment.task_id,
+                "turn_id": body["turn_id"], "request_digest": body["request_digest"],
+                "automatic_replay_permitted": False, "operation_status": "confirmed",
+                "handoff": "confirmed", "content": [], "stop_reason": "end_turn",
+                "responses_response": {"status": "completed", "output": []}}
+
+    client.control, client.model = control, model
+    host = TaskHost(client=client, work_root=tmp_path / "work",
+                    command_resolver=lambda _: [FIXTURE_PYTHON, str(executable), str(wire)])
+    code = host.run(assignment, envelope, heartbeat=FakeHeartbeat(events),
+                    acknowledge=lambda: events.append("ack"))
+    if stop is None:
+        assert code == 0, client.finalize_body
+        assert len(state["models"]) == 1
+        assert state["models"][0]["responses_request"] == source
+        assert (len(chunks), False) in state["controls"]  # Fresh commit check.
+        assert (len(chunks), True) in state["controls"]  # Fresh provider admission.
+        assert len(state["controls"]) < len(chunks)
+    else:
+        assert code == TASK_EXIT_FAILED
+        assert state["models"] == []
+        if stop == "expired":
+            assert client.finalize_body["error"]["code"] == "protocol_violation"
+            assert client.finalize_body["error"]["message"] == "model input transfer expired"
+        else:
+            assert client.finalize_body["outcome"] == "cancelled", client.finalize_body
+            assert state["committed"] is (stop == "admission_cancel")
+            if stop == "poll_cancel":
+                assert 0 < state["accepted"] < len(chunks)
+    assert transfers[0].active is None
+    assert events[-1] == "credential.clear"
+    assert "ack" in events
+
+
 def test_multiple_ndjson_frames_buffered_in_one_pipe_read_are_all_processed(
     tmp_path, monkeypatch, assignment_and_bootstrap
 ):
@@ -336,7 +527,7 @@ def test_multiple_ndjson_frames_buffered_in_one_pipe_read_are_all_processed(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert (
         host.run(
@@ -369,7 +560,7 @@ def test_reporting_failure_terminates_child_leaves_assignment_unacked_and_cleans
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert (
         host.run(
@@ -415,7 +606,7 @@ def test_transient_reporting_outage_replays_reports_before_completion(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert host.run(
         assignment,
@@ -449,7 +640,7 @@ def test_report_buffer_overflow_stops_without_finalizing_or_acknowledging(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert host.run(
         assignment,
@@ -481,7 +672,7 @@ def test_terminal_result_does_not_consume_nonterminal_report_capacity(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert host.run(
         assignment,
@@ -538,7 +729,7 @@ def test_model_admission_waits_for_report_storage_recovery(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert host.run(
         assignment,
@@ -588,7 +779,7 @@ def test_unconfirmed_child_stop_never_finalizes_or_acknowledges(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert host.run(
         assignment,
@@ -659,7 +850,7 @@ def test_confirmed_model_receipt_without_content_fails_honestly(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert (
         host.run(
@@ -718,7 +909,7 @@ def test_intentional_cancellation_confirms_exit_before_terminal_ack(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert (
         host.run(
@@ -750,7 +941,7 @@ def test_uncooperative_cancel_is_force_killed_with_owned_process_group_only(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert (
         host.run(
@@ -779,7 +970,7 @@ def test_ack_failure_records_unknown_settlement_and_returns_retryable(
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
 
     def unavailable_ack():
@@ -825,7 +1016,7 @@ def test_ambiguous_finalization_receipt_never_attempts_a_conflicting_failure_wri
     host = TaskHost(
         client=client,
         work_root=tmp_path / "work",
-        command_resolver=lambda persona: [sys.executable, str(executable)],
+        command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)],
     )
     assert (
         host.run(
@@ -842,16 +1033,19 @@ def test_ambiguous_finalization_receipt_never_attempts_a_conflicting_failure_wri
     assert "settlement" in events
 
 
-def test_network_wrapper_denies_socket_creation():
+def test_network_wrapper_denies_socket_creation(tmp_path):
+    from lib import task_host
+
     wrapper = Path(__file__).resolve().parent.parent / "lib/task_network_exec.py"
     result = subprocess.run(
         [
-            sys.executable,
+            FIXTURE_PYTHON,
             str(wrapper),
-            sys.executable,
+            FIXTURE_PYTHON,
             "-c",
             "import socket;\ntry: socket.socket()\nexcept PermissionError: raise SystemExit(0)\nraise SystemExit(1)",
         ],
+        env=task_host._child_environment(tmp_path),
         check=False,
         capture_output=True,
         text=True,
@@ -1180,7 +1374,7 @@ assert 'model.result' not in seen, seen
     monkeypatch.setattr("lib.task_host.workload_identity", lambda: {
         "pod_uid": str(__import__("uuid").uuid4()), "namespace": "test"})
     host = TaskHost(client=client, work_root=tmp_path / "work",
-                    command_resolver=lambda persona: [sys.executable, str(executable)])
+                    command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)])
     assert host.run(assignment, envelope, heartbeat=FakeHeartbeat(events),
                     acknowledge=lambda: events.append("ack")) == TASK_EXIT_FAILED
     assert client.finalize_body["outcome"] == "cancelled"
@@ -1262,7 +1456,7 @@ assert answer['content'][0]['text'] == 'Actual provider result'
     monkeypatch.setattr("lib.task_host._MODEL_POLL_SECONDS", 0.02)
     monkeypatch.setattr("lib.task_host.workload_identity", lambda: {
         "pod_uid": str(__import__("uuid").uuid4()), "namespace": "test"})
-    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda persona: [sys.executable, str(executable)])
+    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)])
     try:
         result = host.run(assignment, envelope, heartbeat=FakeHeartbeat(events), acknowledge=lambda: events.append("ack"))
     finally:
@@ -1309,7 +1503,7 @@ def test_pending_model_receipt_wait_is_bounded_and_never_becomes_fake_success(tm
     monkeypatch.setattr("lib.task_host._MODEL_POLL_SECONDS", 0.01)
     monkeypatch.setattr("lib.task_host.workload_identity", lambda: {
         "pod_uid": str(__import__("uuid").uuid4()), "namespace": "test"})
-    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda persona: [sys.executable, str(executable)])
+    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda persona: [FIXTURE_PYTHON, str(executable)])
     assert host.run(assignment, envelope, heartbeat=FakeHeartbeat(events), acknowledge=lambda: events.append("ack")) == TASK_EXIT_FAILED
     assert client.finalize_body["error"]["code"] == "model_outcome_unknown"
     assert client.finalize_body["error"]["total_usd"] is None
@@ -1403,7 +1597,7 @@ def test_closed_child_input_does_not_discard_buffered_result(
         source = source.replace("result = base('result'); result['report'] = report; send(result)", "")
     executable.write_text(source + f"\nsys.exit({exit_code})\n")
     monkeypatch.setattr("lib.task_host.workload_identity", lambda: {"pod_uid": "fixture", "namespace": "test"})
-    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [sys.executable, str(executable)])
+    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [FIXTURE_PYTHON, str(executable)])
     code = host.run(assignment, envelope, heartbeat=FakeHeartbeat(events), acknowledge=lambda: events.append("ack"))
     expected = "completed" if exit_code == 0 and include_result else "failed"
     assert code == (0 if expected == "completed" else TASK_EXIT_FAILED)
@@ -1456,6 +1650,46 @@ def test_workspace_is_bound_before_child_start_and_removed_on_startup_failure(tm
     assert len(provisioned) == 1 and not provisioned[0].exists()
     if source_refused:
         client.bind_workspace.assert_not_called()
+
+
+@pytest.mark.parametrize("stop", ["cancel_before", "cancel_during", "deadline"])
+def test_source_preparation_reports_native_progress_and_stops_before_child(tmp_path, monkeypatch, assignment_and_bootstrap, stop):
+    from unittest.mock import Mock
+
+    assignment, envelope, bootstrap = assignment_and_bootstrap
+    bootstrap["model_binding"]["transport"] = "openai_responses"
+    bootstrap["harness"] = {"tools": [{"permission": "repository.read"}]}
+    if stop == "deadline":
+        bootstrap["limits"]["deadline_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    monkeypatch.setattr("lib.task_host.validate_bootstrap", lambda value, assignment: value)
+    events = []
+    client = FakeClient(bootstrap, events, cancel=stop == "cancel_before")
+    client.bind_workspace = Mock()
+    reports = []
+    report = client.report
+    client.report = lambda body: (reports.append(body), report(body))[1]
+
+    def provision(current_client, **kwargs):
+        assert stop == "cancel_during"
+        for _ in range(5):
+            current_client.provider_progress("repository-source")
+        assert len(reports) == 1  # Five quick polls do not flood Task events.
+        current_client.cancel = True
+        current_client.provider_progress("repository-source")
+        pytest.fail("Cancellation must stop preparation")
+
+    monkeypatch.setattr("lib.codex_source.provision_workspace", provision)
+    child = Mock(side_effect=AssertionError("developer process must not start"))
+    monkeypatch.setattr("lib.task_host.subprocess.Popen", child)
+    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: ["fixture-child"])
+    assert host.run(assignment, envelope, heartbeat=FakeHeartbeat(events), acknowledge=lambda: events.append("ack")) == TASK_EXIT_FAILED
+    child.assert_not_called()
+    client.bind_workspace.assert_not_called()
+    assert client.finalize_body["outcome"] == ("failed" if stop == "deadline" else "cancelled")
+    assert client.finalize_body["error"]["code"] == ("deadline_exceeded" if stop == "deadline" else "cancelled_by_client")
+    if reports:
+        assert reports[0]["event_type"] == "progress.updated"
+        assert reports[0]["data"]["stage"] == "evidence_inventory"
 
 @pytest.mark.parametrize(
     "status,handoff,usage,code,expected",

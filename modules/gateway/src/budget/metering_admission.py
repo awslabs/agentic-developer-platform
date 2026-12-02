@@ -77,6 +77,7 @@ class PreparedMeteringAttempt:
     quote_sha256: str
     producer_epoch: int
     pricing_basis: dict
+    host_run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -315,9 +316,28 @@ class MeteringAdmission:
         completion_timeout_seconds: float = 728.0,
     ) -> PreparedMeteringAttempt:
         binding = context._protected_run_binding
-        if context.account_type != "service" or context.attributed_org_id != context.org_id:
+        tenant_id = context.org_id
+        host_run_id = None
+        if context.auth_source == "iam" and context.requires_host_identity:
+            # The registered guest is a platform service. Only the early model
+            # middleware's live host/owner proof can select a tenant for it.
+            if (
+                context.account_type != "service"
+                or binding is None
+                or binding.is_human_rooted is not True
+                or not binding.root_human_id
+                or context._dev_box_host_run_id != binding.run_id
+                or not context._dev_box_instance_id
+                or not context._dev_box_role_arn
+                or context.attributed_org_id != binding.tenant_id
+                or context.attributed_user_id != binding.root_human_id
+            ):
+                raise MeteringAdmissionError("verified host attribution is unavailable")
+            tenant_id = binding.tenant_id
+            host_run_id = binding.run_id
+        elif context.account_type != "service" or context.attributed_org_id != context.org_id:
             raise MeteringAdmissionError("delegated attribution requires active scope resolution")
-        if binding is not None and binding.tenant_id != context.org_id:
+        if binding is not None and binding.tenant_id != tenant_id:
             raise MeteringAdmissionError("run tenant differs from authenticated tenant")
         root_user_id = binding.root_human_id if binding is not None and binding.is_human_rooted is True else None
         if context.attributed_user_id != (root_user_id or context.user_id):
@@ -342,7 +362,6 @@ class MeteringAdmission:
         bound = quote.total_usd.quantize(Decimal("0.000001"), rounding=ROUND_UP)
         if not bound.is_finite() or bound <= 0 or deadline <= asyncio.get_running_loop().time():
             raise MeteringAdmissionError("metering admission deadline or bound is invalid")
-        tenant_id = context.org_id
         scopes = [("org", tenant_id), ("user", context.user_id)]
         if context.team_id:
             scopes.append(("team", context.team_id))
@@ -471,6 +490,7 @@ class MeteringAdmission:
                         "scope_revisions": scope_revisions,
                         "scope_bindings": {key: list(value) for key, value in bindings.items()},
                         "enforce_caps": context._budget_enforcement_enabled,
+                        **({"host_run_id": host_run_id} if host_run_id is not None else {}),
                         **({"project_attribution": asdict(context._project_attribution)} if context._project_attribution is not None else {}),
                     },
                     bound_usd=bound,
@@ -527,6 +547,7 @@ class MeteringAdmission:
             quote_sha256=quote_sha256,
             producer_epoch=1,
             pricing_basis=pricing_basis,
+            host_run_id=host_run_id,
         )
 
     async def arm(self, attempt: PreparedMeteringAttempt, *, submitted: bytes, model: str, destination: str) -> MeteringDispatchPermit:
@@ -596,6 +617,7 @@ class MeteringAdmission:
                 or row.attribution_snapshot.get("scope_revisions") != attempt.scope_revisions
                 or row.attribution_snapshot.get("scope_bindings") != {key: list(value) for key, value in attempt.scope_bindings.items()}
                 or row.attribution_snapshot.get("root_user_id") != (root_user_id or "")
+                or row.attribution_snapshot.get("host_run_id") != attempt.host_run_id
             ):
                 raise MeteringAdmissionError("admission cannot be armed")
             now = datetime.now(UTC)

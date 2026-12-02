@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "requirements": "focused-connectors-2026-11-11",
+  "epic": "https://github.com/aws-e/adp/issues/8887",
+  "observed_at": "2026-11-12T06:25:57.376439+00:00",
+  "scope": [
+    "sonarqube",
+    "jenkins",
+    "argocd"
+  ],
+  "artifact": {
+    "source_commit": "06bbf6ee75b2a1aa9d050b65dadf058d08aa4cb6",
+    "upstream_commit": "6502e549f58eb40c40ccbcd39aab9bc8eea6616f",
+    "image_digest": "sha256:4d4dea84498eb350c46d4afb7479ac0928fdeacdeb1b97ec7ef0a7e1c96e434c",
+    "executable_sha256": "bacac64b61cd605a04f13cb57d203accb5cecefa62d4e2ae37b49c5d063fbd0c",
+    "source_manifest_sha256": "97662d2c09ce5de78bfcfb9fce9c5f435fcc6a4a53c28e3c8bada0651f1ad58f",
+    "public_ca_roots": 150,
+    "gateway_source_commit": "028005996478a831d9a7acd9bc0ba3e4c9135dea",
+    "fix_prs": [
+      9906,
+      9908
+    ]
+  },
+  "live_operations": {
+    "initial_unavailable": "49bd9faa-9e0c-44e9-b9fb-a01cdb5b5a17",
+    "complete_discovery": "e54abafc-af5f-4e18-b958-516a8dbc74e5",
+    "complete_discovery_after_manual_choice": "f37b0bfe-dfdf-49c5-b5f9-3e6b50a78926"
+  },
+  "criteria": {
+    "FC-01": {
+      "status": "pass",
+      "ready_api": true,
+      "collection_workers": 0,
+      "connector_databases_created": 0
+    },
+    "FC-02": {
+      "status": "pass",
+      "coverage": "complete",
+      "native_candidates": {
+        "sonarqube": [
+          "poc-8887-api",
+          "poc-8887-web"
+        ],
+        "jenkins": [
+          "poc-8887-build"
+        ],
+        "argocd": [
+          "poc-8887-api",
+          "poc-8887-web"
+        ]
+      },
+      "execution_pages": 3,
+      "provider_functions": [
+        "github.com/apache/devlake/plugins/sonarqube/api.ADPListRemoteScopes",
+        "github.com/apache/devlake/plugins/jenkins/api.ADPListRemoteScopes",
+        "github.com/apache/devlake/plugins/argocd/api.ADPListRemoteScopes"
+      ],
+      "provider_credentials_in_results": false
+    },
+    "FC-03": {
+      "status": "pass",
+      "selected_references_applied": {
+        "observability": "poc-8887-api",
+        "pipelines": "poc-8887-build",
+        "deployments": "poc-8887-api"
+      },
+      "identical_retry_no_duplicates": true,
+      "manual_empty_pipeline_preserved": true
+    },
+    "FC-04": {
+      "status": "pass",
+      "actor": "registered IAM service without Project delegation",
+      "positive_control_status": 200,
+      "project_read_status": 404,
+      "discovery_resolution_status": 403,
+      "expired_credential_former_user_discovery_status": 404,
+      "old_execution_pages_disclosed": false
+    },
+    "FC-05": {
+      "status": "pass",
+      "disabled_discovery_status": 404,
+      "disabled_enrichment_status": 503,
+      "optional_sources_hidden": true,
+      "native_profile_github_jira_usable": true,
+      "collection_enabled": false
+    },
+    "FC-06": {
+      "status": "pass",
+      "owned_namespaces_crds_api_registry_rows_and_images_removed": true,
+      "gateway_restored_before_release_lane_returned": true,
+      "shared_api_repository_preserved": true,
+      "private_fixture_tokens_and_tls_keys_removed": true,
+      "native_source_bindings_unlinked": true,
+      "native_product_archived": true,
+      "retained": [
+        "Coordinator-managed IAM prerequisites (standing instruction)",
+        "Native archived Product/base Project and operation history",
+        "Three expired credential metadata rows referenced by source history; owner: POC coordinator; review: 2026-11-19",
+        "Owned secrets scheduled for deletion under the existing AWS recovery window"
+      ],
+      "credential_cleanup_defect": "https://github.com/aws-e/adp/issues/9910"
+    }
+  },
+  "private_receipt_sha256": {
+    "fc01-deployment-evidence.json": "f2013f57894d8d850b5799875af9167e1a9e47467dffc94d1ac5f00bdec74ac9",
+    "native-proof/discovery-final.json": "a41577bb3301636b695f65478e181ba75663fa63695d5f2f6dd19c6d04953613",
+    "native-proof/execution.json": "3aed01ce6a3d8a8dafa10703e46e5eaaf5dfbb15a7fa97fd3301bd8c64de97ab",
+    "native-proof/profile-enriched.json": "c49acb6481e0ec10efe04dc6201f45342ccdcc14feb10c3c5be772f02212bd5e",
+    "native-proof/enrichment-identical-retry.json": "c2d1ab0e423ea813e30b32c6847441f29b777ec44a95ac66ec7c96e99e7e640c",
+    "native-proof/profile-manual-preserved.json": "eb579c2af74d88d85824bddeb9cb06dbeebbffc2c6361ef94a5322b96e6f90d7",
+    "native-proof/fc04-summary.json": "d7e8447ca0a40ef77f2aea4a475d1ba070263cc86aa472907231279e7be58a20",
+    "native-proof/fc05-summary.json": "78052d0ad910836bff47e43309b19d1db1b407015561c6e7ea87ada73bc7a52f",
+    "gateway-restoration-verified.json": "bea366a139b6bd70299eca3389f86b363b3a6c1629e4ff7310e39d1c52971e0c",
+    "cleanup/native-summary.json": "e96709ce32aec6017a341dd5aa7ca8a7aae825d38ec46a362023a8c8faf0636c",
+    "cleanup/independent-inventory.json": "9f6b3e349585558392c8b3e279561087c4bff44a595c6e0ce88eb17f9b6c35c5",
+    "cleanup/private-material-removed.json": "c6165cf04f276a9e0e1c4e3e93a1de81b056e7dd16c514d45c8e682700020292"
+  },
+  "limitations": [
+    "No live proof of GitLab, PagerDuty, Linear or Slack in this focused run",
+    "No collection worker, PostgreSQL/IAM collection, domain-model normalization, metrics, dashboards or SSO deployed",
+    "Distinct-actor and revocation checks do not constitute full cross-tenant analytics isolation",
+    "Temporary DNS pinning and fixture TLS wiring are removed; durable production egress design remains follow-up"
+  ],
+  "follow_up_epic": "https://github.com/aws-e/adp/issues/7295"
+}

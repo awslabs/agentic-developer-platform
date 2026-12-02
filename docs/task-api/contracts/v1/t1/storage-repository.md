@@ -75,14 +75,22 @@ command on a terminal task.
 
 ## Recovery retention
 
-Terminal cleanup and work compaction condition on the exact task version and
-`recovery_required=false` in the same transaction as every TTL or envelope
-mutation. Marking recovery required atomically removes expiry from task metadata,
-the idempotency tombstone, bound artifacts, and uncompacted work, then performs a
-bounded primary-key sweep of task evidence partitions to remove any previously
-stamped child TTLs. Active recovery work and its evidence remain non-expiring
-until explicit settlement; already-compacted evidence cannot be relabeled as
-recoverable. No cleanup path scans the table.
+Finalization commits the terminal event, capacity release and frozen artifact
+inventory once. Artifact retention then advances a durable cursor in transactions
+of at most 99 artifact updates plus one parent update. Each batch checks the exact
+Task identity, immutable artifact bindings and recovery state. Task and idempotency
+tombstones remain non-expiring until retention completes; replay, settlement and
+background recovery resume an interrupted batch without repeating completion.
+
+Terminal cleanup and work compaction require the exact Task version,
+`recovery_required=false`, and a validated, completed retention marker. Marking
+recovery required atomically removes expiry from Task metadata, the idempotency
+tombstone and uncompacted work, and records a hold on the frozen inventory. Bounded
+batches then remove input/result artifact TTLs, and a primary-key sweep clears
+previously stamped child evidence TTLs. Every batch checks the recovery fence,
+so a concurrent retention writer cannot restore expiry. Active recovery work and
+its evidence remain non-expiring until explicit settlement; already-compacted
+evidence cannot be relabeled as recoverable. No cleanup path scans the table.
 
 ## Separate leases
 

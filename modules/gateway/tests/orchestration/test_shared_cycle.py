@@ -234,14 +234,38 @@ async def test_started_successor_settles_uncertain_dispatch_without_republishing
     assert len(shared.calls) == 1
 
 
-async def test_engine_does_not_merge_when_owned_reviewer_has_not_delivered(shared, monkeypatch):
+@pytest.mark.parametrize("outcome", ["complete", "failed"])
+async def test_engine_does_not_merge_when_owned_reviewer_has_not_delivered(shared, monkeypatch, outcome):
     """The engine never merges a reviewer-owned PR; a reviewer that ended without merging gets another delivery pass (#7472)."""
     async with merge_protocol.prepared_merge(shared, monkeypatch) as ctx:
+        async with ctx.factory() as db:
+            row = await db.get(OrchestrationRunReport, ctx.calls[-1]["message_id"])
+            row.terminal_receipt = {"outcome": outcome}
+            await db.commit()
         result = await merge_protocol.tick(ctx)
         assert result.effects_attempted == 0
         execution = (await protocol.state(ctx))[0]
         assert execution.phase == "awaiting_review" and execution.block_detail is None
         assert ctx.mutations == [] and len(ctx.calls) == 1
+        # Continue through the receiving handler: a phase-only assertion missed
+        # the loop that reused the finished review without dispatching delivery.
+        result = await protocol.tick(ctx)
+        if outcome == "failed":
+            # A failed shared report lacks the protected continuation retry
+            # authority. The handoff must retain that existing refusal.
+            assert (await protocol.state(ctx))[0].block_detail == "worker_failed_or_halted"
+            assert len(ctx.calls) == 1 and ctx.mutations == []
+            return
+        assert result.effects_succeeded == 1, (result, (await protocol.state(ctx))[0].block_detail)
+        assert len(ctx.calls) == 2 and ctx.mutations == []
+        assert ctx.calls[-1]["message_id"] != ctx.calls[0]["message_id"]
+        assert ctx.calls[-1]["review_cycle_input"]["head_sha"] == ctx.head
+        await protocol.tick(ctx)
+        assert len(ctx.calls) == 2, "A pending successor must not be dispatched twice"
+        await protocol.review(ctx, approve=True)
+        await protocol.tick(ctx)
+        assert (await protocol.state(ctx))[0].phase == "merge_ready"
+        assert len(ctx.calls) == 2, "The old request must not discard the successor's review"
 
 
 @pytest.mark.parametrize("paused", [False, True])

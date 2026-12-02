@@ -157,6 +157,12 @@ data:
   BG_CHAT_LOGGING_BUCKET: "__CHAT_LOGGING_BUCKET__"
   BG_CHAT_LOGGING_SCRUB_LEVEL: "__CHAT_LOGGING_SCRUB_LEVEL__"
   BG_CHAT_LOGGING_EXCLUDE_MODELS: ""
+  # Comprehend DetectPiiEntities is billed per character and is not attributed
+  # to users in Cost Explorer. This caps billed characters per org per UTC day,
+  # per gateway pod (effective cap is this value x replicas). 0 = unlimited.
+  # Over the cap, transcripts fail closed to [PII:DETECTION_FAILED] (the
+  # redaction level is never weakened). See docs/chat-logging-comprehend-cost.md.
+  BG_CHAT_LOGGING_COMPREHEND_DAILY_CHAR_BUDGET_PER_ORG: "0"
 
   # =============================================================================
   # API Gateway Authentication Headers (Issue #241)
@@ -478,10 +484,9 @@ data:
   # validator (internal/credential_routes.py) is the mirror image of what is needed
   # and must not be reused.
   #
-  # FAIL-CLOSED: empty or unset denies every control request (409, "not
-  # configured"). That is why this is not defaulted to a convenient wide range —
-  # an operator who forgets it gets a clear misconfiguration rather than a gateway
-  # willing to dial any private address, including link-local metadata.
+  # Empty denies every control request (409, "not configured"). The deployment
+  # preserves an explicit SSM allowlist and otherwise discovers only the target
+  # EKS VPC's associated pod ranges; failed discovery stops deployment.
   #
   # Substituted by gateway-deploy.yml from the cluster's pod CIDR. Loopback,
   # unspecified, multicast, reserved, link-local/IMDS and global addresses are
@@ -492,12 +497,14 @@ data:
   # Use the same explicit rollout setting as the scheduled engine. A missing
   # reader setting otherwise reports a false repository_execution_withheld.
   ADP_PRODUCT_STORY_DISPATCH_ENABLED: "__ADP_PRODUCT_STORY_DISPATCH_ENABLED__"
+  ADP_GITLAB_FLOW_ENABLED: "__ADP_GITLAB_FLOW_ENABLED__"
   ADP_WORK_CLAIM_PRODUCER_ROLES: "__ADP_WORK_CLAIM_PRODUCER_ROLES__"
   AGENT_AUTHORITY_TABLE: "__AGENT_AUTHORITY_TABLE__"
   WEBHOOK_EVENTS_TABLE: "__WEBHOOK_EVENTS_TABLE__"
   ADP_TOOLS_GATEWAY_ROLE_ARN: "__ADP_TOOLS_GATEWAY_ROLE_ARN__"
   ADP_TOOLS_FACADE_ROLE_ARN: "__ADP_TOOLS_FACADE_ROLE_ARN__"
   ADP_TOOLS_ASSERTION_KEY_ARN: "__ADP_TOOLS_ASSERTION_KEY_ARN__"
+  ADP_TOOLS_RECONCILER_ROLE_ARN: "__ADP_TOOLS_RECONCILER_ROLE_ARN__"
   # One Terraform-owned manifest binds the adapter endpoint, identities and release.
   ADP_TOOL_ADAPTER_OBSERVE_URL: "__ADP_TOOL_ADAPTER_OBSERVE_URL__"
   ADP_TOOL_ADAPTER_ASSERTION_KEY_ARN: "__ADP_TOOL_ADAPTER_ASSERTION_KEY_ARN__"
@@ -516,6 +523,8 @@ data:
   ADP_TASK_API_WORKER_ENABLED: "__ADP_TASK_API_WORKER_ENABLED__"
   ADP_TASK_API_RECOVERY_ENABLED: "__ADP_TASK_API_RECOVERY_ENABLED__"
   TASK_ARTIFACT_BUCKET_NAME: "__TASK_ARTIFACT_BUCKET_NAME__"
+  # Empty unless the gateway has the matching read-only validation inventory binding.
+  ADP_VALIDATION_TABLE: "__ADP_VALIDATION_TABLE__"
   ADP_TASK_API_QUEUE_URL: "__ADP_TASK_API_QUEUE_URL__"
   ADP_TASK_ADMISSION_PRODUCER_ROLES: "__ADP_TASK_ADMISSION_PRODUCER_ROLES__"
   ADP_TASK_DISPATCH_PRODUCER_ROLES: "__ADP_TASK_DISPATCH_PRODUCER_ROLES__"

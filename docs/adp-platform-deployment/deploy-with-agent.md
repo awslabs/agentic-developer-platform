@@ -45,7 +45,9 @@ ADP_PORTABLE_RELEASE_CONFIG=true ./deploy.sh \
 ```
 
 The preparation script replaces the selected environment's platform, gateway
-and webhook `.tfvars` files. It refuses corresponding JSON overlays and archives
+and webhook `.tfvars` files, and removes bundled development Dev Box inputs
+and backend files. Select the optional module with `--dev-box-config` as described
+in [first-time Dev Box setup](dev-box-setup.md). It refuses corresponding JSON overlays and archives
 the original inputs in `original-environment-config` beside the checkout (existing
 backups are not overwritten). Use a dedicated private parent directory. Never
 run it casually over existing customer configuration or rerun it after adding
@@ -82,19 +84,23 @@ replaces these overlays with `config/release-defaults` automatically; source
 deployment requires the preparation above. Rewriting account IDs alone does
 not create the referenced resources or establish runtime qualification.
 
-For a new account, use the reusable modules' documented portable defaults and
-the [worker preparation stage](../security/terraform-worker-rollout.md#stages)
-until account-local dependencies and acceptance checks exist. Do not copy
-activation or readiness attestations from another environment to make a plan
-pass. Record which Task API/protected-worker features remain inactive; a core
-install does not establish their live acceptance. For an upgrade, preserve the
-observed live configuration through the documented update path instead of
-resetting an existing installation to fresh-account defaults.
+For a new account, use the reusable modules' documented portable defaults.
+The full installer prepares, checks and starts the selected hosted workers in
+the same run. Do not copy activation or readiness attestations from another
+environment to make a plan pass. A full installation must not report success
+with its default hosted workers left in preparation. Internal human Tasks,
+including flow supervision, are part of that default startup. The installer
+binds their existing storage, verifies protected consumers and the exact
+supervisor model proof, then opens admission. External Task API ingress and
+customer-account credential capabilities retain their own configuration.
+For an upgrade, use the documented update path to preserve existing settings,
+including a deliberate maintenance pause.
 
 ### Reinstall after teardown
 
-A teardown can retain the backend, GitHub credentials and their encryption key,
-and optionally a VPC for independent resources. Reinstallation therefore requires
+A teardown retains the backend and its bucket policy at the original Terraform
+state address, GitHub credentials and their encryption key, and optionally a VPC
+for independent resources. Reinstallation therefore requires
 checking the teardown retention record, current AWS resources and each module's
 Terraform state before provisioning. Preserve unrelated resources and the
 existing credential values. Resources still in state can be reused; retained
@@ -128,6 +134,20 @@ fix. Do not discard state or use a fresh install to bypass an upgrade refusal.
   Verify factory state and worker readiness before reporting full completion.
   Full `--update` runs include a missing factory through the saved-plan gate;
   explicit scope flags describe partial maintenance only.
+- GitLab remains optional. `--gitlab on` includes its complete hosting/SSO/Product
+  stage; `--update --gitlab-only` adds it to an existing compatible gateway
+  without redeploying core. Use `--gitlab-only --gitlab-plan-only` for its saved
+  plans before provisioning, and retain the private module receipt. Do not run
+  manual JWT, host SSO or reconciler bootstrap steps after a successful canonical
+  GitLab installation. Fresh GitLab selection includes Product profiles as a
+  dependency; an explicit profiles-off selection conflicts. Existing targets
+  must already enable compatible profiles or select them in a full update.
+  Full GitLab installations with hosted agents selected also configure native
+  ingress and automatic Product repository enrollment, preserving Product pauses.
+  `--gitlab-only` is hosting maintenance and does not establish agent readiness;
+  use the full `--update --gitlab on` path to complete that integration.
+  Guided onboarding and CI runners remain separately selected capabilities.
+  Follow the [GitLab quickstart](deploy-quickstart.md#gitlab-optional).
 - **Never commit `agent_learning/*.md`** — that directory is gitignored; an
   explicit `git add` bypasses the ignore and has caused drift before.
 - **Never make a Lambda publicly invocable.** Do not create unauthenticated
@@ -182,14 +202,18 @@ Use [deployment recovery](deployment-recovery.md) for retries and checkpoints.
 | 7b | Separate agent-factory infra, agent gateway and chat agent | `deploy-all.sh` factory stage | Full platform |
 | 7c | Agent context | `deploy-all.sh` context stage | Optional; enabled explicitly |
 | — | Finalize network policy and gateway reconciliation | `deploy-all.sh` finalize stage | Updates |
+| — | Selected Product source roles and connection policies | L5 [operator source installer](../l5-services/product-source-setup.md), `l5-sources` stage | Explicit `--l5-source-config` manifest |
 | 6 | Publish frontend and account-connection templates after module deployment | `modules/gateway/scripts/deploy-frontend.sh` | Gateway |
 | — | Verify deployed state and default model invocations | `deploy-all.sh`, then launcher verification | Selected scope |
 | 8b | Connect/install the GitHub App after deployment | **UI:** Settings → Connections → "Set up GitHub App". **CLI fallback:** `register-github-app.sh <org>` | GitHub agents |
+| Optional GitLab | Host, ADP login, Product membership, routing, CLI OAuth and verification | `deploy.sh --gitlab on` or `--update --gitlab-only` | GitLab hosting |
 
 Webhook ingress installs KEDA before the factory stage creates resources that
 need its CRDs. Frontend publication runs near the end so account-connection
 templates use the completed infrastructure. Superplane is a separate optional
-module; a core ADP install does not require it.
+module; a core ADP install does not require it. Cross-account workspace state
+requires [explicit reviewed grants](superplane-state-access.md); core defaults
+grant no cross-account state access.
 
 Model defaults must come from the selected checkout's runtime configuration and
 the Bedrock readiness helper, not an older deployment report or a model name
@@ -242,10 +266,15 @@ Use `platform/scripts/undeploy.sh` for teardown, as described below.
 
 Worker security prerequisites are Terraform-managed across environments. See
 [the worker rollout procedure](../security/terraform-worker-rollout.md) for
-preparation, activation, admission pause and legacy-role retirement settings.
-Preparation defaults on; activation requires compatible runtimes and live
-acceptance. The standard deploy includes the tick's preparation pass after
-webhook-owned resource identifiers become available.
+the internal ordering and legacy-role handling. A normal full installation
+automatically prepares protected identities, configures compatible runtimes,
+checks their live configuration and enables worker startup before reporting
+success. Customers do not supply a worker qualification record or perform a
+separate activation step. The tick's preparation pass follows discovery of the
+webhook-owned resources. A failed check leaves a failed, resumable deployment;
+it must not be described as a successful installation with activation remaining.
+Explicit gateway-only scope and an existing operator maintenance pause remain
+visible exceptions to the normal full-install result.
 
 ## Silent-failure gotchas — read these before the agent path
 

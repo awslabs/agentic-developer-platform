@@ -178,6 +178,7 @@ def test_private_python_gateway_opts_out_of_java_injection(baseline, material):
     deployment = next(item for item in items if item["kind"] == "Deployment")
     template = deployment["spec"]["template"]
     assert template["metadata"]["annotations"] == {
+        "karpenter.sh/do-not-disrupt": "true",
         "cloudwatch.aws.amazon.com/auto-annotate-java": "false",
         "instrumentation.opentelemetry.io/inject-java": "false",
     }

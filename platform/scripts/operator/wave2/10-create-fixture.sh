@@ -96,7 +96,8 @@
 #       [--stage gateway|worker|all] [--evidence-dir DIR] [--check-only] \
 #       [--resume-nonce HEX] \
 #       [--gateway-image ECR_DIGEST_PIN --worker-image ECR_DIGEST_PIN] \
-#       [--worker-job --edge-receipt FILE --edge-alb-arn ARN [--worker-ready-timeout S]]
+#       [--worker-job --edge-receipt FILE --edge-alb-arn ARN [--worker-ready-timeout S]] \
+#       [--worker-deadline-seconds S]
 #
 #   --stage gateway  queue + policies + gateway only. No endpoint needed, so it can
 #                    run BEFORE #5836's edge exists. Leaves the fixture RUNNING
@@ -119,6 +120,9 @@
 #                    protected worker without creating its Job. Use this to verify
 #                    edge connectivity and queue the authenticated task first; an
 #                    empty-queue worker exits and cannot be reused for experiments.
+#   --worker-deadline-seconds
+#                    Worker Job lifetime in seconds (default 1800). Use 900 for a
+#                    15-minute smoke-test backstop; the shared ScaledJob is unchanged.
 #   --check-only     render + server-side dry-run everything, create nothing.
 #   --resume-nonce   cross-check against the ledger's nonce (it is READ from the
 #                    ledger; a disagreeing value refuses both rather than winning).
@@ -165,6 +169,7 @@ REVIEWED_WORKER_IMAGE=""
 FIXTURE_APPROVAL_ARGS=()
 CONTROL_CIDR_ARGS=()
 WORKER_READY_TIMEOUT=300
+WORKER_DEADLINE_SECONDS=1800
 STAGE="all"
 
 while [ $# -gt 0 ]; do
@@ -195,9 +200,23 @@ while [ $# -gt 0 ]; do
     --cluster-pod-cidrs) CONTROL_CIDR_ARGS=(--cluster-pod-cidrs "${2:?}"); shift 2 ;;
     --worker-image) REVIEWED_WORKER_IMAGE="${2:?}"; shift 2 ;;
     --worker-ready-timeout)    WORKER_READY_TIMEOUT="${2:?}"; shift 2 ;;
+    --worker-deadline-seconds) WORKER_DEADLINE_SECONDS="${2:?}"; shift 2 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
+
+# Kubernetes activeDeadlineSeconds is a positive int64. Reject malformed bounds
+# before creating evidence directories, calling AWS, or starting any fixture stage.
+if ! python3 - "$WORKER_DEADLINE_SECONDS" <<'PY_DEADLINE'
+import re, sys
+value = sys.argv[1]
+sys.exit(0 if re.fullmatch(r"[1-9][0-9]{0,18}", value)
+         and int(value) <= 9223372036854775807 else 1)
+PY_DEADLINE
+then
+  printf 'FAIL: --worker-deadline-seconds must be a positive decimal integer (1..9223372036854775807).\n' >&2
+  exit 2
+fi
 
 [ -n "$RUN_ID" ] || w2_fail "--run-id is required and must be unique per run (e.g. w2-20260924-0130)"
 [ -n "$LEDGER" ] || w2_fail "--ledger is required; resources are recorded as they are created"
@@ -1221,6 +1240,7 @@ print(matches[0].get("image", ""))
     --worker-template "$LIVE_WORKER_JSON" \
     --worker-name "$JOB_NAME" \
     --worker-image "$WORKER_IMAGE" \
+    --worker-deadline-seconds "$WORKER_DEADLINE_SECONDS" \
     --worker-control-endpoint "$WORKER_ENDPOINT" \
     --approved-worker-digests "$APPROVED_DIGESTS" \
     || w2_fail "rendering the protected worker refused (see above). The gateway and its

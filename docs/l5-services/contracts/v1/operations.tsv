@@ -1,4 +1,6 @@
 operation_id	method	path	input	output	effect	UI	CLI (adp service)	MCP
+listContinuumBranches	GET	/continuum/branches	-	ContinuumBranches	read	Discover branches of an authorized Product repository	continuum branches	-
+prepareContinuumTarget	POST	/continuum/targets	ContinuumTargetInput	ContinuumTargetPrepared	receipt	Resolve one consented branch commit for an idempotent initial scan	continuum prepare	-
 listServices	GET	../services	-	ServiceList	read	Available services	list	l5___list_services
 getConfiguration	GET	/configuration	-	Configuration	read	Configuration	config show	l5___get_configuration
 listConfigurationVersions	GET	/configuration/versions	-	ConfigurationList	read	Configuration history	config history	l5___list_configuration_versions
@@ -24,8 +26,25 @@ reconcileRun	POST	/runs/{run_id}/reconcile	Reason	Run	mutate	Recover uncertain o
 retryRun	POST	/runs/{run_id}/retry	Reason	Run	mutate	Security-only retry after definitive no-effect proof; DevOps run retry is unavailable	retry	l5___retry_run
 listResults	GET	/results	-	ResultList	read	Results	results	l5___list_results
 getResult	GET	/results/{result_id}	-	Result	read	Result detail and coverage	result show	l5___get_result
+getAutomaticContinuumRemediation	GET	/results/{result_id}/automatic-remediation	-	ContinuumAutomationStatus	read	Read automatic remediation start status; never starts or retries a Task	result automatic-remediation	l5___get_automatic_continuum_remediation
 getResultPublicationStatus	GET	/results/{result_id}/publication-status	-	ResultPublicationStatus	read	Publication debt and acknowledged consumer receipts for one result revision	result publication	l5___get_result_publication_status
 listFindings	GET	/results/{result_id}/findings	-	FindingList	read	Findings	findings	l5___list_findings
+reconcileDevopsFindings	POST	/results/{result_id}/findings/reconcile	FindingsReconcileInput	FindingsReconcileReceipt	receipt	Repair retained DevOps finding index without native execution	result reconcile-findings	-
+getDevopsRemediation	GET	/results/{result_id}/devops-remediation	-	DevopsRemediationStatus	read	Read the incident Task, CI, deployment and recovery stages	result remediation	l5___get_devops_remediation
+reconcileDevopsRemediationCompletion	POST	/results/{result_id}/devops-remediation/reconcile	DevopsCompletionReconciliationRequest	DevopsCompletionReconciliation	receipt	Verify retained Task completion and continue the same incident delivery	-	-
+prepareContinuumRemediation	POST	/results/{result_id}/continuum-patches/{artifact_id}/prepare	ContinuumRemediationPrepareInput	ContinuumRemediationReceipt	receipt	Retain reviewed patch and authenticated Task handoff	remediation prepare	l5___prepare_continuum_remediation
+getContinuumRemediationContext	GET	/results/{result_id}/continuum-patches/{artifact_id}/context	-	ContinuumRemediationContext	read	Enrolled Product repository, reviewed defaults and selected native patches	remediation context	l5___get_continuum_remediation_context
+getContinuumRemediationStatus	GET	/results/{result_id}/continuum-patches/{artifact_id}/status	-	ContinuumRemediationReceipt	read	Read current Task, validated PR and rescan proof without starting work	remediation status	l5___get_continuum_remediation_status
+getPreparedContinuumIntent	GET	/results/{result_id}/continuum-patches/{artifact_id}/prepared-intent	-	ContinuumPreparedIntentPreview	read	Read owner-only correction preconditions	-	l5___get_prepared_continuum_intent
+revisePreparedContinuumIntent	POST	/results/{result_id}/continuum-patches/{artifact_id}/prepared-intent	ContinuumPreparedIntentInput	ContinuumRemediationReceipt	receipt	Revise prepared intent and retire the original Task key	-	l5___revise_prepared_continuum_intent
+getContinuumRemediationAttempts	GET	/results/{result_id}/continuum-patches/{artifact_id}/attempts	-	ContinuumRemediationAttempts	read	Read linked repair history and native retry eligibility without starting work	remediation attempts	l5___get_continuum_remediation_attempts
+retryContinuumRemediation	POST	/results/{result_id}/continuum-patches/{artifact_id}/retry	ContinuumRemediationRetryInput	ContinuumRemediationReceipt	receipt	Prepare one linked successor from the original sealed evidence after proven native cleanup	remediation retry	l5___retry_continuum_remediation
+repairContinuumCi	POST	/results/{result_id}/continuum-patches/{artifact_id}/ci-repair	ContinuumCiRepairInput	ContinuumRemediationReceipt	receipt	Prepare one CI correction for the existing validated PR or MR with fresh checks and unchanged findings	remediation ci-repair	l5___repair_continuum_ci
+replanContinuumRemediation	POST	/results/{result_id}/continuum-patches/{artifact_id}/replan	ContinuumRemediationReplanInput	ContinuumRemediationReceipt	receipt	Prepare one owner-authorized scope amendment preserving original evidence, checks and scan allowance	remediation replan	l5___replan_continuum_remediation
+prepareContinuumRemediationRescan	POST	/results/{result_id}/continuum-patches/{artifact_id}/rescan-plan	ContinuumRemediationAdvanceInput	ContinuumRemediationReceipt	receipt	Freeze one rescan of the validated published revision without starting native work	remediation rescan-plan	l5___prepare_continuum_remediation_rescan
+startContinuumRemediationRescan	POST	/results/{result_id}/continuum-patches/{artifact_id}/rescan-start	ContinuumRemediationAdvanceInput	ContinuumRemediationReceipt	receipt	Advance the authorized single rescan workflow; may incur paid provider work	remediation rescan	l5___start_continuum_remediation_rescan
+mergeContinuumRemediation	POST	/results/{result_id}/continuum-patches/{artifact_id}/merge	ContinuumRemediationAdvanceInput	ContinuumRemediationReceipt	receipt	Advance or reconcile the selected automatic merge of the exact validated Task PR	remediation merge	l5___merge_continuum_remediation
+verifyContinuumRemediation	POST	/results/{result_id}/continuum-patches/{artifact_id}/verify	ContinuumVerificationInput	ContinuumRemediationReceipt	receipt	Retain validated Task publication and rescan proof; explicit task_id hands selected delivery to durable continuation	remediation verify	l5___verify_continuum_remediation
 setTriage	PUT	/results/{result_id}/findings/{finding_id}/triage	TriageInput	Triage	conditional	Human triage	triage set	l5___set_triage
 listTriage	GET	/results/{result_id}/findings/{finding_id}/triage	-	TriageList	read	Triage history	triage history	l5___list_triage
 compareResults	POST	/comparisons	ComparisonInput	Comparison	read	Compare compatible results	compare	l5___compare_results

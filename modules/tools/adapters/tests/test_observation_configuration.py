@@ -39,6 +39,9 @@ def request(*, reads=False, writes=False):
             "identity_provider": "adp-dev-atlassian-mcp-user",
             "config_revision": "d" * 64,
             "gateway_role_arn": f"arn:aws:iam::{ACCOUNT}:role/gateway",
+            "reconciler_role_arn": f"arn:aws:iam::{ACCOUNT}:role/adp-dev-role-tools-reconciler",
+            "reconciler_key_arn": f"arn:aws:kms:us-east-1:{ACCOUNT}:key/11111111-1111-1111-1111-111111111111",
+            "reconcile_url": "https://api123-vpce-01234567.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/atlassian/reconcile",
         },
         "observer_role_arn": ROLE,
         "owner_id": "owned-member",
@@ -279,3 +282,13 @@ def test_operator_command_writes_private_configuration_only_after_provider_succe
         with pytest.raises(SystemExit):
             prepare_module.main()
         assert identity.mock_calls == calls
+
+
+@pytest.mark.parametrize("field", ["reconciler_role_arn", "reconciler_key_arn", "reconcile_url"])
+def test_write_preparation_requires_recovery_before_getting_user_token(field):
+    sts, identity = clients()
+    data = request(reads=True, writes=True)
+    data["bindings"].pop(field)
+    with pytest.raises(ValueError):
+        prepare_module.prepare(data, sts_client=sts, identity_client=identity, transport_factory=Transport)
+    assert not identity.mock_calls

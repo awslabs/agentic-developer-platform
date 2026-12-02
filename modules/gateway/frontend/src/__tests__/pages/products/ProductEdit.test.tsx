@@ -3,15 +3,17 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getSharedProductProfile, getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
+import { getInsightsPolicy, getSharedProductProfile, getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ superplane: false }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
+vi.mock('@/pages/products/ProductAwsAccess', () => ({ default: () => null }));
 vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
-  getSharedProductProfile: vi.fn(), getProductPeople: vi.fn(),
+  getSharedProductProfile: vi.fn(), getInsightsPolicy: vi.fn(), getProductPeople: vi.fn(),
   getProduct: vi.fn(), listProductScopes: vi.fn(), updateProduct: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
 }));
 
@@ -43,6 +45,7 @@ describe('revision-aware information editing', () => {
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
     vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     vi.mocked(getSharedProductProfile).mockResolvedValue({ product_id: 'one', revision: 1, base_project_id: 'two', can_edit: true, resources: [], environments: [], not_applicable: [], knowledge_count: 0, completion: { completed: 1, applicable: 5, percentage: 20, sections: [] } });
+    vi.mocked(getInsightsPolicy).mockResolvedValue({ product_id: 'one', project_id: 'two', enabled: false, revision: 0, feeds: [], interval_seconds: 600, setup_gaps: [], sources: [] });
     sessionStorage.clear();
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(latest);
   });
@@ -93,7 +96,7 @@ describe('revision-aware information editing', () => {
     await waitFor(() => expect(updateProduct).toHaveBeenCalledWith('one', 'two', 2, {
       name: 'Planner', purpose: 'My edit', intended_users: ['Maintainers'],
     }, expect.stringMatching(/^[a-f0-9]{32}$/)));
-    expect(await screen.findByRole('status', { name: '' })).toHaveTextContent('Saved revision 3');
+    expect(await screen.findByText('Saved revision 3', { selector: '[role="status"]' })).toBeVisible();
   });
 
   it('never shows saved after 412 and keeps the draft for review', async () => {
@@ -107,7 +110,7 @@ describe('revision-aware information editing', () => {
     expect(await screen.findByText(/Your edits were not saved/i)).toBeInTheDocument();
     expect(field).toHaveValue('My edit');
     expect(within(screen.getByRole('alert')).getByText(/Another client saved revision 2/i)).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('not saved');
+    expect(screen.getByText(/Your edits were not saved/, { selector: '[role="status"]' })).toBeVisible();
     expect(updateProduct).toHaveBeenCalledTimes(1);
   });
   it('ui_shared_edit: refreshes clean fields and requires review of remote changes to dirty fields', async () => {
@@ -133,7 +136,7 @@ describe('revision-aware information editing', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(updateProduct).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Replace saved fields with my edits' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Saved revision 4');
+    expect(await screen.findByText('Saved revision 4', { selector: '[role="status"]' })).toBeVisible();
     expect(remote.product.purpose).toBe('My edit');
     expect(updateProduct).toHaveBeenCalledWith('one', 'two', 3, {
       name: 'Planner', purpose: 'My edit', intended_users: ['Maintainers'],

@@ -56,6 +56,24 @@ run "bound_runner_runtime" {
     condition     = length(aws_iam_policy.runner_runtime_refresh[0].policy) <= 6144 && length(aws_iam_policy.runner_runtime_evidence[0].policy) <= 6144
     error_message = "Each managed policy must fit the real IAM document limit."
   }
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.runner_runtime_evidence[0].policy).Statement : s if s.Action == "s3:GetObject"]) == jsonencode([{
+      Sid      = "ReadAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:GetObject"
+      Resource = "arn:aws:s3:::adp-test-deployment-evidence-123456789012/deployment-evidence/v1/123/*/*/context/gitlab-runners-apply.yml.json"
+    }])
+    error_message = "Latest-version reads must grant only this repository's authenticated runner context, not another workflow or evidence prefix."
+  }
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.runner_runtime_evidence[0].policy).Statement : s if s.Action == "s3:ListBucket"]) == jsonencode([{
+      Sid      = "FindAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:ListBucket"
+      Resource = "arn:aws:s3:::adp-test-deployment-evidence-123456789012"
+      Condition = {
+        StringLike            = { "s3:prefix" = "deployment-evidence/v1/123/*/*/context/gitlab-runners-apply.yml.json" }
+        NumericLessThanEquals = { "s3:max-keys" = 1 }
+      }
+    }])
+    error_message = "A missing context may be checked only with its exact prefix and at most one result."
+  }
 }
 run "refuse_unversioned_runner_inputs" {
   command = plan
