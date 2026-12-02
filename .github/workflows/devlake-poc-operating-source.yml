@@ -30,7 +30,7 @@ jobs:
       ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
       ADP_DEVLAKE_BATCH_SOURCE_CONFIG: ${{ secrets.ADP_DEVLAKE_BATCH_SOURCE_CONFIG }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_revision }}
           fetch-depth: 0
@@ -41,7 +41,7 @@ jobs:
         run: |
           [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$SOURCE_REVISION" "refs/remotes/origin/$DEFAULT_BRANCH"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -65,7 +65,7 @@ jobs:
             --config "$RUNNER_TEMP/operating-source.json" --store-config "$RUNNER_TEMP/operating-store.json" \
             --root "$RUNNER_TEMP/operating-observer" --campaign-id "$CAMPAIGN_ID" \
             --revision "$SOURCE_REVISION" --output "$RUNNER_TEMP/operating-observer/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-s07-ac01-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/operating-observer/observation.json

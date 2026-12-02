@@ -80,7 +80,7 @@ jobs:
       ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest || '' }}
       ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.adp_source_revision || github.sha }}
           persist-credentials: false
@@ -134,13 +134,13 @@ jobs:
         run: python3 modules/insights/scripts/read_deployment_config.py
       - name: Retain AWS configuration version receipt
         if: always() && steps.deployment-config.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: insights-deployment-config-${{ github.run_attempt }}
           path: ${{ runner.temp }}/insights-deployment-config/receipt.json
           if-no-files-found: error
           retention-days: 7
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: '1.9.8'
           terraform_wrapper: false
@@ -191,7 +191,7 @@ jobs:
         run: python3 modules/insights/scripts/release_evidence.py
       - name: Publish engine context
         if: env.ADP_MODE == 'apply'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: adp-deployment-context-${{ github.run_attempt }}
           path: ${{ runner.temp }}/adp-deployment-context/deployment-context.json
@@ -199,7 +199,7 @@ jobs:
           retention-days: 7
       - name: Publish Insights release
         if: env.ADP_MODE == 'apply'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: adp-release-insights-${{ github.run_attempt }}
           path: ${{ runner.temp }}/adp-release-insights/release.json
@@ -207,7 +207,7 @@ jobs:
           retention-days: 7
       - name: Publish continuous native delivery evidence
         if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: insights-continuous-delivery-${{ github.run_attempt }}
           path: ${{ runner.temp }}/insights-continuous-delivery/delivery.json
@@ -215,7 +215,7 @@ jobs:
           retention-days: 7
       - name: Publish continuous qualification summary
         if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: insights-continuous-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/insights-continuous/summary.json

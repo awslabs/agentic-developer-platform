@@ -69,7 +69,7 @@ jobs:
       PROFILE_ENABLED: ${{ inputs.product_profile_enabled }}
       ONBOARDING_ENABLED: ${{ inputs.product_onboarding_enabled }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.observer_revision }}
           fetch-depth: 0
@@ -85,7 +85,7 @@ jobs:
           git merge-base --is-ancestor "$RUNTIME_REVISION" "$GITHUB_SHA"
           git merge-base --is-ancestor "$ADP_OBSERVER_REVISION" "$GITHUB_SHA"
           git show "$GITHUB_SHA:.github/workflows/gateway-runtime-qualification.yml" | cmp -s - .github/workflows/gateway-runtime-qualification.yml
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Check out only the selected runtime source for comparison
@@ -121,7 +121,7 @@ jobs:
             --profile-enabled "$PROFILE_ENABLED" --onboarding-enabled "$ONBOARDING_ENABLED" \
             --output "$RUNNER_TEMP/gateway-runtime-observation/observation.json"
       - name: Publish independently collected runtime evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gateway-runtime-observation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway-runtime-observation/observation.json
