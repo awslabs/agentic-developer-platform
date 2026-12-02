@@ -31,7 +31,7 @@ jobs:
       ADP_DEVLAKE_FIXTURE_CONFIG: ${{ secrets.ADP_DEVLAKE_FIXTURE_CONFIG }}
       SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_revision }}
           fetch-depth: 0
@@ -42,10 +42,10 @@ jobs:
         run: |
           [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$SOURCE_REVISION" "refs/remotes/origin/$DEFAULT_BRANCH"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.26.0'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
@@ -78,13 +78,13 @@ jobs:
             --retry-output "$RUNNER_TEMP/build-retry/observation.json" \
             --native-config "$RUNNER_TEMP/native.json" \
             --fixture-config "$RUNNER_TEMP/fixture.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-s09-ac01-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-s09-ac03-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/build-retry/observation.json

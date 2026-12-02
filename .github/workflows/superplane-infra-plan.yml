@@ -174,7 +174,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           # Reader identity preconditions use plan-time mocks so tests never
           # attempt teardown of persistent resources protected from deletion.
@@ -439,7 +439,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.14.2
       - name: Validate without state or deployment credentials
