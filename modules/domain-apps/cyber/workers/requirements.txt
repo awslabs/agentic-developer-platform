@@ -20,7 +20,7 @@ ppdeep==20260221
 magika==1.0.3
 
 # AWS + HTTP
-boto3>=1.44.9,<2
+boto3>=1.44.18,<2
 requests>=2.34.2,<3
 
 # Data modeling
