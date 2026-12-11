@@ -31,7 +31,7 @@ jobs:
       SOURCE_REVISION: ${{ inputs.source_revision }}
       NATIVE_CONFIG: ${{ secrets.ADP_DEVLAKE_EVALUATION_CONTRACT_CONFIG }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_revision }}
           fetch-depth: 0
@@ -42,7 +42,7 @@ jobs:
         run: |
           [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$SOURCE_REVISION" "refs/remotes/origin/$DEFAULT_BRANCH"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
@@ -54,7 +54,7 @@ jobs:
             --criterion-id S01-AC-01 --manifest "$LAUNCH_MANIFEST" --definition "$EVALUATION_DEFINITION" \
             --config "$RUNNER_TEMP/evaluation-contract-config.json" \
             --output "$RUNNER_TEMP/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-s01-ac01-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json

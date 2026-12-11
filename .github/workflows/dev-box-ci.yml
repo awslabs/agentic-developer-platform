@@ -56,8 +56,8 @@ jobs:
   module:
     runs-on: arc-runner-org
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test release and image fixtures
@@ -96,7 +96,7 @@ jobs:
         run: |
           ruff check modules/agent-factory/agent/host/adp-work-activity modules/user-services/dev-box/tests/test_work_activity.py
           python -m pytest -q modules/user-services/dev-box/tests/test_work_activity.py
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: '1.9.8'
           terraform_wrapper: false

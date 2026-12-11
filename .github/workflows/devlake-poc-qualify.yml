@@ -61,10 +61,10 @@ jobs:
     runs-on: arc-runner-org
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
@@ -97,7 +97,7 @@ jobs:
       ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
       GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: python3 modules/insights/poc/devlake/criterion_inventory.py --require-pilot-ready
@@ -120,7 +120,7 @@ jobs:
           python3 modules/insights/poc/devlake/authority_job.py \
             --config "$ADP_DEVLAKE_AUTHORITY_CONFIG" --output "$RUNNER_TEMP/authority.json" \
             --public-output "$RUNNER_TEMP/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-authority-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
@@ -151,7 +151,7 @@ jobs:
       INPUT_LAUNCH_MANIFEST: ${{ inputs.launch_manifest }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: python3 modules/insights/poc/devlake/criterion_inventory.py --require-pilot-ready
@@ -175,7 +175,7 @@ jobs:
           allowed-account-ids: ${{ vars.ADP_DEVLAKE_ACCOUNT }}
           unset-current-credentials: true
           force-skip-oidc: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
@@ -401,10 +401,10 @@ jobs:
       CAMPAIGN_ID: ${{ inputs.campaign_id }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -452,10 +452,10 @@ jobs:
       adp_contract_digest: ${{ inputs.adp_contract_digest }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -490,7 +490,7 @@ jobs:
             --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json \
             --output "$RUNNER_TEMP/summary.json"
       # The repository evaluator reads this exact run/attempt summary archive.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-pilot-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/summary.json
@@ -503,7 +503,7 @@ jobs:
             --summary "$RUNNER_TEMP/summary.json" \
             --output "$RUNNER_TEMP/delivery.json"
       # ReleaseProvider reads delivery.json using the accepted delivery contract.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-pilot-delivery-${{ github.run_attempt }}
           path: ${{ runner.temp }}/delivery.json

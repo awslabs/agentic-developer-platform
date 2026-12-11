@@ -39,10 +39,10 @@ jobs:
       CRITERION_ID: ${{ inputs.criterion_id }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
@@ -88,7 +88,7 @@ jobs:
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.criterion_id != ''
         with:
           name: devlake-criterion-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}

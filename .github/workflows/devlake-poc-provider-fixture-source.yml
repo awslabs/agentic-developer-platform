@@ -42,7 +42,7 @@ jobs:
       PROVIDER_CONFIG: ${{ secrets.ADP_DEVLAKE_PROVIDER_FIXTURE_CONFIG }}
       ADP_DEVLAKE_PROVIDER_SELECTION: ${{ secrets.ADP_DEVLAKE_PROVIDER_SELECTION }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_revision }}
           fetch-depth: 0
@@ -53,7 +53,7 @@ jobs:
         run: |
           [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$SOURCE_REVISION" "refs/remotes/origin/$DEFAULT_BRANCH"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/insights/schemas/requirements.txt
@@ -82,28 +82,28 @@ jobs:
           python3 modules/insights/poc/devlake/provider_fixture_source.py \
             --manifest "$LAUNCH_MANIFEST" --config "$RUNNER_TEMP/provider-fixture-config.json" \
             --criterion-id "$CRITERION_ID" --output "$RUNNER_TEMP/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.criterion_id == 'S01-AC-02'
         with:
           name: devlake-s01-ac02-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.criterion_id == 'S10-AC-01'
         with:
           name: devlake-s10-ac01-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.criterion_id == 'S14-AC-01'
         with:
           name: devlake-s14-ac01-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.criterion_id == 'S14-AC-05'
         with:
           name: devlake-s14-ac05-${{ github.run_id }}-${{ github.run_attempt }}
