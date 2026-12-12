@@ -8,4 +8,4 @@ jsonschema[format]>=4.18,<5
 pydantic>=2,<3
 jsonschema==4.25.1
 structlog>=23,<27
-pyarrow==21.0.0
+pyarrow==23.0.1
