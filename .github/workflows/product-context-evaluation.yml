@@ -99,7 +99,7 @@ jobs:
       - name: Require exact evaluated checkout
         run: test "$(git -C evaluated-source rev-parse HEAD)" = "$PRODUCT_CONTEXT_REVISION"
       - uses: ./.github/actions/setup-gateway-python
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Install evaluated source and client test dependencies
@@ -169,7 +169,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
           source-directory: ${{ github.workspace }}/evaluated-source
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: product-context-evaluation

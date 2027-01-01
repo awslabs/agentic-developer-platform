@@ -36,7 +36,7 @@ jobs:
       WINDOW: ${{ inputs.window }}
       ADP_SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: python3 modules/insights/poc/devlake/criterion_inventory.py --require-pilot-ready
@@ -45,7 +45,7 @@ jobs:
           test -n "$ADP_DEVLAKE_CAMPAIGN_ROOT"
           test -n "$ADP_DEVLAKE_STORE_CONFIG"
           test -n "$ADP_DEVLAKE_BATCH_SOURCE_CONFIG"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6

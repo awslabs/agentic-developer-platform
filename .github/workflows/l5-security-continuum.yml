@@ -80,7 +80,7 @@ jobs:
           PYTHONPATH=modules/L5-services/src "$RUNNER_TEMP/continuum-python/bin/python" modules/L5-services/scripts/deploy-security-continuum.py "$OPERATION" \
             --config "$RUNNER_TEMP/security-continuum/config.json" \
             --receipt-dir "$RUNNER_TEMP/security-continuum/receipts"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: security-continuum-prerequisite-receipts

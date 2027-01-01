@@ -28,11 +28,11 @@ jobs:
     name: Smart Endpoint Static
     runs-on: arc-runner-org
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: '1.15.7'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Check Terraform formatting and configuration
@@ -59,8 +59,8 @@ jobs:
     name: Smart Endpoint Test
     runs-on: arc-runner-org
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Run manifest and image dependency tests
@@ -79,7 +79,7 @@ jobs:
       id-token: write
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Verify source belongs to reviewed main history
@@ -100,7 +100,7 @@ jobs:
         with:
           environment: dev
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: '1.15.7'
           terraform_wrapper: false
@@ -144,7 +144,7 @@ jobs:
             "name=AWS_REGION,value=${{ env.AWS_REGION }}"
             "name=IMAGE_TAG,value=${{ github.sha }}"
           poll_interval: '20'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Apply namespaced workloads with published image digests
@@ -180,7 +180,7 @@ jobs:
       id-token: write
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Verify source belongs to reviewed main history
@@ -211,7 +211,7 @@ jobs:
         with:
           environment: dev
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Verify endpoint cycle
@@ -227,7 +227,7 @@ jobs:
             --gateway-url "$SMART_ENDPOINT_GATEWAY_URL" --output "$RUNNER_TEMP/smart-endpoint-verify.json"
       - name: Upload verification result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: smart-endpoint-verify-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/smart-endpoint-verify.json

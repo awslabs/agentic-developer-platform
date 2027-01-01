@@ -29,11 +29,11 @@ jobs:
       SOURCE_REVISION: ${{ inputs.source_revision }}
       CRITERION_ID: ${{ inputs.criterion_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_revision }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m pip install './modules/gateway[dev]' './modules/L5-services[dev]' './libs/python/adp-common[l5-consumers]' -r modules/insights/schemas/requirements.txt
@@ -42,7 +42,7 @@ jobs:
             --criterion-id "$CRITERION_ID" \
             --manifest "$LAUNCH_MANIFEST" \
             --output "$RUNNER_TEMP/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-policy-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
