@@ -67,12 +67,12 @@ jobs:
     environment: adp-devlake-finalizer
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ vars.ADP_DEVLAKE_FINALIZER_REVISION }}
           persist-credentials: false
       - if: vars.ADP_DEVLAKE_CAMPAIGN_ID != ''
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -175,12 +175,12 @@ jobs:
             echo 'present=true' >> "$GITHUB_OUTPUT"
           fi
       - if: steps.selected.outputs.present == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ vars.ADP_DEVLAKE_CAMPAIGN_REVISION }}
           persist-credentials: false
       - if: steps.selected.outputs.present == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - if: steps.selected.outputs.present == 'true'
@@ -245,7 +245,7 @@ jobs:
       ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
       GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -257,7 +257,7 @@ jobs:
           python3 modules/insights/poc/devlake/authority_job.py --phase closure \
             --config "$RUNNER_TEMP/closure-authority-config.json" --output "$RUNNER_TEMP/authority.json" \
             --public-output "$RUNNER_TEMP/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-closure-authority-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
@@ -293,11 +293,11 @@ jobs:
       CLOSURE_NATIVE_CONFIG: ${{ secrets.ADP_DEVLAKE_CLOSURE_NATIVE_CONFIG }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -395,11 +395,11 @@ jobs:
       ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
       EXPECTED_RECEIPT_SHA256: ${{ needs.closure-receipt.outputs.receipt_sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -429,7 +429,7 @@ jobs:
             --closure-revision "$adp_source_revision" > "$RUNNER_TEMP/closure-ack.json"
           python3 -c 'import json,os,sys; ack=json.load(open(sys.argv[1])); expected=os.environ["EXPECTED_RECEIPT_SHA256"]; sys.exit(0 if expected and ack == {"scope":"incomplete-closure-readback","sha256":expected} else 1)' \
             "$RUNNER_TEMP/closure-ack.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-closure-incomplete-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/closure-ack.json
@@ -454,11 +454,11 @@ jobs:
       ADP_DEVLAKE_STORE_CONFIG: ${{ secrets.ADP_DEVLAKE_STORE_CONFIG }}
       EXPECTED_RECEIPT_SHA256: ${{ needs.closure-receipt.outputs.receipt_sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -485,7 +485,7 @@ jobs:
             --closure-revision "$adp_source_revision" --qualified \
             --plan docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json \
             --expected-sha256 "$EXPECTED_RECEIPT_SHA256" --output "$RUNNER_TEMP/summary.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: devlake-closure-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/summary.json

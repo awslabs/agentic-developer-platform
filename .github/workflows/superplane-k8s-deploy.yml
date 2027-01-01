@@ -254,7 +254,7 @@ jobs:
             --directory "$RUNNER_TEMP/superplane-dev-release"
           echo "lock_sha256=$(sha256sum "$RUNNER_TEMP/superplane-dev-release/release.lock.yaml" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Retain same-run release artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         id: release-upload
         with:
           name: superplane-dev-release-${{ github.run_id }}-${{ github.run_attempt }}
@@ -284,7 +284,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
           merge-multiple: true
@@ -350,7 +350,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt 'PyJWT[crypto]==2.14.0'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
           merge-multiple: true
@@ -370,7 +370,7 @@ jobs:
             --source-sha "$RELEASE_SOURCE" \
             --expected-sha256 "$RELEASE_LOCK_SHA256" \
             --selected "$RELEASE_SELECTED" --account "$RELEASE_ACCOUNT" --region "$RELEASE_REGION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: delivery-upload
         with:
           name: superplane-dev-delivery-${{ github.run_id }}-${{ github.run_attempt }}
@@ -431,7 +431,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
           merge-multiple: true
@@ -452,7 +452,7 @@ jobs:
             --selected "$RELEASE_SELECTED" \
             --account "$RELEASE_ACCOUNT" --region "$RELEASE_REGION" \
             --output "$RUNNER_TEMP/superplane-migration-preflight"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: preflight-upload
         with:
           name: superplane-dev-migration-preflight-${{ github.run_id }}-${{ github.run_attempt }}
@@ -514,17 +514,17 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r modules/domain-apps/superplane/installation/requirements.txt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.release-artifact.outputs.artifact_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/superplane-dev-release/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.delivery-gate.outputs.artifact_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/superplane-dev-release/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.migration-preflight.outputs.artifact_id }}
           merge-multiple: true

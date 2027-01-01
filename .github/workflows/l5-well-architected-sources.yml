@@ -76,7 +76,7 @@ jobs:
           python3 modules/L5-services/scripts/deploy-well-architected-sources.py "$OPERATION" \
             --config "$RUNNER_TEMP/wa-sources/config.json" \
             --receipt-dir "$RUNNER_TEMP/wa-sources/receipts"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: well-architected-source-prerequisite-receipts

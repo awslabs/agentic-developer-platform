@@ -48,7 +48,7 @@ jobs:
       ADP_DEVLAKE_SOURCE_BASE_ROLE: ${{ vars.ADP_DEVLAKE_SOURCE_BASE_ROLE }}
       ADP_DEVLAKE_SOURCE_ROLES: ${{ secrets.ADP_DEVLAKE_SOURCE_ROLES }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: ${{ inputs.phase == 'publication' && 0 || 1 }}
@@ -60,12 +60,12 @@ jobs:
           [[ "$APPROVED_REVISION" =~ ^[0-9a-f]{40}$ ]]
           [[ "$SOURCE_REVISION" == "$APPROVED_REVISION" ]]
           git merge-base --is-ancestor "$SOURCE_REVISION" "$GITHUB_SHA"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: inputs.phase == 'publication'
         with:
           ref: ${{ inputs.source_revision }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: aws-actions/configure-aws-credentials@v6
@@ -100,14 +100,14 @@ jobs:
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.phase == 'active'
         with:
           name: devlake-infrastructure-active-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.phase == 's02-criterion'
         with:
           name: devlake-infrastructure-${{ inputs.criterion_id }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -115,35 +115,35 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       # source_reader.approved_reader consumes this exact finalized cleanup handoff.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.phase == 's02-mode'
         with:
           name: devlake-infrastructure-s02-mode-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.phase == 'finalized'
         with:
           name: devlake-infrastructure-finalized-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.phase == 'finalized'
         with:
           name: devlake-infrastructure-S08-AC-03-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cleanup-criterion/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.phase == 'finalized'
         with:
           name: devlake-infrastructure-S14-AC-04-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tool-criterion/observation.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.phase == 'publication'
         with:
           name: devlake-infrastructure-publication-${{ github.run_id }}-${{ github.run_attempt }}
